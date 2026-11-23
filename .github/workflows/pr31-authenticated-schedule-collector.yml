@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
+  attestations: write
 
 jobs:
   authenticated-schedule-read:
@@ -85,6 +87,7 @@ jobs:
           print(f'PR31_ACTIONS_SUMMARY PASS rows={len(records)} success={count} site_deployed=false')
           PY
       - name: Store sanitized schedule-runs and offline dashboard
+        id: uploaded_schedule
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: pr31-schedule-runs-${{ github.run_id }}-attempt-${{ github.run_attempt }}
@@ -93,3 +96,9 @@ jobs:
             pr31_schedule_dashboard.html
           if-no-files-found: error
           retention-days: 7
+      - name: Generate signed provenance for the uploaded ZIP (future run only)
+        id: attest_schedule
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4
+        with:
+          subject-name: pr31-schedule-runs-${{ github.run_id }}-attempt-${{ github.run_attempt }}.zip
+          subject-digest: sha256:${{ steps.uploaded_schedule.outputs.artifact-digest }}
