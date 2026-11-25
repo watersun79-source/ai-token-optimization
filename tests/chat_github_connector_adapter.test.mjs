@@ -88,3 +88,19 @@ test('64 simultaneous adapter invocations collapse to one connected reader callb
   assert.equal(count,1);
   assert.ok(out.every(x=>x.status==='OBSERVED_UNVERIFIED'));
 });
+
+// New boundary only: validated replay record changes before its deferred read.
+test('replay must retain SHA validated at adapter construction despite later source mutation', async () => {
+  const originalSha='b6247c697157126c381feab9abfd0799b25a1571';
+  const changedSha='f'.repeat(40);
+  const input={provider:'mcp__GitHub__fetch_pr',call_count:1,repository:REPO,
+    number:PR_NUMBER, head_sha:originalSha, state:'open',merged:false};
+  const adapter=fromSanitizedSnapshot(input,{clock:()=>1000});
+  input.head_sha=changedSha;
+  const out=await adapter.observe();
+  assert.equal(out.sha,originalSha,'replay evidence must not change after its validation');
+  assert.equal(out.connectedReaderInvocations,0);
+  assert.equal(out.liveConnectorCallsByReplay,0);
+  assert.equal(out.operationalClearance,'BLOCKED');
+  assert.equal(out.allowWrite,false);
+});

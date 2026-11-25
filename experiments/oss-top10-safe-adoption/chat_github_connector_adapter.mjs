@@ -49,16 +49,30 @@ export function createChatGithubAdapter({fetchPr, clock = Date.now} = {}) {
  * This accepts ONLY the minimal redacted shape exported by a Chat operator.
  */
 export function fromSanitizedSnapshot(snapshot, {clock = Date.now} = {}) {
-  const valid = snapshot && !Array.isArray(snapshot) && typeof snapshot === 'object' &&
-    snapshot.repository === REPO && snapshot.number === PR_NUMBER &&
-    snapshot.provider === 'mcp__GitHub__fetch_pr' && snapshot.call_count === 1 &&
-    snapshot.state === 'open' && snapshot.merged === false &&
-    typeof snapshot.head_sha === 'string' && /^[a-f0-9]{40}$/.test(snapshot.head_sha);
-  const fetchPr = valid ? async ({repo_full_name, pr_number}) => {
+  // Pin one validated observation. A mutable or accessor-backed source must
+  // not change the replay evidence between creation and the deferred read.
+  let pinned = null;
+  try {
+    if (snapshot && !Array.isArray(snapshot) && typeof snapshot === 'object') {
+      const candidate = {
+        repository: snapshot.repository, number: snapshot.number,
+        provider: snapshot.provider, call_count: snapshot.call_count,
+        state: snapshot.state, merged: snapshot.merged,
+        head_sha: snapshot.head_sha,
+      };
+      if (candidate.repository === REPO && candidate.number === PR_NUMBER &&
+          candidate.provider === 'mcp__GitHub__fetch_pr' && candidate.call_count === 1 &&
+          candidate.state === 'open' && candidate.merged === false &&
+          typeof candidate.head_sha === 'string' && /^[a-f0-9]{40}$/.test(candidate.head_sha)) {
+        pinned = Object.freeze(candidate);
+      }
+    }
+  } catch { /* Untrusted accessor: invalid replay, never a live call. */ }
+  const fetchPr = pinned ? async ({repo_full_name, pr_number}) => {
     if (repo_full_name !== REPO || pr_number !== PR_NUMBER) throw new Error('scoped request mismatch');
     return {result: {pull_request: {
-      number: snapshot.number, head_sha: snapshot.head_sha,
-      state: snapshot.state, merged: snapshot.merged,
+      number: pinned.number, head_sha: pinned.head_sha,
+      state: pinned.state, merged: pinned.merged,
     }}};
   } : undefined;
   // A replay invokes an in-process fixture, never the connected GitHub tool.
