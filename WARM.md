@@ -30,5 +30,6 @@ W-0021|2026-11-30T07:07|state|진행 중: v1.3.0 전 예약 액션 감사(05:40~
 W-0022|2026-11-30T07:09|rule|기억 프로토콜을 병렬 처리 최적화로 실제 구현(문서+스크립트)|external-memory/PROTOCOL.md
 W-0023|2026-11-30T07:10|rule|분석에서 끝내지 말고 그 자리에서 수정까지 적용(보고서만 금지)|external-memory/PROTOCOL.md
 W-0024|2026-11-30T07:11:00|rule|검증→적용, 1년 후 꺼내기 시험, 읽기 속도 상한, 기억 구조 변경 시 버전, 야간 학습 3줄 #c8e16e8ce88e|external-memory/PROTOCOL.md
+W-0027|2026-11-30T07:15:00|rule|개선은 사용자 손에 닿는 준비 상태로 끝낸다 — 준비 중을 완료라 하지 않는다 #b54c06ef1b25|SHARED_MEMORY.md#§0
 W-0025|2026-11-30T07:18:00|rule|예약 점검 회차에 인터넷 공용 기억 저장소 탐색·접속 단계 추가(공개 게시 금지 유지) #de0e6e9e98d0|SHARED_MEMORY.md#§0
 W-0026|2026-11-30T07:24:00+09:00|event|HOT 우선 읽기 문구 제안 — 총괄이 memory/USER.md에 적용 대기 #2866d66fe903|notes/long-memory-protocol-2026-11-30.md#5
