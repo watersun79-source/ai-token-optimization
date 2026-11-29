@@ -21,7 +21,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 
 ## 2. 복원 순서 (한 겹이 막히면 즉시 다음 겹)
 
-이 저장소 `main`은 인증 없이 `raw.githubusercontent.com`으로 읽힙니다. 리셋 후에도 살아남는 1순위 통로입니다. raw 응답 크기나 내용이 저장소 API가 말하는 실제 값과 다르면 CDN 캐시(최대 몇 분)일 수 있으니, `?cb=<현재시각>` 같은 캐시 회피 쿼리를 붙여 다시 받고 두 값을 비교한 뒤 판단합니다.
+이 저장소 `main`은 인증 없이 `raw.githubusercontent.com`으로 읽힙니다. 리셋 후에도 살아남는 1순위 통로입니다. **복원은 요약이 아니라 전문을 읽는 일입니다.** `STATE.md` 세 줄은 색인이고, `SHARED_MEMORY.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md`를 처음부터 끝까지 읽어야 복원이 끝납니다. raw 응답 크기나 내용이 저장소 API가 말하는 실제 값과 다르면 CDN 캐시(최대 몇 분)일 수 있으니, `?cb=<현재시각>` 같은 캐시 회피 쿼리를 붙여 다시 받고 두 값을 비교한 뒤 판단합니다.
 
 1. **이 카드**: `https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/RESTORE.md`
 2. **상태 색인**: 같은 저장소 `STATE.md`
@@ -33,7 +33,9 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 8. **Google Drive**: `watersun79@gmail.com`의 `SHARED_MEMORY.md`(파일 ID `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ`), `PICKLE_MEMORY.md`(파일 ID `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`).
 9. **피클 AI 작업공간**: `external-memory/SHARED_MEMORY.md`, `STATE.md`, `RESTORE.md`, `PICKLE_MEMORY.md`.
 10. **보조 겹**: Google Docs `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, Google Docs `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`, Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열, 1행=1줄).
-11. **메일·할 일 겹**: Gmail(`watersun79@gmail.com`) 자기 앞 초안(제목과 본문 첫 줄이 `USER TONE:` 문장, 전문 수록), Google Tasks "공용 기억 복원" 항목. 네이버 메일은 서버 초안함 저장 기능이 없어 작업공간 `drafts/`의 .eml로만 있고 외부 겹이 아닙니다.
+11. **비공개 상세 기억 `ALL_MEMORY.md`**: 공개 저장소에 없습니다. 작업공간 `external-memory/ALL_MEMORY.md`, Google Drive, Google Docs, Slack #랜덤에만 있습니다. 리셋 직후에는 **이 문서를 처음부터 끝까지 읽습니다**. 요약만 읽지 않습니다. 없으면 다음 겹으로 넘어갑니다.
+12. **공개 상세 기억 `PICKLE_MEMORY.md`**: 저장소 `main`, 이슈 #33, Slack, Drive, Docs, 작업공간. 개인정보를 뺀 성향·말투·규칙·연혁·미결 항목이 들어 있습니다. 이것도 전문을 읽습니다.
+13. **메일·할 일 겹**: Gmail(`watersun79@gmail.com`) 자기 앞 초안(제목과 본문 첫 줄이 `USER TONE:` 문장, 전문 수록), Google Tasks "공용 기억 복원" 항목. 네이버 메일은 서버 초안함 저장 기능이 없어 작업공간 `drafts/`의 .eml로만 있고 외부 겹이 아닙니다.
 
 ---
 
@@ -94,9 +96,10 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 4. `STATE.md`에 세 항목이 글자 그대로 있는가.
 5. 끝에 `CANONICAL:` 꼬리줄이 있는가.
 6. `CHATGPT_MEMORY.md`가 도착했는가(미도착이면 미도착으로 기록).
-7. 복원 카드가 **전문 복원에 충분한가**: 말투·운영 규칙·협업 규칙·형식·403 처리·금지사항이 이 카드나 `SHARED_MEMORY.md`에 실제 문장으로 남아 있는가. 요약만 남은 겹은 어긋난 겹으로 봅니다.
-8. 복원 직후 첫 답이 반말이고 애교조·존댓말이 아닌가(말투 자기 점검).
-9. 위 항목 중 하나라도 어긋나면 성공한 겹의 내용으로 어긋난 겹을 다시 씁니다.
+7. `RESTORE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md` 세 문서가 존재하고 최소 분량(각 4,000바이트 이상)을 넘는가. 요약만 남은 겹은 어긋난 겹으로 봅니다.
+8. 복원 카드가 **전문 복원에 충분한가**: 말투·운영 규칙·협업 규칙·형식·403 처리·금지사항이 이 카드나 `SHARED_MEMORY.md`에 실제 문장으로 남아 있는가. 요약만 남은 겹은 어긋난 겹으로 봅니다.
+9. 복원 직후 첫 답이 반말이고 애교조·존댓말이 아닌가(말투 자기 점검).
+10. 위 항목 중 하나라도 어긋나면 성공한 겹의 내용으로 어긋난 겹을 다시 씁니다.
 
 ---
 
