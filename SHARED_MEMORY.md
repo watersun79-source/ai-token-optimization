@@ -143,6 +143,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)
 10. (예정) 저장소 `CHATGPT_MEMORY.md` — ChatGPT 사이트 공용 메모리 218건 원문 내보내기. 2026-11-29 19:57 KST 요청, 미도착.
 11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다.
+12. Notion `편득주의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
 
 ## 사용자 말투 선호 (USER TONE)
 
