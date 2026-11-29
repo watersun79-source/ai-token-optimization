@@ -4,7 +4,8 @@
 층 구조
 - HOT   external-memory/HOT.md      세션 첫 읽기. 2,048B 상한. WARM 에서 생성.
 - WARM  external-memory/WARM.md     색인. 한 줄 = 한 항목(ID|시각|종류|한 줄|위치).
-        커지면 external-memory/warm/*.tsv 로 날짜별 쪼갬(compact.py) → query.py 가 병렬 조회.
+        커지면 external-memory/warm/<10년대>s/WARM-<연>.tsv 로 연 단위 쪼갬(compact.py) → query.py 가 병렬 조회.
+        50년 보존: 연 단위 파일 → 10년대 묶음(warm/2020s/ … warm/2070s/) 두 단계.
 - COLD  memory/history/*.jsonl, memory/episodes/*.md, notes/*.md, external-memory/COLD/*.md
         통째로 읽지 않는다. 색인이 가리키는 항목만 꺼낸다.
 
@@ -111,7 +112,7 @@ def warm_all_entries() -> list[dict]:
     entries, _ = parse_warm()
     seen = {e["id"] for e in entries}
     if WARM_DIR.exists():
-        for shard in sorted(WARM_DIR.glob("*.tsv")):
+        for shard in sorted(WARM_DIR.rglob("*.tsv")):
             for line in shard.read_text(encoding="utf-8").splitlines():
                 if line.startswith("W-") and line.count("|") >= 4:
                     parts = line.split("|")

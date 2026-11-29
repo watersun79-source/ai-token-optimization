@@ -95,7 +95,12 @@ def demote(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
 
 
 def shard(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
-    """WARM 이 커지면 오래된 항목을 월별 tsv 로 떼어낸다(조회는 query.py 가 병렬)."""
+    """WARM 이 커지면 오래된 항목을 연 단위 tsv 로 떼어낸다(조회는 query.py 가 병렬).
+
+    50~100년 보존 구조(2단): `warm/<10년대>s/WARM-<연>.tsv`
+      예: `warm/2020s/WARM-2026.tsv` … `warm/2120s/WARM-2126.tsv`
+    연 단위 파일 → 10년 단위 폴더. 100년(2126년)까지 이 규칙 하나로 끝난다.
+    """
     if C.nbytes(C.WARM.read_text(encoding="utf-8")) <= C.WARM_SOFT_MAX_BYTES:
         return entries, 0
     cutoff = (C.now_kst() - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H:%M")
@@ -104,12 +109,17 @@ def shard(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
     buckets: dict[str, list[str]] = {}
     for e in entries:
         if e["ts"][:16] < cutoff:
-            buckets.setdefault(e["ts"][:7] or "unknown", []).append(C.entry_line(e))
+            year = e["ts"][:4] if e["ts"][:4].isdigit() else "unknown"
+            buckets.setdefault(year, []).append(C.entry_line(e))
             moved += 1
         else:
             keep.append(e)
-    for month, rows in buckets.items():
-        path = C.WARM_DIR / f"WARM-{month}.tsv"
+    for year, rows in buckets.items():
+        if year.isdigit():
+            path = C.WARM_DIR / f"{year[:3]}0s" / f"WARM-{year}.tsv"
+        else:
+            path = C.WARM_DIR / f"WARM-{year}.tsv"
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fh:
             for row in rows:
                 fh.write(row + "\n")
@@ -122,10 +132,10 @@ def learn(entries: list[dict], others: list[str]) -> int:
     lines: list[str] = []
     if log.exists():
         blocks = [b for b in log.read_text(encoding="utf-8").split("\n## ") if b.strip()]
-        if blocks:
-            head = blocks[0].strip().splitlines()
-            title = head[0].replace("v", "v", 1)[:80]
-            lines.append(f"이번 주 학습: {title}")
+        heads = [b.strip().splitlines()[0].lstrip("# ").strip() for b in blocks if b.strip().splitlines()]
+        if heads:
+            # 마지막 항목(가장 최근)의 제목을 쓴다 — 파일 맨 앞 머리글은 제목이 아니다.
+            lines.append(f"이번 주 학습: {heads[-1][:80]}")
     week_ago = (C.now_kst() - timedelta(days=7)).strftime("%Y-%m-%d")
     fails = []
     if C.METRICS.exists():

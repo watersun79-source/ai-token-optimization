@@ -27,7 +27,8 @@ import common as C
 def shards() -> list[Path]:
     files = [C.WARM] if C.WARM.exists() else []
     if C.WARM_DIR.exists():
-        files.extend(sorted(C.WARM_DIR.glob("*.tsv")))
+        # 50~100년 보존 구조: warm/<10년대>s/WARM-<연>.tsv (하위 폴더까지 훑는다)
+        files.extend(sorted(C.WARM_DIR.rglob("*.tsv")))
     if C.COLD_DIR.exists():
         files.extend(sorted(C.COLD_DIR.glob("*.tsv")))
     return files

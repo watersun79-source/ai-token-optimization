@@ -127,6 +127,30 @@ def main(argv: list[str]) -> int:
     add(f"색인 조회 <{C.INDEX_QUERY_MAX_SECS}s", idx_secs < C.INDEX_QUERY_MAX_SECS,
         f"{idx_secs:.4f}s · shard {len(q_shards)}개")
 
+    # 7 속도·비용 상한(50년 운용) — 기록 경로·HOT 생성·기록 1건 평균 바이트
+    t3 = time.perf_counter()
+    import hot_build as HB
+    _size, _text = HB.build()
+    hot_build_secs = time.perf_counter() - t3
+    add("hot_build 생성 <1.0s", hot_build_secs < 1.0, f"{hot_build_secs:.4f}s")
+
+    import tempfile
+    t4 = time.perf_counter()
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td) / "inbox.jsonl"
+        C.append_jsonl(tmp, {"ts": C.ts_iso(), "raw": "측정 1건", "fp": "measure1"})
+        C.append_jsonl(tmp, {"ts": C.ts_iso(), "raw": "측정 2건", "fp": "measure2"})
+        (Path(td) / "WARM.md").write_text(
+            "\n".join(C.entry_line(e) for e in entries) + "\n", encoding="utf-8")
+    record_secs = time.perf_counter() - t4
+    add("기록 경로(inbox+WARM 쓰기) <0.5s", record_secs < 0.5, f"{record_secs:.4f}s · inbox_append 의 쓰기 부분")
+
+    if entries:
+        avg = sum(C.nbytes(C.entry_line(e)) for e in entries) / len(entries)
+        year_10 = int(avg * 10 * 365)
+        add("기록 1건 평균 ≤300B", avg <= 300,
+            f"{avg:.0f}B/건 · 하루 10건 연 {year_10:,}B · 50년 {year_10 * 50:,}B")
+
     fails = [r for r in rows if not r["ok"]]
     if args.json:
         print(json.dumps({"rows": rows, "fail": len(fails)}, ensure_ascii=False, indent=2))
