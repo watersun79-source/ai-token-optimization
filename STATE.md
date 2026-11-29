@@ -2,7 +2,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 
 # STATE — 공용 기억 현재 상태 (2026-11-29 19:52 KST)
 
-이 파일은 상태 세 줄만 담은 한 장입니다. 전문은 SHARED_MEMORY.md, 복원 절차는 RESTORE.md에 있습니다.
+이 파일은 상태 세 줄만 담은 한 장입니다. 세 줄은 색인일 뿐이고, 복원은 RESTORE.md와 SHARED_MEMORY.md 전문을 읽어서 합니다. 요약만 읽고 "복원됐다"고 말하지 않습니다.
 
 - 저장소 사본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/STATE.md
 - 작업공간 사본: external-memory/STATE.md
