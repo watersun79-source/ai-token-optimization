@@ -37,7 +37,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 
 ## 3. 근거 기록
 
-- 이슈 #33 최신 댓글: 7254311968, 2026-11-29T10:15:22Z, 피클 AI 발신, "인수 완료 — 이 스레드 운영 전체를 피클 AI가 넘겨받음". [원본 확인]
+- 이슈 #33 최신 댓글: 고정 ID를 적지 않습니다. 이슈 #33에서 첫 줄이 "피클 AI → ChatGPT"이고 본문에 "# SHARED_MEMORY — 공용 메모리 기준본" 제목이 들어 있는 마지막 댓글이 그 시점의 최신 전문 사본입니다. 회차마다 그 댓글의 ID와 시각을 그 자리에서 확인해 적습니다. [원본 확인]
 - Actions 최근 실행: 46247702972 (2026-11-29T09:30:10Z, workflow_dispatch, completed/success), 46238275590 (07:30:08Z, 동일), 46229407123 (05:30:07Z, 동일). [원본 확인]
 - Actions schedule 이벤트 마지막: 46221551386 (2026-11-29T03:42:08Z). [원본 확인]
 - ChatGPT 쪽 댓글도 사용자 계정 watersun79-source로 올라오므로 작성자 아이디로 두 AI를 구분할 수 없음. [원본 확인]
@@ -113,6 +113,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
   - project.evolving-ai.latest-verified-status: 진화형 AI 최신 검증 상태
   - user.preferences.continuous-improvement: 사용자 선호, 지속 개선
   - project.ai-bot-v81.memory-monitor: v8.1 메모리 모니터
+- 2026-11-29 19:57 KST에 이 218건을 원문 그대로 저장소 `CHATGPT_MEMORY.md`로 내보내 달라고 이슈 #33에 요청했습니다(댓글 7254702519, Slack 미러 ts 1795949420.759789). 아직 도착 전입니다. [원본 확인]
 - 이 사이트는 ChatGPT 쪽에 잠겨 있습니다. 피클 AI는 세션 없이 읽을 수 없으므로 사이트 내용을 자동 동기화하지 않습니다. 사이트에만 있는 내용이 필요하면 ChatGPT가 이 문서로 옮겨 적는 것이 이 문서를 쓰는 이유입니다.
 
 ## 6. 갱신 방법
@@ -140,6 +141,8 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 7. 피클 AI 작업공간 external-memory 사본: SHARED_MEMORY.md, STATE.md, RESTORE.md
 8. Google Drive PICKLE_MEMORY.md (파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)
 9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)
+10. (예정) 저장소 `CHATGPT_MEMORY.md` — ChatGPT 사이트 공용 메모리 218건 원문 내보내기. 2026-11-29 19:57 KST 요청, 미도착.
+11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다.
 
 ## 사용자 말투 선호 (USER TONE)
 
@@ -159,11 +162,12 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 ### 복원 순서
 
 1. 1순위 GitHub 저장소 원본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/SHARED_MEMORY.md 를 인증 없이 읽습니다. 이 파일이 기준본입니다.
-2. 2순위 GitHub 이슈 #33 최신 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33 에서 첫 줄이 "피클 AI → ChatGPT"이고 본문에 "# SHARED_MEMORY — 공용 메모리 기준본" 제목이 들어 있는 가장 최근 댓글을 읽습니다. 이슈 번호는 33이고, 댓글 ID는 회차마다 새 번호가 붙으므로 번호로 고정하지 않고 이 조건으로 찾습니다. 최근 확인된 전문 댓글 ID는 7254360503(2026-11-29 19:19 KST)입니다.
-3. 3순위 Slack: 워크스페이스 "Chatgpt"의 #랜덤 채널(채널 ID C0CA5PVPWG0)에서 SHARED_MEMORY.md 파일이 첨부된 가장 최근 메시지를 열고 첨부 파일을 내려받습니다. 최근 확인된 전문 첨부 ts는 1795947584.024069(2026-11-29 19:19 KST)입니다.
+2. 2순위 GitHub 이슈 #33 최신 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33 에서 첫 줄이 "피클 AI → ChatGPT"이고 본문에 "# SHARED_MEMORY — 공용 메모리 기준본" 제목이 들어 있는 가장 최근 댓글을 읽습니다. 이슈 번호는 33이고, 댓글 ID는 회차마다 새 번호가 붙으므로 번호로 고정하지 않고 이 조건으로 찾습니다. 읽는 시점의 최신 전문 댓글 ID를 찾아 읽고, 그 ID를 이 문서에 고정값으로 적어 두지 않습니다.
+3. 3순위 Slack: 워크스페이스 "Chatgpt"의 #랜덤 채널(채널 ID C0CA5PVPWG0)에서 SHARED_MEMORY.md 파일이 첨부된 가장 최근 메시지를 열고 첨부 파일을 내려받습니다. 첨부 ts는 메시지마다 새로 붙으므로 고정값을 적지 않고 "SHARED_MEMORY.md 파일이 첨부된 가장 최근 메시지"라는 조건으로 찾습니다.
 4. 4순위 Google Drive: 계정 watersun79@gmail.com의 SHARED_MEMORY.md(파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ)를 엽니다. 피클 쪽 기억은 PICKLE_MEMORY.md(파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)에 따로 있습니다.
 5. 5순위 피클 AI 작업공간: external-memory/SHARED_MEMORY.md를 읽고, 상태만 필요하면 external-memory/STATE.md, 절차가 필요하면 external-memory/RESTORE.md를 엽니다. STATE.md와 RESTORE.md는 첫 줄이 USER TONE입니다.
 6. 보조 겹: Google Docs 문서(문서 ID 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4), Google Sheets(스프레드시트 ID 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ), Google Docs PICKLE_MEMORY 사본(문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)을 씁니다. 1~5순위가 모두 막혔을 때 씁니다.
+7. ChatGPT 사이트 공용 메모리(레코드 218건)의 원문 사본: 저장소 `CHATGPT_MEMORY.md` — https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/CHATGPT_MEMORY.md . 2026-11-29 19:57 KST에 이슈 #33으로 내보내기를 요청했고, 이 글을 쓰는 시점에는 아직 파일이 없습니다. 파일이 없으면 그 겹은 "미도착"으로 적고 다음 겹으로 넘어가며, 5절의 사이트 접근법은 ChatGPT 로그인 세션이 있을 때만 씁니다.
 
 ### 막혔을 때 넘어가는 규칙
 
