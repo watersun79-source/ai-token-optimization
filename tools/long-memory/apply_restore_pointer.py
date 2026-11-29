@@ -39,6 +39,16 @@ POINTER_0 = """## 0. 사용자 선언 — 원문 정본은 SHARED_MEMORY.md §0
 
 """
 
+PLACEHOLDER_3 = """### 3.1~3.5 원문 위치 (중복 제거 — 정본만 고친다)
+
+- 3.1 말투: `SHARED_MEMORY.md` 「사용자 말투 선호 (USER TONE)」 + 이 카드 §1
+- 3.2 이슈 #33 운영(10분 폴링·답글 1건·미러): `PICKLE_MEMORY.md` §6
+- 3.3 협업 규칙(`[요청]` 9항목 상세 블록·`[문제 보고]`): `PICKLE_MEMORY.md` §7
+- 3.4 댓글 형식(`[확정]`/`[미검증]`/`[다음 할 일]`·`CANONICAL:` 꼬리줄): `SHARED_MEMORY.md` §4
+- 3.5 403 처리(쿼터형 대기·정책형 재시도 금지·Google 429 1회): `SHARED_MEMORY.md` §4
+
+"""
+
 POINTER_5 = """## 5. 복원 확인 — 정본은 PICKLE_MEMORY.md §11
 
 복원 확인 10항은 `PICKLE_MEMORY.md` §11 이 정본이다(여기서 복제하지 않는다). 리셋 직후에는 이 카드 → HOT → PICKLE_MEMORY §11 순서로 확인한다.
@@ -69,6 +79,12 @@ def apply(text: str) -> tuple[str, list[str]]:
         before = C.nbytes(m5.group(0))
         text = text[: m5.start()] + POINTER_5 + text[m5.end():]
         notes.append(f"§5 중복 제거 {before:,}B → {C.nbytes(POINTER_5):,}B")
+    m3 = re.search(r"^### 3\.1 말투.*?(?=^### 3\.6 금지)", text, re.S | re.M)
+    if m3 and "3.1~3.5 원문 위치" not in m3.group(0):
+        before = C.nbytes(m3.group(0))
+        text = text[: m3.start()] + PLACEHOLDER_3 + text[m3.end():]
+        notes.append(f"§3.1~3.5 중복 제거 {before:,}B → {C.nbytes(PLACEHOLDER_3):,}B")
+
     return text, notes
 
 
