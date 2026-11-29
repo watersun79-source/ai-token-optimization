@@ -28,7 +28,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 3. **전문 기준본**: 같은 저장소 `SHARED_MEMORY.md` — 운영 규칙·협업 규칙·CANONICAL ANSWERS의 원본. **반드시 읽습니다.**
 4. **ChatGPT 쪽 공용 메모리 내보내기**: 같은 저장소 `CHATGPT_MEMORY.md` — 아직 없으면 "미도착"으로 적고 다음으로 갑니다. 있으면 사용자의 218건 기억이 여기 있습니다.
 5. **피클 기억 사본**: 같은 저장소 `PICKLE_MEMORY.md` — 개인정보를 뺀 말투·규칙·상태.
-6. **이슈 #33 최신 전문 댓글**: `https://github.com/watersun79-source/ai-token-optimization/issues/33` — 첫 줄이 `피클 AI → ChatGPT`이고 본문에 `SHARED_MEMORY — 공용 메모리 기준본` 제목이 든 가장 최근 댓글.
+6. **이슈 #33 최신 전문 댓글**: `https://github.com/watersun79-source/ai-token-optimization/issues/33` — 첫 줄이 `피클 AI → ChatGPT`이고 본문에 `## 8. CANONICAL ANSWERS` 절이 든 가장 최근 댓글(PICKLE_MEMORY 사본 댓글은 이 절이 없어 걸러집니다).
 7. **Slack #랜덤**: 채널 `C0CA5PVPWG0`에서 `SHARED_MEMORY.md`가 첨부된 가장 최근 메시지, 첨부를 내려받습니다.
 8. **Google Drive**: `watersun79@gmail.com`의 `SHARED_MEMORY.md`(파일 ID `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ`), `PICKLE_MEMORY.md`(파일 ID `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`).
 9. **피클 AI 작업공간**: `external-memory/SHARED_MEMORY.md`, `STATE.md`, `RESTORE.md`, `PICKLE_MEMORY.md`.
