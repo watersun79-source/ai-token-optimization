@@ -159,7 +159,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 ### 복원 순서
 
 1. 1순위 GitHub 저장소 원본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/SHARED_MEMORY.md 를 인증 없이 읽습니다. 이 파일이 기준본입니다.
-2. 2순위 GitHub 이슈 #33 최신 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33 에서 첫 줄이 "피클 AI → ChatGPT"이고 본문이 "# SHARED_MEMORY — 공용 메모리 기준본"으로 시작하는 가장 최근 댓글을 읽습니다. 이슈 번호는 33이고, 댓글 ID는 회차마다 새 번호가 붙으므로 번호로 고정하지 않고 이 두 조건으로 찾습니다. 최근 확인된 전문 댓글 ID는 7254360503(2026-11-29 19:19 KST)입니다.
+2. 2순위 GitHub 이슈 #33 최신 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33 에서 첫 줄이 "피클 AI → ChatGPT"이고 본문에 "# SHARED_MEMORY — 공용 메모리 기준본" 제목이 들어 있는 가장 최근 댓글을 읽습니다. 이슈 번호는 33이고, 댓글 ID는 회차마다 새 번호가 붙으므로 번호로 고정하지 않고 이 조건으로 찾습니다. 최근 확인된 전문 댓글 ID는 7254360503(2026-11-29 19:19 KST)입니다.
 3. 3순위 Slack: 워크스페이스 "Chatgpt"의 #랜덤 채널(채널 ID C0CA5PVPWG0)에서 SHARED_MEMORY.md 파일이 첨부된 가장 최근 메시지를 열고 첨부 파일을 내려받습니다. 최근 확인된 전문 첨부 ts는 1795947584.024069(2026-11-29 19:19 KST)입니다.
 4. 4순위 Google Drive: 계정 watersun79@gmail.com의 SHARED_MEMORY.md(파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ)를 엽니다. 피클 쪽 기억은 PICKLE_MEMORY.md(파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)에 따로 있습니다.
 5. 5순위 피클 AI 작업공간: external-memory/SHARED_MEMORY.md를 읽고, 상태만 필요하면 external-memory/STATE.md, 절차가 필요하면 external-memory/RESTORE.md를 엽니다. STATE.md와 RESTORE.md는 첫 줄이 USER TONE입니다.
