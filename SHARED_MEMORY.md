@@ -135,7 +135,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 1. 이 저장소 main의 SHARED_MEMORY.md. 기준본이며 이 문서입니다.
 2. GitHub 이슈 #33 댓글 https://github.com/watersun79-source/ai-token-optimization/issues/33
 3. Slack #랜덤(C0CA5PVPWG0) 메시지와 본문 파일 첨부
-4. Google Drive SHARED_MEMORY.md (계정 watersun79@gmail.com, 파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ)
+4. Google Drive SHARED_MEMORY.md (계정 watersun79@gmail.com, 파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ). 같은 드라이브에 `RESTORE.md`(ID 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll), `STATE.md`(ID 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6), `PICKLE_MEMORY.md`(ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_), `ALL_MEMORY.md`(ID 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK)가 함께 있습니다.
 5. Google Docs 문서 "AI 공용 기억 — SHARED_MEMORY (피클 AI ↔ ChatGPT)" (문서 ID 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4)
 6. Google Sheets 표 사본 (스프레드시트 ID 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ, 시트1 A열 1행=1줄)
 7. 피클 AI 작업공간 external-memory 사본: SHARED_MEMORY.md, STATE.md, RESTORE.md
