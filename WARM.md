@@ -25,7 +25,7 @@ W-0016|2026-11-30T07:02|rule|"항상 업데이트 하고 진화해" — 새 방�
 W-0017|2026-11-30T07:06|rule|그 자리에서 말한 지시는 즉시 기록(시각·원문·해석·적용처), 되풀이시키지 않는다|SHARED_MEMORY.md#§0
 W-0018|2026-11-30T07:07|rule|기억 기간은 종료되기 전까지(6개월·1년·2년) — 전부 메모하고 항상 확인|SHARED_MEMORY.md#§0
 W-0019|2026-11-30T07:07|state|공용 기억 15겹 가동 · 이슈#33 10분 감시 · 🛡 365일 점검 5.4~7.4초|STATE.md#[확정]
-W-0020|2026-11-30T07:07|state|장기 기억 3층 HOT/WARM/COLD v1.4.0 — 세션 첫 읽기를 HOT 한 장으로 고정|external-memory/PROTOCOL.md
+W-0020|2026-11-30T07:07|state|장기 기억 3층 HOT/WARM/COLD v1.6.0 — 세션 첫 읽기를 HOT 한 장으로 고정|external-memory/PROTOCOL.md
 W-0021|2026-11-30T07:07|state|진행 중: v1.3.0 전 예약 액션 감사(05:40~05:55 분산·state-only 읽기)|notes/self-upgrade-log.md#v1.3.0
 W-0022|2026-11-30T07:09|rule|기억 프로토콜을 병렬 처리 최적화로 실제 구현(문서+스크립트)|external-memory/PROTOCOL.md
 W-0023|2026-11-30T07:10|rule|분석에서 끝내지 말고 그 자리에서 수정까지 적용(보고서만 금지)|external-memory/PROTOCOL.md
