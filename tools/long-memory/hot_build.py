@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
 
-VERSION = "1.4.0"
+VERSION = "1.6.0"
 STATE_CHARS = 56
 RULE_CHARS = 38
 

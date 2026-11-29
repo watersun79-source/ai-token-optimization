@@ -1,4 +1,4 @@
-version: 1.4.0 · updated: 2026-11-30T07:10:59+09:00
+version: 1.6.0 · updated: 2026-11-30T07:10:59+09:00
 # WARM — 색인 (한 줄 = 한 항목)
 
 읽기: 이 파일을 통째로 읽지 않는다. `python3 external-memory/tools/query.py "검색어" --cold` 로 항목만 꺼낸다.
