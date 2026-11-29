@@ -31,3 +31,4 @@ W-0022|2026-11-30T07:09|rule|기억 프로토콜을 병렬 처리 최적화로 �
 W-0023|2026-11-30T07:10|rule|분석에서 끝내지 말고 그 자리에서 수정까지 적용(보고서만 금지)|external-memory/PROTOCOL.md
 W-0024|2026-11-30T07:11:00|rule|검증→적용, 1년 후 꺼내기 시험, 읽기 속도 상한, 기억 구조 변경 시 버전, 야간 학습 3줄 #c8e16e8ce88e|external-memory/PROTOCOL.md
 W-0025|2026-11-30T07:18:00|rule|예약 점검 회차에 인터넷 공용 기억 저장소 탐색·접속 단계 추가(공개 게시 금지 유지) #de0e6e9e98d0|SHARED_MEMORY.md#§0
+W-0026|2026-11-30T07:24:00+09:00|event|HOT 우선 읽기 문구 제안 — 총괄이 memory/USER.md에 적용 대기 #2866d66fe903|notes/long-memory-protocol-2026-11-30.md#5
