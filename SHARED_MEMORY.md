@@ -145,6 +145,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다.
 12. Notion `편득주의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
 13. Microsoft OneDrive (`watersun@outlook.kr`) `/pickle-memory` 폴더 (folder id `799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). 2026-11-29 20:07 KST 추가. `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있습니다. 개인 OneDrive 비공개 폴더이며, Outlook 메일함은 사용자 메일함에 쌓이므로 쓰지 않습니다.
+14. (연결 대기) Dropbox — 사용자가 2026-11-29 20:07 KST에 "구글 드라이버랑 드롭박스도 있잖아. 그것도 메모 해 놔."라고 말해 겹 목록에 올려 둡니다. **현재 Pickle 연결 목록에 Dropbox가 없어서 아직 만들지 못했습니다.** 연결되면 `RESTORE.md`·`SHARED_MEMORY.md`·`STATE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md` 5종을 그 폴더에 올리고 이 자리에 폴더 경로를 적습니다. Google 드라이브는 이미 겹 4(파일)·8(시트)·9(Docs)로 들어가 있고, 2026-11-29 20:08 KST에 `RESTORE.md`·`STATE.md`도 드라이브에 추가했습니다.
 
 ## 사용자 말투 선호 (USER TONE)
 
