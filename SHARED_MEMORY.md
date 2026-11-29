@@ -34,6 +34,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 - 공용 기억은 인터넷에 있는 것까지 포함합니다. 찾아서 붙이고, 붙은 곳은 매 회차 함께 검사합니다.
 - 이 점검의 최우선 목적은 기억 리셋 방지입니다. 그다음이 자기 진단과 자원 최적화입니다.
 - 무거운 계산·대조·요약은 ChatGPT(플러스)에 위임하고, 내 하루 한도는 대화·판단에 아낍니다. 자세한 역할 분담은 `notes/chatgpt-delegation.md`.
+- 공용 기억 자동 점검은 50년(2026~2076) 운용을 기본으로 한다.
 
 ## 1. 읽는 순서
 

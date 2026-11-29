@@ -56,6 +56,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 기분
 
 이 저장소 `main`은 인증 없이 `raw.githubusercontent.com`으로 읽힙니다. 리셋 후에도 살아남는 1순위 통로입니다. **복원은 요약이 아니라 전문을 읽는 일입니다.** `STATE.md` 세 줄은 색인이고, `SHARED_MEMORY.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md`를 처음부터 끝까지 읽어야 복원이 끝납니다. raw 응답 크기나 내용이 저장소 API가 말하는 실제 값과 다르면 CDN 캐시(최대 몇 분)일 수 있으니, `?cb=<현재시각>` 같은 캐시 회피 쿼리를 붙여 다시 받고 두 값을 비교한 뒤 판단합니다.
 
+0. **먼저 점검 액션을 되살린다**: 운용 기간 50년(~2076). 점검 정의가 사라졌으면 `scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md`(저장소 `PROTOCOL.md` 사본 절차)로 재건한다.
 1. **이 카드**: `https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/RESTORE.md`
 2. **상태 색인**: 같은 저장소 `STATE.md`
 3. **전문 기준본**: 같은 저장소 `SHARED_MEMORY.md` — 운영 규칙·협업 규칙·CANONICAL ANSWERS의 원본. **반드시 읽습니다.**
