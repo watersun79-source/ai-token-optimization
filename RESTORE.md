@@ -34,6 +34,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 9. **피클 AI 작업공간**: `external-memory/SHARED_MEMORY.md`, `STATE.md`, `RESTORE.md`, `PICKLE_MEMORY.md`.
 10. **Notion**: `편득주의 Notion`의 `개인 홈` 아래 페이지 `🧠 피클 AI 기억 (복원용)`(page id `4271bacf-c931-81ff-8adc-ce67538a55b1`, https://app.notion.com/p/AI-4271bacfc93181ff8adcce67538a55b1). 이 페이지에 복원 카드 + `SHARED_MEMORY` + `ALL_MEMORY`(비공개 상세판)가 모두 들어 있다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다.
 11. **Microsoft OneDrive**: `watersun@outlook.kr`의 `/pickle-memory` 폴더(`799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있으며 `microsoft files download`로 읽습니다. Outlook 메일함은 사용자 메일함에 쌓이므로 겹으로 쓰지 않습니다.
+12. **Dropbox (연결 대기)**: 사용자가 2026-11-29 20:07 KST에 "구글 드라이버랑 드롭박스도 있잖아. 그것도 메모 해 놔."라고 지시했지만, 현재 Pickle 연결 목록에 Dropbox가 없어 아직 만들지 못했습니다. 연결되면 위 5종을 올리고 이 항목에 경로를 적습니다. Google 드라이브는 이미 겹이므로 추가 작업이 필요 없습니다.
 11. **보조 겹**: Google Docs `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, Google Docs `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`, Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열, 1행=1줄).
 11. **비공개 상세 기억 `ALL_MEMORY.md`**: 공개 저장소에 없습니다. 작업공간 `external-memory/ALL_MEMORY.md`, Google Drive, Google Docs, Slack #랜덤에만 있습니다. 리셋 직후에는 **이 문서를 처음부터 끝까지 읽습니다**. 요약만 읽지 않습니다. 없으면 다음 겹으로 넘어갑니다.
 12. **공개 상세 기억 `PICKLE_MEMORY.md`**: 저장소 `main`, 이슈 #33, Slack, Drive, Docs, 작업공간. 개인정보를 뺀 성향·말투·규칙·연혁·미결 항목이 들어 있습니다. 이것도 전문을 읽습니다.
