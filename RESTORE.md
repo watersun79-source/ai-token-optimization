@@ -32,7 +32,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 7. **Slack #랜덤**: 채널 `C0CA5PVPWG0`에서 `SHARED_MEMORY.md`가 첨부된 가장 최근 메시지, 첨부를 내려받습니다.
 8. **Google Drive**: `watersun79@gmail.com`의 `SHARED_MEMORY.md`(파일 ID `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ`), `PICKLE_MEMORY.md`(파일 ID `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`).
 9. **피클 AI 작업공간**: `external-memory/SHARED_MEMORY.md`, `STATE.md`, `RESTORE.md`, `PICKLE_MEMORY.md`.
-10. **보조 겹**: Google Docs `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, Google Docs `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`, Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열, 1행=1줄).
+10. **Notion**: `편득주의 Notion`의 `개인 홈` 아래 페이지 `🧠 피클 AI 기억 (복원용)`(page id `4271bacf-c931-81ff-8adc-ce67538a55b1`, https://app.notion.com/p/AI-4271bacfc93181ff8adcce67538a55b1). 이 페이지에 복원 카드 + `SHARED_MEMORY` + `ALL_MEMORY`(비공개 상세판)가 모두 들어 있다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다.
+11. **보조 겹**: Google Docs `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, Google Docs `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`, Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열, 1행=1줄).
 11. **비공개 상세 기억 `ALL_MEMORY.md`**: 공개 저장소에 없습니다. 작업공간 `external-memory/ALL_MEMORY.md`, Google Drive, Google Docs, Slack #랜덤에만 있습니다. 리셋 직후에는 **이 문서를 처음부터 끝까지 읽습니다**. 요약만 읽지 않습니다. 없으면 다음 겹으로 넘어갑니다.
 12. **공개 상세 기억 `PICKLE_MEMORY.md`**: 저장소 `main`, 이슈 #33, Slack, Drive, Docs, 작업공간. 개인정보를 뺀 성향·말투·규칙·연혁·미결 항목이 들어 있습니다. 이것도 전문을 읽습니다.
 13. **메일·할 일 겹**: Gmail(`watersun79@gmail.com`) 자기 앞 초안(제목과 본문 첫 줄이 `USER TONE:` 문장, 전문 수록), Google Tasks "공용 기억 복원" 항목. 네이버 메일은 서버 초안함 저장 기능이 없어 작업공간 `drafts/`의 .eml로만 있고 외부 겹이 아닙니다.
@@ -113,7 +114,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 - Drive `SHARED_MEMORY.md`: `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ` (22,050바이트)
 - Drive `PICKLE_MEMORY.md`: `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`
 - Docs: `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`
-- Sheets: `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ` (시트1!A1:A219)
+- Sheets: `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`
+- Notion: page `4271bacf-c931-81ff-8adc-ce67538a55b1` (`🧠 피클 AI 기억 (복원용)`, 개인 홈 하위) (시트1!A1:A219)
 - Gmail 초안: `r4240972358791157305` · Google Tasks: `MUkxTmpXUVZ1NFRCV28yLQ`
 
 ---
