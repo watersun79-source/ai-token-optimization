@@ -1,0 +1,23 @@
+[
+  {
+    "label": "오늘 지시 07:01 — 동반자 선언",
+    "needle": "동반자",
+    "expect": "동반자 ai"
+  },
+  {
+    "label": "11-29 사건 — ALL_MEMORY Drive 업로드",
+    "needle": "1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK",
+    "expect": "1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK"
+  },
+  {
+    "label": "11-29 규칙 — 요청 9항목 블록",
+    "needle": "9항목 상세 블록",
+    "expect": "9항목 상세 블록"
+  },
+  {
+    "label": "11-29 사건 — 말투 초기화 일지",
+    "needle": "말투 초기화",
+    "expect": "memory/episodes/",
+    "verify": "exists"
+  }
+]

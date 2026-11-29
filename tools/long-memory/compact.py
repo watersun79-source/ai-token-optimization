@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""야간 압축 — 하루치 inbox 를 색인에 병합하고, 오래된 항목을 COLD 로 내리고, HOT 을 다시 뽑는다.
+
+사용:
+  python3 external-memory/tools/compact.py              # 압축 1회
+  python3 external-memory/tools/compact.py --dry-run    # 미리보기(쓰기 없음)
+  python3 external-memory/tools/compact.py --learn      # '이번 주에 배운 것' 3줄을 색인에 남김
+  python3 external-memory/tools/compact.py --keep-days 60
+
+되돌리기: 쓰기 전에 external-memory/COLD/.snapshots/<시각>/ 에 HOT·WARM 을 복사해 둔다.
+          python3 external-memory/tools/compact.py --restore <시각>
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import common as C
+import hot_build
+
+SNAP = C.COLD_DIR / ".snapshots"
+
+
+def snapshot() -> Path:
+    stamp = C.now_kst().strftime("%Y-%m-%dT%H%M")
+    dest = SNAP / stamp
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("HOT.md", "WARM.md"):
+        src = C.EM / name
+        if src.exists():
+            shutil.copy2(src, dest / name)
+    return dest
+
+
+def restore(stamp: str) -> int:
+    src = SNAP / stamp
+    if not src.exists():
+        C.die(f"스냅샷 없음: {src}")
+    for name in ("HOT.md", "WARM.md"):
+        if (src / name).exists():
+            shutil.copy2(src / name, C.EM / name)
+    print(f"복원: {src} → external-memory/")
+    return 0
+
+
+def merge_inbox(entries: list[dict]) -> list[dict]:
+    have = {e["id"] for e in entries}
+    added = 0
+    for path in sorted(C.NOTES.glob("inbox-*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            wid = obj.get("id")
+            if not wid or wid in have:
+                continue
+            text = obj.get("interp") or " ".join((obj.get("raw") or "").split())
+            entries.append({"id": wid, "ts": obj.get("ts", ""), "type": obj.get("type", "rule"),
+                            "text": " ".join(text.split())[:200], "where": f"{path.name}#{obj.get('fp', '-')}"})
+            have.add(wid)
+            added += 1
+    if added:
+        entries.sort(key=C.sort_key)
+    return entries
+
+
+def demote(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
+    cutoff = (C.now_kst() - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H:%M")
+    C.COLD_DIR.mkdir(parents=True, exist_ok=True)
+    buckets: dict[str, list[str]] = {}
+    keep = []
+    for e in entries:
+        if e["type"] == "event" and e["ts"][:16] < cutoff:
+            month = e["ts"][:7] or "unknown"
+            buckets.setdefault(month, []).append(f"{e['id']}|{e['ts']}|{e['text']}|{e['where']}")
+        else:
+            keep.append(e)
+    for month, rows in buckets.items():
+        path = C.COLD_DIR / f"COLD-{month}.md"
+        with path.open("a", encoding="utf-8") as fh:
+            if path.stat().st_size == 0:
+                fh.write(f"# COLD {month} — 압축으로 내려온 항목 (통째로 읽지 않는다)\n\n")
+            for row in rows:
+                fh.write(row + "\n")
+    return keep, sum(len(v) for v in buckets.values())
+
+
+def shard(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
+    """WARM 이 커지면 오래된 항목을 월별 tsv 로 떼어낸다(조회는 query.py 가 병렬)."""
+    if C.nbytes(C.WARM.read_text(encoding="utf-8")) <= C.WARM_SOFT_MAX_BYTES:
+        return entries, 0
+    cutoff = (C.now_kst() - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H:%M")
+    C.WARM_DIR.mkdir(parents=True, exist_ok=True)
+    keep, moved = [], 0
+    buckets: dict[str, list[str]] = {}
+    for e in entries:
+        if e["ts"][:16] < cutoff:
+            buckets.setdefault(e["ts"][:7] or "unknown", []).append(C.entry_line(e))
+            moved += 1
+        else:
+            keep.append(e)
+    for month, rows in buckets.items():
+        path = C.WARM_DIR / f"WARM-{month}.tsv"
+        with path.open("a", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(row + "\n")
+    return keep, moved
+
+
+def learn(entries: list[dict], others: list[str]) -> int:
+    """이번 주에 배운 것 3줄 — 새 방법·새 네트워크·실패한 접근."""
+    log = (C.NOTES / "self-upgrade-log.md")
+    lines: list[str] = []
+    if log.exists():
+        blocks = [b for b in log.read_text(encoding="utf-8").split("\n## ") if b.strip()]
+        if blocks:
+            head = blocks[0].strip().splitlines()
+            title = head[0].replace("v", "v", 1)[:80]
+            lines.append(f"이번 주 학습: {title}")
+    week_ago = (C.now_kst() - timedelta(days=7)).strftime("%Y-%m-%d")
+    fails = []
+    if C.METRICS.exists():
+        for line in C.METRICS.read_text(encoding="utf-8").splitlines():
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("ts", "") >= week_ago and obj.get("fail"):
+                fails.append(f"{obj['ts'][:10]} 실패 {obj['fail']}건")
+    lines.append("이번 주 실패한 접근: " + (", ".join(fails[-3:]) if fails else "없음(검사 전건 통과)"))
+    lines.append(f"이번 주 색인: WARM {len(entries)}항목 · HOT {C.nbytes(C.HOT.read_text(encoding='utf-8')) if C.HOT.exists() else 0:,}B")
+    new_id_base = int(C.next_id(entries)[2:])
+    added = 0
+    for i, text in enumerate(lines[:3]):
+        eid = f"W-{new_id_base + i:04d}"
+        entries.append({"id": eid, "ts": C.ts_iso(), "type": "event", "text": text[:160],
+                        "where": "notes/self-upgrade-log.md"})
+        added += 1
+    C.write_warm(sorted(entries, key=C.sort_key), others)
+    print(f"학습 3줄 → 색인 {added}줄")
+    return added
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--learn", action="store_true")
+    ap.add_argument("--keep-days", type=int, default=C.WARM_KEEP_DAYS)
+    ap.add_argument("--restore", default="")
+    args = ap.parse_args(argv[1:])
+
+    if args.restore:
+        return restore(args.restore)
+
+    entries, others = C.parse_warm()
+    before_hot = C.nbytes(C.HOT.read_text(encoding="utf-8")) if C.HOT.exists() else 0
+    before_warm = C.nbytes(C.WARM.read_text(encoding="utf-8")) if C.WARM.exists() else 0
+    before_n = len(entries)
+
+    if args.dry_run:
+        print(f"[dry-run] WARM {before_n}항목/{before_warm:,}B · HOT {before_hot:,}B — 쓰지 않음")
+        return 0
+
+    snap = snapshot()
+    entries = merge_inbox(entries)
+    entries, demoted = demote(entries, args.keep_days)
+    entries, moved = shard(entries, args.keep_days)
+    C.write_warm(entries, others)
+    if args.learn:
+        entries, others = C.parse_warm()
+        learn(entries, others)
+    hot_build.main(["hot_build.py"])
+
+    after_hot = C.nbytes(C.HOT.read_text(encoding="utf-8"))
+    after_warm = C.nbytes(C.WARM.read_text(encoding="utf-8"))
+    row = {"kind": "compact", "ts": C.ts_iso(), "items_before": before_n, "items_after": len(C.warm_all_entries()),
+           "warm_before": before_warm, "warm_after": after_warm, "hot_before": before_hot,
+           "hot_after": after_hot, "demoted": demoted, "sharded": moved, "snapshot": str(snap.relative_to(C.ROOT))}
+    with C.METRICS.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"압축: WARM {before_n}→{row['items_after']}항목 {before_warm:,}→{after_warm:,}B · "
+          f"HOT {before_hot:,}→{after_hot:,}B · COLD행 {demoted} · shard이동 {moved}")
+    print(f"스냅샷: {row['snapshot']} (되돌리기 --restore {snap.name})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

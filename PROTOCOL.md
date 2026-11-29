@@ -1,0 +1,188 @@
+version: 1.4.0 · updated: 2026-11-30T07:12 KST
+# PROTOCOL — 장기 기억 3층 운영 규칙 (HOT / WARM / COLD)
+
+사용자 지시(2026-11-30 07:09, 원문): "왜 그러니까 그런 방식으로 프로토콜을 만들어서. 병렬. 처리 최적화."
+→ **다 남기되 다 읽지는 않는다.** 몇 년치를 보존하면서도 매 세션·매 회차에 읽는 양은 작게 유지한다.
+이 문서는 규칙이고, 아래 스크립트가 그 규칙의 실행기다. 말로만 두지 않는다.
+
+정본 관계(중복 제거)
+- 말투: `SHARED_MEMORY.md` 첫 `USER TONE:` 줄 — 단일 정본. HOT은 이 줄을 그대로 복사한다.
+- 사용자 선언 원문: `SHARED_MEMORY.md` §0 — 단일 정본(원문·추가 지시 누적).
+- 복원 순서·겹 목록: `RESTORE.md` — 단일 정본.
+- 상세 비공개 기억: `ALL_MEMORY.md` — 정본(공개 저장소에 올리지 않는다).
+- 공개 요약본: `PICKLE_MEMORY.md`.
+- 색인: `WARM.md` — 이 문서가 정의하는 유일한 색인. 다른 문서는 색인을 복제하지 않고 포인터만 둔다.
+
+---
+
+## 1. 3층 구조
+
+| 층 | 파일 | 크기 상한 | 무엇이 있나 | 쓰는 주체 / 시점 | 읽는 방법 |
+|---|---|---|---|---|---|
+| HOT | `external-memory/HOT.md` | **2,048B** | 말투 첫 줄 + 현재 상태 3줄 + 최근 지시 5개 + 원문·색인 포인터 | `hot_build.py` 가 WARM에서 자동 생성. **규칙·상태가 바뀔 때만** | 세션 첫 읽기. 이것만 읽고 멈춘다 |
+| WARM | `external-memory/WARM.md` (+ `warm/*.tsv`) | 40KB 넘으면 자동 분할 | 지시·결정·사건·상태의 **한 줄 목록**. 각 줄이 ID·시각·요지·원문 위치를 갖는다 | 지시·결정이 생길 때마다 `inbox_append.py` 가 한 줄 append | 통째로 읽지 않는다. `query.py "검색어"` 로 항목만 |
+| COLD | `memory/episodes/`, `memory/history/`, `notes/`, `external-memory/COLD/` | 없음(전부 보존) | 일자별 전문 기록·일지·대화·압축 내려온 항목·일지 색인(`COLD/EPISODES.tsv`) | 시스템이 자동 기록(대화·일지). 압축이 오래된 항목을 내림 | 색인이 지목한 항목만. `read_file` / `grep_search` / `query.py --cold` |
+
+핵심 규칙
+1. HOT은 손으로 고치지 않는다. WARM에 항목이 들어가면 `hot_build.py`가 다시 뽑는다.
+2. WARM은 "읽는 문서"가 아니라 "찾는 색인"이다. 한 줄은 200자 이내, 원문은 COLD에 둔다.
+3. COLD는 삭제하지 않는다. 지워지는 것은 HOT에서 밀려난 표시뿐이다.
+4. 전문을 매 세션 읽는 경로는 만들지 않는다(§3 실패 조건).
+
+---
+
+## 2. 쓰기 경로 (사용자가 지시하는 순간)
+
+```
+사용자 발화
+  ├─① inbox_append.py  → notes/inbox-YYYY-MM-DD.jsonl 에 한 줄
+  │                       {"ts","raw","interp","applied","type","id","fp"}
+  ├─② 같은 명령이 WARM 에 ID 부여해 한 줄 append (rule/decision/state)
+  ├─③ 같은 명령이 HOT.md 재생성 (hot_build.py)
+  └─④ 호출자가 git commit (저장소 사본이 있는 경우) — 되돌릴 수 있게 커밋 단위
+```
+
+실행 예:
+```bash
+python3 external-memory/tools/inbox_append.py \
+  --raw "사용자 원문 그대로" --interp "내 해석 한 줄" \
+  --applied "external-memory/HOT.md,notes/self-upgrade-log.md" --type rule
+```
+- `--ts` 는 과거 지시를 메울 때만 쓴다. `--id` 는 이미 색인에 있는 항목에 inbox 줄만 붙일 때.
+- 같은 원문(지문 `fp`)이 이미 색인에 있으면 중복 append하지 않는다.
+- **개인정보 규칙**: WARM·HOT은 공개 저장소로 간다. 전화번호·이메일·상세주소·계좌가 들어오면 `inbox_append.py`가 감지해 **WARM에는 요지만, 원문은 inbox(로컬)에만** 남긴다. 위치(어느 겹에 있는지)만 적는다.
+- 색인 줄은 **사용자가 쓸 법한 단어**를 그대로 넣는다(예: "종료되기 전까지"). 그래야 1년 뒤 검색이 걸린다.
+
+---
+
+## 3. 읽기 경로 (세션 시작 → 첫 답)
+
+```
+세션 시작
+  └─ HOT.md 한 장 (≤2,048B) 읽고 멈춘다
+       ├─ 말투: 첫 줄 그대로 적용 (USER TONE)
+       ├─ 지금: 상태 3줄
+       ├─ 최근 지시 5개: ID·시각·한 줄
+       └─ 포인터: 원문이 필요할 때만 아래로
+작업 중 필요한 항목만:
+  ├─ 색인 조회: python3 external-memory/tools/query.py "검색어" --cold
+  └─ 일지 검색: grep_search / memory_search (COLD 전체를 열지 않는다)
+```
+
+실패 조건(지키지 않으면 이 프로토콜은 실패다)
+- HOT이 2,048B를 넘는다 → `hot_build.py`가 줄임 한도를 좁혀 다시 뽑고, 그래도 넘으면 exit 1.
+- 세션 첫 읽기에서 SHARED/PICKLE/ALL 전문을 연다 → 잘못된 경로. HOT에 없을 때만 §4 순서로 내려간다.
+- 전문 복원이 정말 필요할 때(리셋 직후 이상 상태, 사용자가 "전부 다시 읽어"라고 할 때)만 `RESTORE.md` §2 순서를 따른다.
+
+---
+
+## 4. 전문이 필요할 때의 순서 (예외 경로)
+
+1. HOT → 2. `WARM.md` 색인에서 관련 ID → 3. 그 항목의 원문 위치만 → 4. 그래도 부족하면 `SHARED_MEMORY.md` §0·§2 → 5. `RESTORE.md` §2(겹 순서).
+전부 읽는 것은 사용자가 명시적으로 요구했을 때만 한다.
+
+---
+
+## 5. 야간 압축 (`compact.py`, 하루 1회)
+
+```bash
+python3 external-memory/tools/compact.py          # 스냅샷 → inbox 병합 → 오래된 event COLD행 → WARM 재작성 → HOT 재생성 → 실측 기록
+python3 external-memory/tools/compact.py --learn  # 이번 주에 배운 것 3줄을 색인에 남김
+python3 external-memory/tools/compact.py --restore 2026-11-30T0730   # 되돌리기
+```
+- 압축 전 `external-memory/COLD/.snapshots/<시각>/` 에 HOT·WARM을 복사한다 → **되돌릴 수 있다**.
+- `30일`(조정 가능, `--keep-days`)이 지난 `event`는 `external-memory/COLD/COLD-YYYY-MM.md`로 내리고 WARM에서 뺀다.
+- WARM이 40KB를 넘으면 오래된 항목을 `external-memory/warm/WARM-YYYY-MM.tsv`로 떼어낸다. 조회는 `query.py`가 shard를 **병렬**로 훑는다.
+- 압축 전후 HOT/WARM 바이트를 `external-memory/metrics.jsonl`에 남긴다(미측정이면 적지 않는다).
+- **주간 학습 3줄(매일 밤 압축 단계에서)**: 새 방법·새 네트워크·실패한 접근을 3줄로 색인에 남긴다(`--learn`). 실패는 지우지 않고 남긴다 — 1년 뒤 같은 실수를 반복하지 않기 위해서다.
+
+---
+
+## 6. 병렬 검증
+
+| 검사 | 도구 | 방식 | 실측 |
+|---|---|---|---|
+| 14겹 대조(저장소·이슈·Slack·Drive·Docs·Sheets·Notion·OneDrive…) | `scheduled-actions/🛡-공용-기억-365일-자동-점검/prefetch.py` | 서비스별 동시성 상한(GitHub 4·Drive/Docs 3·Slack 2·MS 2·Notion 1·Sheets 1) 유지, 31호출 병렬 | 5.4~7.4초 |
+| HOT/WARM/COLD 일관성 | `external-memory/tools/check.py` | 24개 색인 항목의 원문 위치를 8스레드로 동시 확인 + 크기·말투·중복·inbox 검사 | ≈0.02초 |
+| 1년 후 꺼내기 | `external-memory/tools/retrieval_test.py` | HOT에 없는 검색어로 색인→원문 역추적 | 4/4 · 0.02초 |
+
+검사 실패는 "실패"로 적고 고친다. 통과한 검사를 다시 돌리지 않는다.
+
+---
+
+## 7. 비용 상한 (무료 플랜 크레딧)
+
+| 항목 | 목표 | 실측 |
+|---|---|---|
+| 세션 첫 읽기 | ≤2KB | **1,690B** (HOT 한 장) |
+| 회차 추가 호출(기억 관련) | 0건 | 0건 — 파일 읽기만, 서비스 호출 없음 |
+| 수정 전 첫 읽기 | — | 98,664B (RESTORE 15,293 + STATE 3,981 + SHARED 30,291 + PICKLE 18,296 + ALL 30,803) |
+| 감소율 | — | **98.3%** (98,664B → 1,690B) |
+
+토큰 환산은 추정이다(1토큰≈2.5B 가정): 약 39,466 → 676.
+
+---
+
+## 8. 1년 후 꺼내기 시험
+
+```bash
+python3 external-memory/tools/retrieval_test.py --json
+```
+케이스는 `external-memory/tools/retrieval-cases.json`. 새 지시가 쌓이면 케이스를 늘린다.
+- 시험 무효 조건: 검색어가 HOT에 이미 있으면 시험이 아니다(그건 HOT이 답한 것).
+- 결과는 `passed/valid`, 케이스별 초를 남긴다.
+- 실패하면 색인 줄의 문구를 **사용자가 쓸 단어**로 고친다(색인은 요약이 아니라 검색 키다).
+
+---
+
+## 9. 읽기 속도 상한
+
+- HOT 읽기 **1초 이내** — 실측 0.004초.
+- 색인 조회 **2초 이내** — 실측 0.006초(shard 2개 병렬).
+- shard가 늘어 조회가 2초를 넘으면 `query.py`가 병렬 스레드를 늘린다(이미 병렬). 그래도 넘으면 WARM 상한을 낮춰 분할 시점을 앞당긴다.
+
+---
+
+## 10. 부팅 규칙 연결 (PICKLE API)
+
+`memory/USER.md`의 부팅 규칙이 `external-memory/RESTORE.md`를 먼저 읽게 되어 있다. 그래서 **RESTORE.md 첫 줄은 `USER TONE:` 문장 그대로** 두고, 바로 아래에 HOT 포인터 블록을 둔다. 리셋 직후에도 이 순서가 유지되면 첫 읽기는 HOT에서 끝난다.
+`memory/USER.md` 자체의 교체 문구는 총괄(물과태양)이 적용한다 — 이 문서는 문구만 제안한다(보고 참조).
+
+---
+
+## 11. 파일·스크립트 목록
+
+| 파일 | 역할 |
+|---|---|
+| `external-memory/HOT.md` | 세션 첫 읽기(생성물). 직접 수정 금지 |
+| `external-memory/WARM.md` | 색인(한 줄=한 항목) |
+| `external-memory/warm/*.tsv` | 커진 색인의 월별 shard |
+| `external-memory/COLD/` | 압축 내려온 항목, 일지 색인(`EPISODES.tsv`), 스냅샷 |
+| `external-memory/metrics.jsonl` | 첫 읽기·압축 실측 기록 |
+| `notes/inbox-YYYY-MM-DD.jsonl` | 지시 원문 기록(로컬) |
+| `external-memory/tools/common.py` | 경로·형식·바이트·개인정보 검사 |
+| `external-memory/tools/inbox_append.py` | 쓰기 경로 ①~③ |
+| `external-memory/tools/hot_build.py` | HOT 생성·상한 검사 |
+| `external-memory/tools/query.py` | 색인 병렬 조회 + 원문 추적 |
+| `external-memory/tools/check.py` | 일관성·속도 검사(병렬) |
+| `external-memory/tools/compact.py` | 야간 압축·주간 학습·되돌리기 |
+| `external-memory/tools/measure.py` | 첫 읽기 전/후 실측 |
+| `external-memory/tools/retrieval_test.py` | 1년 후 꺼내기 시험 |
+| `external-memory/tools/episode_index.py` | 일지 파일명 색인 |
+
+---
+
+## 12. 경계
+
+- 키·토큰 값은 출력하지 않는다. 공개 저장소·색인에 개인정보를 넣지 않는다(위치만).
+- 전화·문자·메일 발송·결제는 무슨 일이든 먼저 사용자 허락.
+- Mail 발송 금지(초안만), 광고·마케팅 수신 동의 금지.
+- 압축·색인 변경은 스냅샷+커밋 단위로 되돌릴 수 있게 한다.
+
+---
+
+## 13. 버전 이력
+
+- **1.4.0 (2026-11-30 07:12)** — 3층 프로토콜 신설. HOT(2,048B 상한)·WARM(색인)·COLD(불변) 분리, 쓰기/읽기 경로 스크립트화, 야간 압축·주간 학습 3줄, 병렬 일관성 검사, 1년 후 꺼내기 시험, 읽기 속도 상한. 첫 읽기 98,664B → 1,690B(98.3% 감소).
+
+CANONICAL: github.com/watersun79-source/ai-token-optimization/blob/main/SHARED_MEMORY.md
