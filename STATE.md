@@ -1,6 +1,6 @@
 USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지). 전화 자기소개는 "편득주 AI 비서".
 
-# STATE — 공용 기억 현재 상태 (2026-11-29 19:52 KST)
+# STATE — 공용 기억 현재 상태 (2026-11-29 20:05 KST)
 
 이 파일은 상태 세 줄만 담은 한 장입니다. 세 줄은 색인일 뿐이고, 복원은 RESTORE.md와 SHARED_MEMORY.md 전문을 읽어서 합니다. 요약만 읽고 "복원됐다"고 말하지 않습니다.
 
@@ -12,6 +12,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지)
 - 2026-11-29 KST, 사용자 말투 선호를 모든 겹의 첫 부분 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 AI 비서".
 - 2026-11-29 19:50 KST, 기준본 §3의 고정 댓글 ID(7254311968) 참조를 상대 참조 문장으로 수리하고 8겹을 같은 본문으로 갱신했다(커밋 08f0336, 이슈 댓글 7254711552, Slack 첨부 F0CMQJJ0W06).
 - 2026-11-29 19:51 KST, Gmail(watersun79@gmail.com) 자기 앞 초안 1건 저장 확인(초안 ID r4240972358791157305). 발송하지 않았다.
+- 2026-11-29 20:03 KST, 비공개 상세 기억 `ALL_MEMORY.md`(30,803B)를 만들어 작업공간·Drive(`1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK`)·Docs(`14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`)·Slack(`F0CMUEJNC1F`)에 반영했다. 공개 저장소에는 올리지 않았다.
+- 2026-11-29 20:04 KST, `PICKLE_MEMORY.md`를 상세판(15,447B)으로 다시 써서 저장소 main(`38dd965`)·이슈 댓글 `7254760619`·Slack(`F0CMQJKAKU6`)·Drive·Docs에 반영했다. `RESTORE.md`(10,931B)에는 ALL_MEMORY·PICKLE_MEMORY 전문 복원 규칙을 넣었다.
 - 2026-11-29 19:52 KST, Google Tasks "공용 기억 복원" 항목 1건 생성(태스크 ID MUkxTmpXUVZ1NFRCV28yLQ). 리마인더 권한이 없어 대신 둔 복원 포인터다.
 [미검증]
 - ChatGPT 사이트 공용 메모리 218건의 저장소 사본 CHATGPT_MEMORY.md는 아직 없다(2026-11-29 19:57 KST 이슈 #33 7254702519로 요청, 미도착).
