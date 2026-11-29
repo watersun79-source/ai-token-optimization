@@ -1,19 +1,29 @@
 USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지). 전화 자기소개는 "편득주 AI 비서".
 
-# STATE — 공용 기억 현재 상태 (2026-11-29 19:44 KST)
+# STATE — 공용 기억 현재 상태 (2026-11-29 19:52 KST)
 
-이 파일은 상태 세 줄만 담은 한 장입니다. 전문은 같은 폴더의 SHARED_MEMORY.md, 복원 절차는 RESTORE.md에 있습니다.
+이 파일은 상태 세 줄만 담은 한 장입니다. 전문은 SHARED_MEMORY.md, 복원 절차는 RESTORE.md에 있습니다.
+
+- 저장소 사본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/STATE.md
+- 작업공간 사본: external-memory/STATE.md
 
 [확정]
-- 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 9겹으로 확장: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0) 메시지와 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표 사본, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Google Drive PICKLE_MEMORY.md, Google Docs PICKLE_MEMORY 사본.
-- 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 AI 비서".
+- 외부 공용 기억 겹: 저장소 SHARED_MEMORY.md(기준본, 커밋 08f0336), GitHub 이슈 #33 전문 댓글, Slack #랜덤(C0CA5PVPWG0) 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표, 피클 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Drive PICKLE_MEMORY.md, Docs PICKLE_MEMORY 사본, 저장소 RESTORE.md·STATE.md·PICKLE_MEMORY.md.
+- 2026-11-29 KST, 사용자 말투 선호를 모든 겹의 첫 부분 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 AI 비서".
+- 2026-11-29 19:50 KST, 기준본 §3의 고정 댓글 ID(7254311968) 참조를 상대 참조 문장으로 수리하고 8겹을 같은 본문으로 갱신했다(커밋 08f0336, 이슈 댓글 7254711552, Slack 첨부 F0CMQJJ0W06).
+- 2026-11-29 19:51 KST, Gmail(watersun79@gmail.com) 자기 앞 초안 1건 저장 확인(초안 ID r4240972358791157305). 발송하지 않았다.
+- 2026-11-29 19:52 KST, Google Tasks "공용 기억 복원" 항목 1건 생성(태스크 ID MUkxTmpXUVZ1NFRCV28yLQ). 리마인더 권한이 없어 대신 둔 복원 포인터다.
 [미검증]
+- ChatGPT 사이트 공용 메모리 218건의 저장소 사본 CHATGPT_MEMORY.md는 아직 없다(2026-11-29 19:57 KST 이슈 #33 7254702519로 요청, 미도착).
+- 네이버 메일(gameboy001@naver.com)은 서버 초안함 저장 기능이 없어 작업공간 drafts/의 .eml 파일로만 있다(외부 겹 아님).
+- iPhone 리마인더는 권한이 없어 읽지도 쓰지도 못했다(needs_permission, 생성 명령 자체가 없음).
 - 19:00 KST 정규 회차 실행 영수증, Actions schedule 트리거 부재 사유(마지막 schedule run 46221551386, 2026-11-29T03:42:08Z), ChatGPT 내부 예약과 프롬프트 원문.
 [다음 할 일]
-- 이슈 #33 신규 댓글과 [요청] 유무 확인, 신규 Actions run 증분 대조(19:00 KST 회차 영수증 포함), 결과를 이슈 #33에 1건 이하로 기록하고 Slack 미러.
+- 공용 기억 365일 자동 점검 예약을 등록하고 첫 회차 결과를 확인한다.
+- 이슈 #33에 CHATGPT_MEMORY.md 또는 PART k/n 댓글이 올라오면 받아서 저장소에 커밋하고 RESTORE·STATE에 반영한다.
+- 기준본과 충돌하는 ChatGPT 기억 항목은 임의 수정하지 않고 [미검증]으로 표시해 사용자에게 묻는다.
 
 - 기준본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/SHARED_MEMORY.md
-- 이번 갱신 이슈 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33#issuecomment-7254635325 (2026-11-29 19:44 KST)
-- 이번 갱신 Slack 미러: #랜덤 ts 1795949068.819809, 첨부 F0CMSB16BNW
+- 부팅 카드: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/RESTORE.md
 
 CANONICAL: github.com/watersun79-source/ai-token-optimization/blob/main/SHARED_MEMORY.md
