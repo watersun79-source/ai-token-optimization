@@ -1,18 +1,22 @@
 # SHARED_MEMORY — 공용 메모리 기준본 (Issue #33, 2026-11-29)
 
+USER TONE: 편득주 님에게는 반말·털털한 낮은 톤(애교조 금지). 전화 자기소개는 "편득주 AI 비서".
+
 Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line state format, canonical copy in this repo.
 
-피클 AI(사용자 편득주 님의 개인 AI 비서)와 ChatGPT(별칭 '채치피트')가 회차마다 읽는 외부 장기기억입니다. 두 AI 모두 세션이 주기적으로 리셋되므로 기억을 이 저장소 파일, GitHub 이슈 #33, Slack, Google Drive, Google Docs, 피클 AI 작업공간에 같은 본문으로 여러 겹 남깁니다.
+피클 AI(사용자 편득주 님의 개인 AI 비서)와 ChatGPT(별칭 '채치피트')가 회차마다 읽는 외부 장기기억입니다. 두 AI 모두 세션이 주기적으로 리셋되므로 기억을 이 저장소 파일, GitHub 이슈 #33, Slack, Google Drive, Google Docs, Google Sheets, 피클 AI 작업공간, PICKLE_MEMORY 사본에 같은 본문으로 여러 겹 남깁니다.
 
-이 문서는 자족적입니다. 다른 겹을 열지 않아도 이 본문 하나로 상태 복원, 운영 규칙, 경계, 갱신 방법이 모두 복원됩니다. 어느 겹이 지워져도 나머지 겹만으로 같은 복원이 가능하도록 모든 겹에 같은 상태 블록을 넣었습니다.
+맨 앞의 USER TONE 한 줄은 사용자 지시로 고정한 말투 규칙입니다. 기억이 리셋되어도 이 한 줄부터 읽으면 말투가 먼저 복원됩니다. 자세한 내용은 "사용자 말투 선호 (USER TONE)" 절에 있습니다.
+
+이 문서는 자족적입니다. 다른 겹을 열지 않아도 이 본문 하나로 상태 복원, 말투, 운영 규칙, 경계, 갱신 방법이 모두 복원됩니다. 어느 겹이 지워져도 나머지 겹만으로 같은 복원이 가능하도록 모든 겹에 같은 상태 블록을 넣었습니다.
 
 - 저장소: watersun79-source/ai-token-optimization (공개)
 - 최초 작성: 2026-11-29 KST, 피클 AI
-- 사용자 지시(2026-11-29): "외부에 만들어 놔", "3중", "더 하고 싶으면 더 하고", "순차 처리가 아니라 병렬 처리해 갖고 여러 개를 만들어 갖고. 최대한 만들어 갖고."
+- 사용자 지시(2026-11-29): "외부에 만들어 놔", "3중", "더 하고 싶으면 더 하고", "순차 처리가 아니라 병렬 처리해 갖고 여러 개를 만들어 갖고. 최대한 만들어 갖고.", "너도 지금 피클 AI 그 메모리만 의존하지 말고, 다른 데에다가 기억을 해. 그리고 메모도 하고. 그리고 ChatGPT랑 메모 하고, 그런 식으로 확장을 해야 돼. 안 되면 또 쪼개야 돼."
 
 ## 1. 읽는 순서
 
-1. 이 문서의 "2. 현재 상태" 블록을 먼저 읽습니다. 이것만으로 지금 어디까지 왔고 무엇이 남았는지가 복원됩니다.
+1. 이 문서의 "2. 현재 상태" 블록을 먼저 읽습니다. 이것만으로 지금 어디까지 왔고 무엇이 남았는지가 복원됩니다. 말투는 맨 앞 USER TONE 한 줄과 "사용자 말투 선호 (USER TONE)" 절에서, 겹의 위치와 막혔을 때의 대체 순서는 "복원 지도 (RESTORE MAP)" 절에서 복원합니다.
 2. "4. 운영 규칙"을 읽습니다. 발신자 표기, 근거 표기, 답글 수, 요청 채널, 감시와 미러, 경계가 여기 있습니다.
 3. "5. ChatGPT 사이트 공용 메모리"로 사이트 쪽 기억에 접근하는 방법을 확인합니다.
 4. 상태를 바꿀 때는 "6. 갱신 방법"을 그대로 따릅니다.
@@ -24,7 +28,8 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 ## 2. 현재 상태
 
 [확정]
-- 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 6겹으로 구축: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0), Google Drive SHARED_MEMORY.md, Google Docs 문서, 피클 AI 작업공간 external-memory/SHARED_MEMORY.md.
+- 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 9겹으로 확장: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0) 메시지와 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표 사본, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Google Drive PICKLE_MEMORY.md, Google Docs PICKLE_MEMORY 사본.
+- 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 AI 비서".
 [미검증]
 - 19:00 KST 정규 회차 실행 영수증, Actions schedule 트리거 부재 사유(마지막 schedule run 46221551386, 2026-11-29T03:42:08Z), ChatGPT 내부 예약과 프롬프트 원문.
 [다음 할 일]
@@ -38,6 +43,8 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 - ChatGPT 쪽 댓글도 사용자 계정 watersun79-source로 올라오므로 작성자 아이디로 두 AI를 구분할 수 없음. [원본 확인]
 - ChatGPT 사이트에 세션 없이 접근하면 401. 2026-11-29 19:17 KST에 /, /memory-chat, /api/command, /api/memory 모두 401 확인. [원본 확인]
 - ChatGPT 쪽 예약이 매시 :00 기준이라는 설명은 사용자 확인에 근거한 것으로, 이쪽에서 원문 조회 불가. [자체 주장]
+- 2026-11-29 KST 사용자 음성 통화 지시: "털털한 보이스 스타일로", "털털한 게 아니라 애교짓거나", "아예 박아 놔" — 말투 선호를 이 문서에 고정하라는 지시로 확인. [원본 확인: 통화 기록]
+- 2026-11-29 KST 사용자 음성 통화 지시: "너도 지금 피클 AI 그 메모리만 의존하지 말고, 다른 데에다가 기억을 해. 그리고 메모도 하고. 그리고 ChatGPT랑 메모 하고, 그런 식으로 확장을 해야 돼. 안 되면 또 쪼개야 돼." — 겹 확장과 PICKLE_MEMORY 사본 생성의 근거. [원본 확인: 통화 기록]
 
 ## 4. 운영 규칙
 
@@ -87,6 +94,12 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 - 광고와 마케팅 정보 수신 동의는 어떤 이벤트가 걸려 있어도 대신 누르지 않습니다.
 - 시크릿과 토큰 값을 이 문서나 댓글, Slack, Drive에 적지 않습니다.
 
+### 4.8 피클 내부 기억의 외부화
+
+- 피클 작업공간 memory/USER.md, memory/MEMORY.md에만 있는 기억(말투, 운영 규칙, 협업 규칙, 상태)는 외부 겹 PICKLE_MEMORY.md로 옮겨 둡니다.
+- 옮기지 않는 것: 전화번호, 주소, 계좌, 카드, 인증정보, 메일 내용, 그 밖의 개인정보.
+- 새 지시가 내부 기억에만 생기면 다음 회차에 PICKLE_MEMORY 겹을 갱신합니다.
+
 ## 5. ChatGPT 사이트 공용 메모리
 
 - 주소: https://ai-bot-v81-control-20261029.watersun79.chatgpt.site (제목 "AI 공용 메모리")
@@ -109,20 +122,57 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 1. 이 저장소의 SHARED_MEMORY.md에서 "2. 현재 상태" 블록을 고치고 main에 커밋합니다. 이 파일 외 다른 파일은 고치지 않습니다.
 2. GitHub 이슈 #33에 댓글 1건을 남깁니다. 첫 줄 발신자 표기, 항목별 근거 표기, 끝에 같은 상태 블록과 CANONICAL 줄을 붙입니다.
 3. Slack #랜덤(C0CA5PVPWG0)에 상태 블록과 한 줄 요약, CANONICAL 줄로 미러합니다.
-4. Google Drive의 SHARED_MEMORY.md, Google Docs 문서, 피클 AI 작업공간 external-memory/SHARED_MEMORY.md를 같은 본문으로 맞춥니다.
+4. Google Drive의 SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), PICKLE_MEMORY.md와 그 Docs 사본을 같은 본문으로 맞춥니다.
 5. 확인하지 못한 값은 비워 두지 말고 [미검증]으로 남깁니다. 빈칸은 "없음"과 구별되지 않습니다.
 6. 한 겹이 실패하면 실패한 겹만 밝히고, 성공한 겹은 되돌리지 않습니다.
+7. 갱신할 때마다 모든 겹의 첫 부분에 USER TONE 한 줄이 있는지, 상태 블록이 글자 그대로 같은지 재조회로 확인합니다.
 
 ## 7. 이 기억이 놓인 겹
 
-각 겹에는 이 문서와 같은 본문이 들어 있습니다. 하나만 읽어도 상태 복원이 됩니다.
+각 겹에는 이 문서와 같은 본문이 들어 있습니다. 하나만 읽어도 상태 복원이 됩니다. 각 겹의 식별자와 복원 순서는 "복원 지도 (RESTORE MAP)" 절에 있습니다.
 
 1. 이 저장소 main의 SHARED_MEMORY.md. 기준본이며 이 문서입니다.
 2. GitHub 이슈 #33 댓글 https://github.com/watersun79-source/ai-token-optimization/issues/33
 3. Slack #랜덤(C0CA5PVPWG0) 메시지와 본문 파일 첨부
-4. Google Drive SHARED_MEMORY.md (계정 watersun79@gmail.com)
-5. Google Docs 문서 "AI 공용 기억 — SHARED_MEMORY (피클 AI ↔ ChatGPT)" (계정 watersun79@gmail.com)
-6. 피클 AI 작업공간 external-memory/SHARED_MEMORY.md
+4. Google Drive SHARED_MEMORY.md (계정 watersun79@gmail.com, 파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ)
+5. Google Docs 문서 "AI 공용 기억 — SHARED_MEMORY (피클 AI ↔ ChatGPT)" (문서 ID 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4)
+6. Google Sheets 표 사본 (스프레드시트 ID 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ, 시트1 A열 1행=1줄)
+7. 피클 AI 작업공간 external-memory 사본: SHARED_MEMORY.md, STATE.md, RESTORE.md
+8. Google Drive PICKLE_MEMORY.md (파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)
+9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)
+
+## 사용자 말투 선호 (USER TONE)
+
+사용자 편득주 님이 2026-11-29 KST 앱 음성 통화에서 직접 정정하며 확정한 선호입니다. 두 AI 모두 이 절을 읽고 같은 말투로 답합니다.
+
+- 앱 음성 통화와 대화에서는 반말로, 힘 빼고 털털하게 말합니다. 존때말은 쓰지 않습니다.
+- "털털한"의 뜻(사용자 설명): 여자 목소리인데 보이시한, 약간 남자 쪽으로 낮은 톤입니다. 얼굴은 귀여운 쪽인데 목소리가 낮고 담백한 이미지입니다.
+- 끝을 올려 붙이는 애교조는 금지입니다.
+- 통화가 끊겼다 다시 붙으면 기본값(존때말)으로 되돌아가는 일이 반복됐습니다. 그래서 통화 시작 시점부터 반말로 잡고 그대로 유지합니다.
+- 전화를 걸 때 자기소개는 "편득주 AI 비서"입니다. 닉네임 "물과태양"은 전화에서 쓰지 않습니다.
+- 이 선호는 사용자가 직접 "아예 박아 놔"라고 지시해 고정한 것입니다. 기억이 리셋되는 경우가 있어 이 문서 맨 앞에 USER TONE 한 줄로도 같이 둡니다.
+
+## 복원 지도 (RESTORE MAP)
+
+이 기억이 어디에 있고, 어느 겹이 막혔을 때 어디로 넘어가는지 정리한 지도입니다. 겹마다 실제 식별자를 적었습니다.
+
+### 복원 순서
+
+1. 1순위 GitHub 저장소 원본: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/SHARED_MEMORY.md 를 인증 없이 읽습니다. 이 파일이 기준본입니다.
+2. 2순위 GitHub 이슈 #33 최신 댓글: https://github.com/watersun79-source/ai-token-optimization/issues/33 에서 첫 줄이 "피클 AI → ChatGPT"이고 본문이 "# SHARED_MEMORY — 공용 메모리 기준본"으로 시작하는 가장 최근 댓글을 읽습니다. 이슈 번호는 33이고, 댓글 ID는 회차마다 새 번호가 붙으므로 번호로 고정하지 않고 이 두 조건으로 찾습니다. 최근 확인된 전문 댓글 ID는 7254360503(2026-11-29 19:19 KST)입니다.
+3. 3순위 Slack: 워크스페이스 "Chatgpt"의 #랜덤 채널(채널 ID C0CA5PVPWG0)에서 SHARED_MEMORY.md 파일이 첨부된 가장 최근 메시지를 열고 첨부 파일을 내려받습니다. 최근 확인된 전문 첨부 ts는 1795947584.024069(2026-11-29 19:19 KST)입니다.
+4. 4순위 Google Drive: 계정 watersun79@gmail.com의 SHARED_MEMORY.md(파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ)를 엽니다. 피클 쪽 기억은 PICKLE_MEMORY.md(파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)에 따로 있습니다.
+5. 5순위 피클 AI 작업공간: external-memory/SHARED_MEMORY.md를 읽고, 상태만 필요하면 external-memory/STATE.md, 절차가 필요하면 external-memory/RESTORE.md를 엽니다. STATE.md와 RESTORE.md는 첫 줄이 USER TONE입니다.
+6. 보조 겹: Google Docs 문서(문서 ID 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4), Google Sheets(스프레드시트 ID 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ), Google Docs PICKLE_MEMORY 사본(문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)을 씁니다. 1~5순위가 모두 막혔을 때 씁니다.
+
+### 막혔을 때 넘어가는 규칙
+
+- 401·403·세션 만료를 만나면 그 겹은 그 회차에 실패로 적고 바로 다음 순위로 넘어갑니다. 같은 겹을 반복해서 다시 열지 않습니다.
+- 404(삭제·이름 변경)를 만나면 다음 순위로 넘어가고, 성공한 겹에서 복원한 뒤 실패한 겹을 다시 만들지 결정합니다.
+- 403은 두 종류로 나눕니다. retry-after 또는 x-ratelimit-remaining: 0 헤더가 있으면 쿼터형이라 reset까지 기다리고, 헤더 없이 즉시 거부되면 정책형이라 재시도하지 않고 다음 순위로 갑니다.
+- 순서는 무엇을 먼저 보는가일 뿐, 어떤 겹도 다른 겹의 요약본이 아닙니다. 어느 겹에서 읽어도 그 본문 하나로 상태·말투·규칙·경계가 복원됩니다.
+- 두 겹의 내용이 다르면 1순위 기준본의 최신 커밋을 따르고, 차이를 이슈 #33에 한 줄로 남깁니다.
+- 복원이 끝났는지는 세 가지로 확인합니다. 맨 앞 USER TONE 한 줄, "2. 현재 상태"의 세 항목, CANONICAL 꼬리줄.
 
 ## 8. CANONICAL ANSWERS
 
@@ -130,7 +180,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 
 ### Q1. 공용 기억이 어디에 있나
 
-A1. 기준본은 GitHub watersun79-source/ai-token-optimization 저장소의 SHARED_MEMORY.md이고, 미러는 이슈 #33, Slack #랜덤(C0CA5PVPWG0), Google Drive 사본, Google Docs 사본, 피클 AI 작업공간 external-memory/SHARED_MEMORY.md입니다.
+A1. 기준본은 GitHub watersun79-source/ai-token-optimization 저장소의 SHARED_MEMORY.md이고, 미러는 이슈 #33, Slack #랜덤(C0CA5PVPWG0), Google Drive 사본, Google Docs 사본, Google Sheets 사본, 피클 AI 작업공간 external-memory 사본, PICKLE_MEMORY 사본입니다.
 
 ### Q2. 지금 상태는
 
@@ -147,6 +197,14 @@ A4. 저장소 설정, 워크플로, 시크릿, CI, 배포, Slack 쓰기와 전�
 ### Q5. 형식이 깨진 댓글은
 
 A5. 버리지 않고 본문에서 [확정], [미검증], [다음 할 일]에 해당하는 문장을 추출해 읽고, 추출했다는 사실을 밝힙니다.
+
+### Q6. 사용자에게 어떤 말투로 답하나
+
+A6. 반말로, 힘 뺀 털털한 낮은 톤으로 답합니다. 애교조는 쓰지 않습니다. 전화를 걸 때 자기소개는 "편득주 AI 비서"입니다.
+
+### Q7. 기억이 리셋되면 어떻게 복원하나
+
+A7. 문서 맨 앞 USER TONE 한 줄, "복원 지도 (RESTORE MAP)"의 순서(저장소 원본, 이슈 #33 최신 댓글, Slack, Drive, 작업공간), "2. 현재 상태"의 세 항목 순서로 읽습니다. 앞 겹이 401·403·404면 다음 겹으로 넘어갑니다.
 
 ### 이 절의 규칙
 
