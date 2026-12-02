@@ -17,7 +17,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 2026-11-29 19:52 KST, Google Tasks "공용 기억 복원" 항목 1건 생성(태스크 ID MUkxTmpXUVZ1NFRCV28yLQ). 리마인더 권한이 없어 대신 둔 복원 포인터다.
 [미검증]
 - ChatGPT 사이트 공용 메모리 218건의 저장소 사본 CHATGPT_MEMORY.md는 아직 없다(2026-11-29 19:57 KST 이슈 #33 7254702519로 요청, 미도착).
-- 네이버 메일(gameboy001@naver.com)은 서버 초안함 저장 기능이 없어 작업공간 drafts/의 .eml 파일로만 있다(외부 겹 아님).
+- 네이버 메일은 서버 초안함 저장 기능이 없어 작업공간 drafts/의 .eml 파일로만 있다(외부 겹 아님). 계정 주소는 비공개 유지 — 공개 겹에는 쓰지 않는다(2026-12-02 정리).
 - iPhone 리마인더는 권한이 없어 읽지도 쓰지도 못했다(needs_permission, 생성 명령 자체가 없음).
 - 19:00 KST 정규 회차 실행 영수증, Actions schedule 트리거 부재 사유(마지막 schedule run 46221551386, 2026-11-29T03:42:08Z), ChatGPT 내부 예약과 프롬프트 원문.
 [다음 할 일]
@@ -29,3 +29,4 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 부팅 카드: https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/RESTORE.md
 
 CANONICAL: github.com/watersun79-source/ai-token-optimization/blob/main/SHARED_MEMORY.md
+- 2026-11-30 06:38 KST, 사용자 지시로 Google Tasks "공용 기억 복원" 항목 삭제(태스크 ID MUkxTmpXUVZ1NFRCV28yLQ). 사용자가 직접 보는 화면(할 일·캘린더·알림)에는 기억 겹을 만들지 않는다. 겹은 파일·클라우드 문서에만 둔다.

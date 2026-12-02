@@ -34,15 +34,19 @@ def shards() -> list[Path]:
     return files
 
 
-def scan(path: Path, needle: str) -> list[dict]:
+def scan(path: Path, needle: str, use_regex: bool = False, include_superseded: bool = False) -> list[dict]:
     hits = []
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return hits
+    pat = re.compile(needle, re.IGNORECASE) if use_regex else None
     for line in text.splitlines():
-        if line.count("|") >= 4 and re.match(r"^[A-Z]-\d{4}\|", line) and needle in line:
+        matched = bool(pat.search(line)) if pat else (needle in line)
+        if line.count("|") >= 4 and re.match(r"^[A-Z]-\d{4}\|", line) and matched:
             p = line.split("|")
+            if not include_superseded and "[SUPERSEDED" in p[3]:
+                continue
             hits.append({"id": p[0], "ts": p[1], "type": p[2], "text": p[3], "where": p[4],
                          "shard": path.name})
     return hits
@@ -62,7 +66,7 @@ def resolve(where: str) -> tuple[Path | None, str, str]:
     return path, anchor, ""
 
 
-def lines_for(where: str, needle: str, limit: int = 3) -> dict:
+def lines_for(where: str, needle: str, limit: int = 3, use_regex: bool = False) -> dict:
     path, anchor, problem = resolve(where)
     if path is None:
         return {"where": where, "ok": False, "error": problem, "lines": []}
@@ -79,8 +83,9 @@ def lines_for(where: str, needle: str, limit: int = 3) -> dict:
     elif anchor:
         key = anchor.strip("[]")
         start = next((i for i, ln in enumerate(lines) if key and key in ln), 0)
+    pat = re.compile(needle, re.IGNORECASE) if use_regex else None
     found = [f"{i + 1}: {ln.strip()[:160]}" for i, ln in enumerate(lines)
-             if needle in ln][:limit]
+             if (pat.search(ln) if pat else (needle in ln))][:limit]
     if not found:
         found = [f"{start + 1}: {ln.strip()[:160]}" for ln in lines[start:start + limit]]
     return {"where": where, "ok": True, "file": str(path.relative_to(C.ROOT)),
@@ -94,24 +99,30 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--max-secs", type=float, default=C.INDEX_QUERY_MAX_SECS)
     ap.add_argument("--limit", type=int, default=10)
+    ap.add_argument("--regex", action="store_true", help="정규식(대소문자 무시)으로 검색한다")
+    ap.add_argument("--include-superseded", action="store_true", help="대체된 옛 규칙([SUPERSEDED])도 함께 조회")
     args = ap.parse_args(argv[1:])
 
     t0 = time.perf_counter()
     files = shards()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(2, min(16, len(files) + 2))) as pool:
-        futures = [pool.submit(scan, f, args.needle) for f in files]
+        futures = [pool.submit(scan, f, args.needle, args.regex, args.include_superseded) for f in files]
         hits: list[dict] = []
         for fut in concurrent.futures.as_completed(futures):
             hits.extend(fut.result())
-    hits.sort(key=lambda h: h["ts"], reverse=True)
+    # TypeRetrieve(arXiv 2608.22752): rule 타입을 결과 상단에 고정해 규칙 누락 방지
+    hits.sort(key=lambda h: (h["type"] == "rule", h["ts"]), reverse=True)
     hits = hits[: args.limit]
     cold = []
     if args.cold and hits:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(hits))) as pool:
-            cold = list(pool.map(lambda h: lines_for(h["where"], args.needle), hits))
+            cold = list(pool.map(lambda h: lines_for(h["where"], args.needle, use_regex=args.regex), hits))
     secs = time.perf_counter() - t0
 
-    result = {"needle": args.needle, "shards": [f.name for f in files], "hits": hits,
+    result = {"resultType": "complete" if hits else "not_found",
+              "_meta": {"tool": "query.py", "protocol": "mcp-2026-07-28", "secs": round(secs, 3),
+                        "shards": len(files), "over_limit": secs > args.max_secs},
+              "needle": args.needle, "shards": [f.name for f in files], "hits": hits,
               "cold": cold, "secs": round(secs, 3), "limit_secs": args.max_secs,
               "over_limit": secs > args.max_secs}
     if args.json:

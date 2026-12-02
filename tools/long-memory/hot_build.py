@@ -33,7 +33,7 @@ def mmdd(ts: str) -> str:
 
 
 def render(state_chars=STATE_CHARS, rule_chars=RULE_CHARS) -> str:
-    entries = C.warm_all_entries()
+    entries = [e for e in C.warm_all_entries() if "[SUPERSEDED" not in e.get("text", "")]
     tone = C.tone_line()
     states = [e for e in entries if e["type"] == "state"][-3:]
     recent = [e for e in entries if e["type"] in ("rule", "decision")][-5:]

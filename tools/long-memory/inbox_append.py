@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
 import hot_build
+import manifest_verify
 
 
 def main(argv: list[str]) -> int:
@@ -96,6 +97,10 @@ def main(argv: list[str]) -> int:
         print(f"개인정보 패턴 감지({', '.join(personal)}) — WARM/HOT 에 원문 미기재")
     if new_id and args.type in ("rule", "decision", "state"):
         rc = hot_build.main(["hot_build.py"])
+        if rc != 0:
+            return rc
+    if new_id:
+        rc = manifest_verify.main(["manifest_verify.py", "--update"])
         if rc != 0:
             return rc
     return 0

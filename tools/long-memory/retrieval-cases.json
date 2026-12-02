@@ -19,5 +19,20 @@
     "needle": "말투 초기화",
     "expect": "memory/episodes/",
     "verify": "exists"
+  },
+  {
+    "label": "11-30 규칙 — 리셋 방지 1순위",
+    "needle": "리셋을 막는 것이 1순위",
+    "expect": "리셋 전과 최대한 동일하게"
+  },
+  {
+    "label": "12-01 규칙 — ChatGPT 전용 예약 수정 금지",
+    "needle": "절대 수정 금지",
+    "expect": "ChatGPT 전용으로 절대 수정 금지"
+  },
+  {
+    "label": "12-01 규칙 — 최종 목표 AI 지능화·공용 메모리 강화",
+    "needle": "공용 메모리 강화",
+    "expect": "AI 지능화와 공용 메모리 강화"
   }
 ]

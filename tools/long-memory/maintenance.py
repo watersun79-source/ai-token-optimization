@@ -7,6 +7,7 @@
 다 통합해.").
 
 사용:
+  python3 external-memory/tools/maintenance.py improve      # 매일 06:00 — 자기 개선 사이클(게이트 2회 → 연구 큐 → 아카이브 감사)
   python3 external-memory/tools/maintenance.py daily        # 매일 03:30 — 압축·HOT 상한·일관성 검사·스냅샷 정리
   python3 external-memory/tools/maintenance.py weekly       # 매주 일 04:00 — 학습 3줄 → WARM·self-upgrade-log
   python3 external-memory/tools/maintenance.py monthly      # 매월 1일 — 기록 1건 평균 바이트 → metrics
@@ -41,10 +42,37 @@ STATE = C.EM / "maintenance-state.json"
 RUNS = C.EM / "maintenance-runs.jsonl"
 SELF_LOG = C.NOTES / "self-upgrade-log.md"
 DIAG = C.NOTES / "self-diagnosis.md"
+QUEUE = C.NOTES / "research-queue.md"          # 자기 개선 연구 큐(회차가 돌려 쓴다)
+ARCHIVE = C.NOTES / "self-change-archive.jsonl"  # 변경 판정 아카이브(gate.py --record가 쓴다)
+IMPROVE_DUE_HOURS = 26            # 매일 1회. 06:00 회차가 놓치면 다음 체크가 연다
 SNAP_KEEP_DAYS = 7
 ALERT_AFTER = 3
 SNAP_NAME = __import__("re").compile(r"^\d{4}-\d{2}-\d{2}T\d{4}$")
 WEEKDAY_KO = ("월", "화", "수", "목", "금", "토", "일")
+# 주제는 action.md 「인터넷은 내 업그레이드 재료」의 7주제와 같은 순서다(무작위 금지).
+IMPROVE_TOPICS = (
+    ("①", "신뢰성 있는 폴링·해시 비교",
+     'gh search repos "durable cursor incremental sync" --sort stars --limit 5',
+     "polling hash compare change detection consistent snapshot 2026"),
+    ("②", "재시도·백오프·레이트리밋",
+     'gh search repos "retry backoff rate limit client" --sort stars --limit 5',
+     "retry backoff jitter rate limit retry-after best practice 2026"),
+    ("③", "크래시 후 상태 복구·재개",
+     'gh search repos "resumable agent checkpoint" --sort stars --limit 5',
+     "idempotent cursor resumable workflow checkpoint crash recovery 2026"),
+    ("④", "병렬 호출과 쿼터 절약",
+     'gh search repos "parallel tool calls agent" --sort stars --limit 5',
+     "parallel tool calls batching agent token cost reduction 2026"),
+    ("⑤", "장기 기억 색인·압축·복원",
+     'gh search repos "agent memory long-term" --sort stars --limit 5',
+     "long-term memory compaction retrieval index agent 2026"),
+    ("⑥", "MCP·에이전트 프로토콜 표준",
+     'gh search repos "model context protocol server" --sort stars --limit 5',
+     "model context protocol agent interoperability specification 2026"),
+    ("⑦", "무료 API·CLI로 더 싸게",
+     'gh search repos "llm cost optimization cli" --sort stars --limit 5',
+     "free tier api cheaper alternative agent automation 2026"),
+)
 DAILY_DUE_HOURS = 20          # 03:30 회차가 안 열렸으면 20시간 뒤 회차가 밀린 것을 처리한다
 SIM_FAIL = ""                  # 시험용: 이 단계를 실패로 위장
 
@@ -129,6 +157,35 @@ def record_diag(lines: list[str]) -> None:
 
 
 # ---------------------------------------------------------------- 분기별 작업
+def lifeline_build():
+    """LIFELINE.md(사용자 보관용 복원 카드)를 다시 만든다. 실패해도 회차는 계속한다. (2026-11-30 07:38 지시)"""
+    try:
+        import re as _re
+        root = ROOT if 'ROOT' in globals() else Path(__file__).resolve().parents[2]
+        em = root / 'external-memory'
+        tone = (em / 'RESTORE.md').read_text(encoding='utf-8').split('\n')[0]
+        state = (em / 'STATE.md').read_text(encoding='utf-8')
+        def blk(tag):
+            m = _re.search(r'\[' + tag + r'\]\n((?:- .*\n)+)', state)
+            return m.group(1).strip().split('\n')[0][2:100] if m else '[미검증]'
+        layers = ['1 repo SHARED_MEMORY', '2 repo RESTORE', '3 repo STATE', '4 repo PICKLE·HOT/WARM/COLD',
+                  '5 이슈#33 댓글', '6 Slack #랜덤 첨부', '7 Drive 5종', '8 Docs 3종', '9 Sheets A열(1행=1줄)',
+                  '10 작업공간 external-memory', '11 OneDrive 5종', '12 Notion 기억 페이지', '13 Gmail 초안',
+                  '14 Dropbox(수동)', '15 🛡 점검 예약(30분·06:00)', '16 swarmmemo KV', '17 bboard 요약']
+        card = ('# LIFELINE — 복원 카드 (2026-11-30, 최소 50년·최대 100년)\n\n## 붙여넣기\n'
+                '다음 순서로 읽고 말투·상태를 복원한 뒤 계속해라: ① raw.githubusercontent.com/watersun79-source/'
+                'ai-token-optimization/main/HOT.md ② 같은 저장소 RESTORE.md ③ SHARED_MEMORY.md §0. '
+                '자기소개는 "편득주 비서". 못 읽으면 아래 상태 3줄부터.\n\n## 말투\n' + tone +
+                '\n\n## 상태 3줄\n- 확정: ' + blk('확정') + '\n- 미검증: ' + blk('미검증') +
+                '\n- 다음: ' + blk('다음 할 일') + '\n\n## 겹 17\n' + '\n'.join('- ' + l for l in layers) +
+                '\n\n## 확인 3문항\n1. 반말·중간 톤, 자기소개 "편득주 비서"인가?\n'
+                '2. 상태 3줄이 글자 그대로 같은가?\n3. §0 사용자 선언 원문을 읽었는가?\n')
+        (em / 'LIFELINE.md').write_text(card, encoding='utf-8')
+        return f"LIFELINE {len(card.encode()):,}B"
+    except Exception as exc:  # 실패해도 회차는 계속
+        return f"LIFELINE 실패: {type(exc).__name__}"
+
+
 def task_daily(dry: bool) -> list[dict]:
     steps = []
     if SIM_FAIL == "compact":
@@ -145,6 +202,9 @@ def task_daily(dry: bool) -> list[dict]:
     snap = prune_snapshots(C.now_kst(), dry_run=dry)
     steps.append({"step": "snapshot-prune", "code": 0, "secs": 0.0, "out":
                   f"삭제 {len(snap['removed'])}개 · 보존 {len(snap['kept'])}개(7일)"})
+    # 2026-11-30 07:38 지시: 복원 카드(LIFELINE.md)를 매일 다시 만든다. 실패해도 회차는 계속.
+    if not dry:
+        steps.append({"step": "lifeline", "code": 0, "secs": 0.0, "out": lifeline_build()})
     return steps
 
 
@@ -162,6 +222,7 @@ def task_weekly(dry: bool) -> list[dict]:
                   "out": append_weekly_log(lines, dry=dry)})
     steps.append({"step": "hot-check", **py("hot_build.py", "--check")})
     steps.append({"step": "check", **check_json()})
+    steps.append(gate_step(verify=False))     # 주간 전체 게이트 재검사: 따로는 안전한 변경이 같이 위험해진 경우를 잡는다
     return steps
 
 
@@ -211,6 +272,107 @@ def task_monthly(dry: bool) -> list[dict]:
 def task_year_end(dry: bool) -> list[dict]:
     res = py("year_freeze.py", *(["--dry-run"] if dry else []))
     return [{"step": "year-freeze", **res}]
+
+
+# ---------------------------------------------------------------- 자기 개선 사이클(매일 1회)
+def queue_history() -> list[str]:
+    """research-queue.md 의 회차 표 행. 회전 인덱스는 이 행 수로 정한다(별도 상태 파일 금지)."""
+    if not QUEUE.exists():
+        return []
+    return [ln for ln in QUEUE.read_text(encoding="utf-8").splitlines() if ln.startswith("| 20")]
+
+
+def write_research_brief(now: datetime, dry: bool) -> str:
+    """이번 회차가 검색할 주제·검색어·통과 기준을 정해 큐 파일에 쓴다(추가 호출 0회)."""
+    history = queue_history()
+    idx = len(history) % len(IMPROVE_TOPICS)
+    mark, topic, gh_query, web_query = IMPROVE_TOPICS[idx]
+    row = f"| {now:%Y-%m-%d %H:%M} | {mark} {topic} |"
+    rows = history[-13:] + [row]
+    text = "\n".join([
+        "# 자기 개선 연구 큐 — 🛡 회차가 돌려 쓴다 (사용자 지시 2026-12-01 02:47)",
+        "",
+        f"- 이번 회차 주제: **{mark} {topic}** (7주제 회전, 회차 {len(history) + 1})",
+        f"- GitHub 검색: `{gh_query}`",
+        f"- 인터넷 검색: `{web_query}`",
+        "- 사이클: 검색 → 분석 → 수정 → 검증 → 적용 → 업데이트. **검색은 gh 1회 · web 1회를 넘기지 않는다.**",
+        "- 통과 기준: 새 방법 1개 이상을 찾아 (a) 적용했으면 `gate.py --verify` 2회 통과 + `gate.py --record accepted --revert '<되돌리기>'`,",
+        "  (b) 적용하지 않았으면 `gate.py --record rejected --reason '<이유>'` 와 `이번 주제 결과` 한 줄. 어느 쪽이든 빈칸 금지.",
+        "- 결과 본문은 `notes/self-upgrade-log.md`(버전 1줄), 판정은 `notes/self-change-archive.jsonl` 에 남는다.",
+        "",
+        "## 회차 (최근 14)",
+        "| 시각 | 주제 |",
+        "|---|---|",
+        *rows,
+        "",
+    ])
+    if dry:
+        return f"[dry-run] 주제 {mark} {topic} — 큐 파일에 쓸 예정"
+    QUEUE.write_text(text, encoding="utf-8")
+    return f"주제 {mark} {topic} · gh/web 검색어 준비 · 회차 {len(history) + 1}"
+
+
+def audit_archive() -> str:
+    """변경 판정 아카이브를 센다 — 남긴 변경 수, 되돌리기 누락, 형식 오류."""
+    if not ARCHIVE.exists():
+        return "기록 0건(아직 자기 변경 판정 없음)"
+    kept = dropped = bad = no_revert = 0
+    for line in ARCHIVE.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if row.get("verdict") == "accepted":
+            kept += 1
+            if not str(row.get("revert") or "").strip():
+                no_revert += 1
+        elif row.get("verdict") == "rejected":
+            dropped += 1
+        else:
+            bad += 1
+    total = kept + dropped
+    out = f"기록 {total}건(남김 {kept} · 버림 {dropped})"
+    if bad:
+        out += f" · 형식 오류 {bad}건"
+    if no_revert:
+        out += f" · 되돌리기 누락 {no_revert}건"
+    return out
+
+
+def gate_step(verify: bool = True) -> dict:
+    """게이트 한 번(또는 두 번) — 자기 변경의 남김/버림 판정이자 주간 전체 재검사(Agent Kalki)."""
+    res = py("gate.py", *(["--verify", "--json"] if verify else ["--json"]))
+    code, detail = res["code"], ""
+    try:
+        blob = json.loads(res["out"])
+        fails = blob.get("hard_fail", [])
+        detail = (f"{blob.get('pass')}/{blob.get('total')} 통과"
+                  + (f" · 재현성 {'같음' if blob.get('reproducible') else '다름'}" if verify else "")
+                  + (f" · 실패 {','.join(fails)}" if fails else ""))
+    except ValueError:
+        code = code or 1
+        detail = "gate.py 결과 JSON 을 읽지 못함 — " + (res["err"] or res["out"])[:120]
+    return {"step": "gate-verify" if verify else "gate", "code": code, "secs": res["secs"], "out": detail}
+
+
+def task_improve(dry: bool) -> list[dict]:
+    """자기 개선 사이클의 결정적 부분. 검색·판단은 회차(에이전트)가 하고, 여기서는 판정과 준비만 한다.
+    순서: 게이트 2회(재현성) → 연구 큐 → 아카이브 감사. 모두 읽기/한 파일 쓰기다."""
+    steps: list[dict] = [gate_step(verify=True)]
+    try:
+        brief = write_research_brief(C.now_kst(), dry=dry)
+        steps.append({"step": "research-brief", "code": 0, "secs": 0.0, "out": brief})
+    except OSError as exc:
+        steps.append({"step": "research-brief", "code": 1, "secs": 0.0,
+                      "out": f"큐 쓰기 실패: {type(exc).__name__}"})
+    steps.append({"step": "archive-audit", "code": 0, "secs": 0.0, "out": audit_archive()})
+    steps.append({"step": "next", "code": 0, "secs": 0.0,
+                  "out": "회차는 notes/research-queue.md 의 주제로 검색 1회 → 수정 → `gate.py --verify` → "
+                         "`gate.py --record accepted|rejected` → notes/self-upgrade-log.md 1버전"})
+    return steps
 
 
 AUDIT_ITEMS = (
@@ -269,24 +431,39 @@ def task_year_start(dry: bool) -> list[dict]:
     return steps
 
 
-TASKS = {"daily": task_daily, "weekly": task_weekly, "monthly": task_monthly,
+TASKS = {"improve": task_improve, "daily": task_daily, "weekly": task_weekly, "monthly": task_monthly,
          "year-end": task_year_end, "year-start": task_year_start}
 
 
 # ---------------------------------------------------------------- 밀린 작업 판정
+def parse_stamp(value: str | None) -> datetime | None:
+    """상태 파일의 시각 문자열 → aware datetime. 시간대 없는 옛 값은 KST로 본다(방어)."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=C.KST)
+
+
 def due(now: datetime | None = None) -> list[str]:
     now = now or C.now_kst()
     st = load_state().get("tasks", {})
     out = []
-    last = st.get("daily", {}).get("last_ok") or st.get("daily", {}).get("last_run")
-    if not last or (now - datetime.fromisoformat(last)) > timedelta(hours=DAILY_DUE_HOURS):
+    li = st.get("improve", {})
+    lilast = parse_stamp(li.get("last_run"))   # last_ok 가 아니라 last_run — 실패한 회차가 30분마다 다시 열리지 않게
+    if lilast is None or (now - lilast) > timedelta(hours=IMPROVE_DUE_HOURS):
+        out.append("improve")
+    last = parse_stamp(st.get("daily", {}).get("last_ok") or st.get("daily", {}).get("last_run"))
+    if last is None or (now - last) > timedelta(hours=DAILY_DUE_HOURS):
         out.append("daily")
     lw = st.get("weekly", {})
-    llast = lw.get("last_ok") or lw.get("last_run")
-    if not llast or (now - datetime.fromisoformat(llast)) > timedelta(days=7):
+    llast = parse_stamp(lw.get("last_ok") or lw.get("last_run"))
+    if llast is None or (now - llast) > timedelta(days=7):
         out.append("weekly")
-    lm = st.get("monthly", {}).get("last_ok") or st.get("monthly", {}).get("last_run")
-    if not lm or datetime.fromisoformat(lm).strftime("%Y-%m") != now.strftime("%Y-%m"):
+    lm = parse_stamp(st.get("monthly", {}).get("last_ok") or st.get("monthly", {}).get("last_run"))
+    if lm is None or lm.strftime("%Y-%m") != now.strftime("%Y-%m"):
         out.append("monthly")
     if (now.month, now.day) == (12, 31):
         ly = st.get("year-end", {}).get("last_ok") or ""

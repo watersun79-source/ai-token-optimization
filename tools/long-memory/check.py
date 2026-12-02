@@ -151,6 +151,36 @@ def main(argv: list[str]) -> int:
         add("기록 1건 평균 ≤300B", avg <= 300,
             f"{avg:.0f}B/건 · 하루 10건 연 {year_10:,}B · 50년 {year_10 * 50:,}B")
 
+    # 8 [SUPERSEDED→ID] 포인터 및 HOT 오염 방지 검증
+    import re as _re
+    sup_bad = []
+    id_set = set(ids)
+    for e in entries:
+        m = _re.search(r"\[SUPERSEDED→([A-Z]-\d{4})\]", e.get("text", ""))
+        if m and m.group(1) not in id_set:
+            sup_bad.append(f"{e['id']}→{m.group(1)}")
+    hot_sup = [ln for ln in hot_lines if "[SUPERSEDED" in ln]
+    add("대체 규칙 포인터·HOT 오염 없음", not sup_bad and not hot_sup,
+        "정상" if (not sup_bad and not hot_sup) else f"오류: sup={sup_bad} hot={len(hot_sup)}")
+
+    # 9 SHA-256 무결성 매니페스트 검증
+    import manifest_verify as MV
+    if MV.MANIFEST.exists():
+        saved = json.loads(MV.MANIFEST.read_text(encoding="utf-8"))
+        m_diffs = []
+        for rel, meta in saved.get("files", {}).items():
+            p = C.EM / rel
+            if not p.exists():
+                m_diffs.append(f"{rel}:missing")
+            else:
+                dg, sz = MV.sha256_of(p)
+                if dg != meta["sha256"] or sz != meta["bytes"]:
+                    m_diffs.append(f"{rel}:mismatch")
+        add("기준본 SHA-256 매니페스트", not m_diffs,
+            f"{len(saved.get('files', {}))}개 일치" if not m_diffs else ", ".join(m_diffs[:4]))
+    else:
+        add("기준본 SHA-256 매니페스트", False, "MANIFEST.json 없음")
+
     fails = [r for r in rows if not r["ok"]]
     if args.json:
         print(json.dumps({"rows": rows, "fail": len(fails)}, ensure_ascii=False, indent=2))
