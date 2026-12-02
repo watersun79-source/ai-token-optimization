@@ -11,8 +11,8 @@ class TestGitHubWorkerSquad(unittest.TestCase):
     def test_parallel_worker_squad(self):
         report = orchestrator.run_squad()
         self.assertTrue(report["all_ok"], f"Worker squad failed: {report}")
-        self.assertEqual(len(report["workers"]), 4)
-        print(f"[squad] cores={report['runner_cores']} elapsed={report['elapsed_secs']}s workers=4/4")
+        self.assertEqual(len(report["workers"]), 6)
+        print(f"[squad] cores={report['runner_cores']} elapsed={report['elapsed_secs']}s workers=6/6")
 
 
 if __name__ == "__main__":
