@@ -77,3 +77,5 @@ W-0068|2026-12-02T20:00:18+09:00|rule|복원 드릴 실시·원격 게시 실행
 W-0069|2026-12-02T20:02:24+09:00|decision|2026-12-02 20:05 사본 업로드 완료 · Drive id 1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb · RECOVERY.md §6-3 갱신 #7f515af2351f|notes/inbox-2026-12-02.jsonl#L24
 W-0070|2026-12-03T02:29:52+09:00|rule|GitHub·인터넷 검색·다른 AI 에이전트 협력을 상시 활용해 검증 후 자동 최적화 유지 #58948923060b|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
 W-0071|2026-12-03T02:48:09+09:00|rule|작업 공간 CPU·가용 RAM·파이썬 캐시 점검 및 자동 최적화를 공용 기억 365 일일 유지보수에 통합 #c3fbeb08c6a2|external-memory/tools/maintenance.py
+W-0072|2026-12-03T04:51:16+09:00|rule|GitHub 서버(Actions 6종 병렬 워커 군단)와 오라클 클라우드 Always Free 상시 서버를 공용 기억 365에 연동해 검증·동기화한다. #ae6dc59582f6|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0073|2026-12-03T04:52:36+09:00|rule|무거운 전수 검증·FTS5 검색·병렬 워커는 GitHub 4코어 16GB에서 처리하고, 24시간 상시 미러 백업·외부 감시는 오라클 Always Free 서버에서 상시 구동해 두 서버 리소스를 최대 활용한다. #8a1a599f2fc5|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
