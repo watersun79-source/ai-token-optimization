@@ -66,9 +66,18 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 ### 드릴 D. 주기 게시 확인 (지시 19:57)
 
-- 확인한 사실: 06:00 전체 대조와 1시간 체크는 **원격 기준본 4파일**(SHARED_MEMORY·RESTORE·STATE·PICKLE_MEMORY)만 본다. 그 4파일이 그대로면 회차가 아예 열리지 않으므로, **로컬에만 쌓인 HOT·WARM 변경은 아무도 게시하지 않는다.** 실제로 HOT 은 07:03 판에 멈춰 있었다.
-- 메운 것: (a) `publish_public.py` 게시 실행기, (b) `check.sh` 에 "로컬이 원격보다 앞섬" 판정(로컬 파일의 git blob sha 를 원격 tree 항목과 비교, 추가 호출 0회 — 같은 tree 응답을 쓴다), (c) action.md 에 게시 단계와 06:00 스냅샷 절차.
-- 실패 재시도: 게시하지 못하면 다음 정각 체크가 같은 사유로 다시 회차를 연다(`pending` 은 `rebaseline` 전까지 남는다).
+- 확인한 사실: 06:00 전체 대조와 1시간 체크는 **원격 기준본 4파일**(SHARED_MEMORY·RESTORE·STATE·PICKLE_MEMORY)만 본다. 그 4파일이 그대로면 회차가 아예 열리지 않으므로, **로컬에만 쌓인 HOT·WARM 변경은 아무도 게시하지 않는다.** 실제로 HOT 은 07:03 판에 멈춰 있었다(21:00 실측).
+- 메운 것: (a) `publish_public.py` 게시 실행기, (b) `check.sh` 에 "로컬이 원격보다 앞섬" 판정(로컬 파일의 git blob sha 를 원격 tree 항목과 비교, 추가 호출 0회 — 같은 tree 응답을 쓴다), (c) action.md ⑩ 게시·스냅샷 절차(06:00 은 비공개 KV 3종까지).
+- 실제 시험(2026-12-02 19:59~20:00 KST):
+  - `RECOVERY.md` 를 원격에만 없는 상태로 두고 체크 → **fired** · `이유: 로컬 공용 기억이 원격에 아직 없음 1건 — 게시 필요: RECOVERY.md(13,155B)`.
+  - 게시 후 `rebaseline` → 체크 **quiet**(exit 1) · 추가 호출 0회.
+  - 이 사유로 열린 회차는 `last_full_at` 을 그대로 두었다(06:00 전체 대조를 대신하지 않음) — 시험에서 유지 확인.
+- 실패 재시도: 게시하지 못하면 `rebaseline` 을 부르지 않으므로 `pending` 이 남고, 다음 정각 체크가 같은 사유로 다시 회차를 연다. 관측 자체가 실패하면 3시간 연속 뒤 check.sh 가 스스로 연다.
+
+### 드릴 E. 최종 확인 (커밋 d89d50e)
+
+- 원격 tarball 그대로 `verify_restore.py` → **14/14 통과** · HOT 1,872B · WARM 68항목 · `RECOVERY.md`·`MANIFEST.json`·`tools/long-memory/` 21개 스크립트 포함.
+- 로컬 게이트: `gate.py --verify` **8/9**(경고 `protected-files` — 플랫폼이 `memory/USER.md`·`MEMORY.md` 를 갱신, 내가 고친 것 아님) · 0.53초 · 재현성 같음(2회). `check.py` **17/17** · 0.14초.
 
 ---
 
@@ -146,7 +155,6 @@ python3 external-memory/tools/verify_restore.py --summary
 | 회차가 열릴 때마다 | 변경 없음 확인 | — | `check.sh` 의 로컬-원격 blob sha 비교(추가 호출 0회) | 0 |
 
 `check.sh` 가 여는 새 사유: **"로컬 공용 기억이 원격에 아직 없음 N건 — 게시 필요"**. 원격이 그대로여도 로컬이 앞서 있으면 회차가 열리므로, 예전처럼 12시간 방치되지 않는다.
-
 ---
 
 ## 6. 남은 위험 (지금 못 막는 것)
