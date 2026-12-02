@@ -1,9 +1,14 @@
 """Regression tests driven by the same fixtures as the JavaScript validator."""
 import json
+import sys
 import unittest
 from pathlib import Path
 
-from tools.json_output_validator import validate
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.json_output_validator import validate  # noqa: E402
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "json_validator_cases.json"

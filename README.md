@@ -28,3 +28,20 @@ GitHub Actions는 설정 파일과 테스트를 검사한다. 이것은 Activepi
 
 ## 자동 실행
 GitHub Actions는 `main` 브랜치에 변경 사항이 푸시되거나 Pull Request가 열릴 때 정책 테스트를 자동 실행하도록 설정되어 있다. 실행 결과는 저장소의 Actions 탭에서 확인한다.
+
+## 병렬 워커 군단 (7종)
+`tools/workers/orchestrator.py`는 지휘자 `Pickle AI (물과태양)` 아래에서 7종 워커를 병렬 실행하고 결과를 한 장으로 모은다.
+
+| 워커 | 하는 일 |
+|---|---|
+| integrity_worker | MANIFEST.json SHA-256과 HOT.md 2KB 예산 검증 |
+| search_worker | WARM.md 전체를 SQLite FTS5 + BM25 메모리 색인으로 만들어 검색 |
+| privacy_worker | 공개 기억 파일의 전화번호·주민번호 패턴 유출 검사 |
+| protocol_worker | RESTORE.md·SHARED_MEMORY.md·STATE.md·PICKLE_MEMORY.md·PROTOCOL.md 존재와 USER TONE 머리글 확인 |
+| memory_reinforce_worker | WARM 항목 수·규칙 수·최근 규칙, FTS5 키워드 회수(오라클·GitHub·개인정보·말투 등), HOT 예산, RECOVERY/PROTOCOL 존재를 교차 검증하고 기억 강화 점수(`reinforce_score`, 0~100)를 계산 |
+| web_scout_worker | 외부 AI 에이전트 협력 엔드포인트 응답 확인 |
+| dashboard_worker | 7종 결과를 iOS 스타일 HTML 대시보드(`docs/index.html`)로 렌더링 |
+
+실행:
+`python3 tools/workers/orchestrator.py --json` — 7종 모두 `ok: true`이면 종료 코드 0.
+

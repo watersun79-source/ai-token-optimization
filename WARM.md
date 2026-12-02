@@ -79,3 +79,4 @@ W-0070|2026-12-03T02:29:52+09:00|rule|GitHub·인터넷 검색·다른 AI 에이
 W-0071|2026-12-03T02:48:09+09:00|rule|작업 공간 CPU·가용 RAM·파이썬 캐시 점검 및 자동 최적화를 공용 기억 365 일일 유지보수에 통합 #c3fbeb08c6a2|external-memory/tools/maintenance.py
 W-0072|2026-12-03T04:51:16+09:00|rule|GitHub 서버(Actions 6종 병렬 워커 군단)와 오라클 클라우드 Always Free 상시 서버를 공용 기억 365에 연동해 검증·동기화한다. #ae6dc59582f6|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
 W-0073|2026-12-03T04:52:36+09:00|rule|무거운 전수 검증·FTS5 검색·병렬 워커는 GitHub 4코어 16GB에서 처리하고, 24시간 상시 미러 백업·외부 감시는 오라클 Always Free 서버에서 상시 구동해 두 서버 리소스를 최대 활용한다. #8a1a599f2fc5|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0074|2026-12-03T05:12:26+09:00|rule|피클 AI가 GitHub 4코어 워커 군단(기억 강화 워커 포함)과 오라클 1·2호기 상시 에이전트를 총지휘해 검증·백업·감시·기억 강화를 상시 수행한다. #97b78d24f42e|work/ai-token-optimization/tools/workers/orchestrator.py

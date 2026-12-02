@@ -1,9 +1,14 @@
 """Run the shared validator fixtures against the Python implementation."""
 import json
+import sys
 from pathlib import Path
 import unittest
 
-from tools.json_output_validator import extract_json, validate
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.json_output_validator import extract_json, validate  # noqa: E402
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "json_validator_cases.json"
