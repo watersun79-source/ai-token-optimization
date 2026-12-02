@@ -69,7 +69,9 @@ def parse_warm(em: Path) -> list[dict]:
         if not re.match(r"^[A-Z]-\d{4}\|", line):
             continue
         parts = line.split("|")
-        out.append({"id": parts[0], "fields": len(parts), "text": parts[3] if len(parts) > 3 else ""})
+        out.append({"id": parts[0], "fields": len(parts),
+                    "text": parts[3] if len(parts) > 3 else "",
+                    "where": parts[4] if len(parts) > 4 else ""})
     return out
 
 
@@ -127,6 +129,23 @@ def main(argv: list[str]) -> int:
     add("HOT ID ⊂ WARM", not absent,
         f"지목 {len(set(hot_ids))}개" + (f" · 색인에 없음: {absent}" if absent else ""))
 
+    # 5b 색인 원문이 이 묶음 안에서 몇 개나 열리는가 — 정보성(공개 겹에는 notes/ 가 없다)
+    def _resolve(where: str) -> bool:
+        target = where.split("#")[0].strip().split(" (")[0]
+        if not target or target == "-":
+            return True
+        for base in (em, em.parent):
+            if (base / target).exists():
+                return True
+            if target.startswith("external-memory/") and (em.parent / target).exists():
+                return True
+        return False
+
+    resolvable = sum(1 for w in parse_warm(em) if _resolve(w.get("where", "")))
+    add("색인 원문 해석 가능", True,
+        f"{resolvable}/{len(warm)}항목 원문 있음 · 나머지는 한 줄 요지가 전부(비공개 notes/·memory/)",
+        hard=False)
+
     # 6 상태 세 줄·복원 순서가 실제로 있는가
     state = (em / "STATE.md").read_text(encoding="utf-8")
     has_state = all(m in state for m in ("[확정]", "[미검증]"))
@@ -173,10 +192,13 @@ def main(argv: list[str]) -> int:
         add("매니페스트 해시", False, "MANIFEST.json 없음 — 무결성 대조 불가")
 
     # 9 도구가 같이 복원됐는가(있으면 좋고, 없으면 check.py 를 못 돌린다)
-    tools = em / "tools"
-    have = sorted(p.name for p in tools.glob("*.py")) if tools.exists() else []
-    add("도구 사본", ("gate.py" in have and "check.py" in have and "gates.json" in
-                     [p.name for p in tools.glob("*.json")]),
+    tool_dirs = [em / "tools", em / "tools" / "long-memory"]
+    names = set()
+    for d in tool_dirs:
+        if d.exists():
+            names |= {p.name for p in d.iterdir() if p.suffix in (".py", ".json")}
+    have = sorted(n for n in names if n.endswith(".py"))
+    add("도구 사본", {"gate.py", "check.py", "gates.json", "verify_restore.py"} <= names,
         f"{len(have)}개 .py" if have else "없음 — check.py·gate.py 를 돌릴 수 없다", hard=False)
 
     _emit(results, args, em)
