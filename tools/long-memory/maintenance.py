@@ -186,6 +186,32 @@ def lifeline_build():
         return f"LIFELINE 실패: {type(exc).__name__}"
 
 
+def workspace_health(dry: bool = False) -> dict:
+    """작업 공간(CPU·가용 RAM·파이썬 캐시) 점검 및 안전 캐시 정리. 사용자 파일은 절대 삭제하지 않는다."""
+    import os
+    cores = os.cpu_count() or 1
+    avail_mb = -1
+    meminfo = Path("/proc/meminfo")
+    if meminfo.exists():
+        for ln in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.startswith("MemAvailable:"):
+                avail_mb = int(ln.split()[1]) // 1024
+                break
+    pycache = TOOLS / "__pycache__"
+    cache_kb = sum(f.stat().st_size for f in pycache.rglob("*") if f.is_file()) // 1024 if pycache.exists() else 0
+    cleaned = False
+    if cache_kb >= 5120 and not dry:
+        shutil.rmtree(pycache, ignore_errors=True)
+        cleaned = True
+    tmp_dir = ROOT / "tmp"
+    tmp_mb = round(sum(f.stat().st_size for f in tmp_dir.rglob("*") if f.is_file()) / (1024 * 1024), 1) if tmp_dir.exists() else 0.0
+    low_mem = 0 <= avail_mb < 200
+    msg = (f"CPU {cores}코어 · 가용RAM {avail_mb}MB · __pycache__ {cache_kb}KB"
+           + ("(정리)" if cleaned else "") + f" · tmp {tmp_mb}MB"
+           + (" [메모리 부족 경고]" if low_mem else ""))
+    return {"step": "workspace-health", "code": 0, "secs": 0.0, "out": msg}
+
+
 def task_daily(dry: bool) -> list[dict]:
     steps = []
     if SIM_FAIL == "compact":
@@ -205,6 +231,7 @@ def task_daily(dry: bool) -> list[dict]:
     # 2026-11-30 07:38 지시: 복원 카드(LIFELINE.md)를 매일 다시 만든다. 실패해도 회차는 계속.
     if not dry:
         steps.append({"step": "lifeline", "code": 0, "secs": 0.0, "out": lifeline_build()})
+    steps.append(workspace_health(dry=dry))
     return steps
 
 

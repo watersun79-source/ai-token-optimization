@@ -75,3 +75,5 @@ W-0066|2026-12-02T19:48:14+09:00|rule|호칭은 '득주'가 아니라 '편득주
 W-0067|2026-12-02T19:57:51+09:00|rule|매시 정각 변경분 원격 반영 + 매일 06:00 전체 스냅샷이 실제로 남는지 확인·보완 #18c37d2e4f7d|notes/inbox-2026-12-02.jsonl#L22
 W-0068|2026-12-02T20:00:18+09:00|rule|복원 드릴 실시·원격 게시 실행기·로컬-원격 차이 감지(check.sh)·RECOVERY.md 신설 #d33cb7d60d93|external-memory/RECOVERY.md#§5
 W-0069|2026-12-02T20:02:24+09:00|decision|2026-12-02 20:05 사본 업로드 완료 · Drive id 1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb · RECOVERY.md §6-3 갱신 #7f515af2351f|notes/inbox-2026-12-02.jsonl#L24
+W-0070|2026-12-03T02:29:52+09:00|rule|GitHub·인터넷 검색·다른 AI 에이전트 협력을 상시 활용해 검증 후 자동 최적화 유지 #58948923060b|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0071|2026-12-03T02:48:09+09:00|rule|작업 공간 CPU·가용 RAM·파이썬 캐시 점검 및 자동 최적화를 공용 기억 365 일일 유지보수에 통합 #c3fbeb08c6a2|external-memory/tools/maintenance.py
