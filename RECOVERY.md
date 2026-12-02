@@ -161,7 +161,7 @@ python3 external-memory/tools/verify_restore.py --summary
 
 1. **저장소 자체가 사라지는 경우** — `watersun79-source` 계정 정지·저장소 삭제·정책 변경. 공개 저장소는 무료·무제한이라 가장 안정적이지만 단일 장애점이다. 완화: swarmmemo KV·Notion·작업공간이 동시에 죽어야 기억이 완전히 사라진다(현재 5겹 생존).
 2. **계정 접근 상실** — GitHub 연결이 끊기면 push 가 멈춘다. 그때는 `gh auth` 재연결 또는 브라우저 로그인이 필요하다. 회차는 계속 실패를 기록하고 3회 연속 실패 시 회차를 열어 알린다.
-3. **swarmmemo 열쇠 파일 상실** — `state/internet-memory-keys.json` 이 작업공간과 함께 사라지면 그 KV 는 다시 못 연다(비공개·키 소유). 이번 드릴로 WARM·EPISODES·ALL_MEMORY 를 넣었지만, 열쇠 자체의 사본은 아직 작업공간에만 있다. 다음 보완 과제: 열쇠를 Notion 비공개 페이지에 따로 보관.
+3. **swarmmemo 열쇠 파일 상실 — 2026-12-02 20:05 보완함** — 열쇠 원본은 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`(mode 600)이다. 사본 1부를 사용자 본인 Google Drive 에 올려 두었다(파일명 `pickle-lifeline-internet-memory-keys.json`, Drive id `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`, 839B, 본인 계정 전용·공유 안 함). 작업공간이 사라져도 이 사본으로 KV 를 다시 열 수 있다. 열쇠 값은 어떤 보고·공개 글에도 쓰지 않고, 지문 앞 8자만 적는다. 남은 위험: Drive 계정 접근까지 잃으면 사본도 못 연다(그때는 새 키를 만들어 KV 를 새로 채우는 수밖에 없다).
 4. **Notion 3일 지연** — 06:00 스냅샷에 Notion 갱신을 넣지 않았다(블록 2,000개 제한·호출 비용). 필요해지면 KV 를 1순위로 쓰고 Notion 은 "복원 카드"만 유지한다.
 5. **플랫폼 기억(`memory/USER.md`)** — 플랫폼이 들고 있는 파일이라 내가 통째로 백업할 수 없다. 리셋 뒤 자동 복원되지만 내용 변경분은 이 문서 기준으로 다시 확인해야 한다.
 
