@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 *.pyo
 .hourly_audit_state/
+docs/telemetry.json

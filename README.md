@@ -29,8 +29,8 @@ GitHub Actions는 설정 파일과 테스트를 검사한다. 이것은 Activepi
 ## 자동 실행
 GitHub Actions는 `main` 브랜치에 변경 사항이 푸시되거나 Pull Request가 열릴 때 정책 테스트를 자동 실행하도록 설정되어 있다. 실행 결과는 저장소의 Actions 탭에서 확인한다.
 
-## 병렬 워커 군단 (7종)
-`tools/workers/orchestrator.py`는 지휘자 `Pickle AI (물과태양)` 아래에서 7종 워커를 병렬 실행하고 결과를 한 장으로 모은다.
+## 병렬 워커 군단 (10종)
+`tools/workers/orchestrator.py`는 지휘자 `Pickle AI (물과태양)` 아래에서 10종 워커를 병렬 실행하고 결과를 한 장으로 모은다. 앞 8종은 동시에 돌고, `squad_telemetry_worker` → `dashboard_worker` 순으로 마무리한다.
 
 | 워커 | 하는 일 |
 |---|---|
@@ -39,9 +39,12 @@ GitHub Actions는 `main` 브랜치에 변경 사항이 푸시되거나 Pull Requ
 | privacy_worker | 공개 기억 파일의 전화번호·주민번호 패턴 유출 검사 |
 | protocol_worker | RESTORE.md·SHARED_MEMORY.md·STATE.md·PICKLE_MEMORY.md·PROTOCOL.md 존재와 USER TONE 머리글 확인 |
 | memory_reinforce_worker | WARM 항목 수·규칙 수·최근 규칙, FTS5 키워드 회수(오라클·GitHub·개인정보·말투 등), HOT 예산, RECOVERY/PROTOCOL 존재를 교차 검증하고 기억 강화 점수(`reinforce_score`, 0~100)를 계산 |
+| backup_audit_worker | RECOVERY.md·PROTOCOL.md·WARM.md·HOT.md·MANIFEST.json 간 버전·날짜·해시 일관성 감사 |
+| rule_conflict_worker | WARM.md 규칙의 중복·모순·끊긴 대체 참조·오래된 규칙 자동 탐지 |
 | web_scout_worker | 외부 AI 에이전트 협력 엔드포인트 응답 확인 |
-| dashboard_worker | 7종 결과를 iOS 스타일 HTML 대시보드(`docs/index.html`)로 렌더링 |
+| squad_telemetry_worker | 워커 실행 시간·성공률·커버리지 집계, `docs/telemetry.json`에 최근 60회 이력 기록 |
+| dashboard_worker | 10종 결과를 iOS 스타일 HTML 대시보드(`docs/index.html`)로 렌더링 |
 
 실행:
-`python3 tools/workers/orchestrator.py --json` — 7종 모두 `ok: true`이면 종료 코드 0.
+`python3 tools/workers/orchestrator.py --json` — 10종 모두 `ok: true`이면 종료 코드 0.
 
