@@ -1,4 +1,4 @@
-# SHARED_MEMORY — 공용 메모리 기준본 (Issue #33, 2026-11-29)
+# SHARED_MEMORY — 공용 메모리 기준본 (Issue #33, 2026-11-29 작성 · 2026-12-05 08:50 KST 갱신)
 
 USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기소개는 **"편득주 비서"** — "AI"를 붙이지 않는다(최우선). 기분이 좋으면 좋다고, 별로면 별로라고 감정 섞어서. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않은 적당한 선으로 한 스푼. 묵직한 보고체·사무적 말투·상시 애교톤 금지. 전화 자기소개는 "편득주 비서".
 
@@ -58,16 +58,32 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 [확정]
 - 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 9겹으로 확장: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0) 메시지와 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표 사본, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Google Drive PICKLE_MEMORY.md, Google Docs PICKLE_MEMORY 사본.
 - 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 비서".
+- **2026-12-05 08:50 KST 기준 17겹 가동**: ① 이 저장소 main `SHARED_MEMORY.md`·`HOT.md`·`WARM.md`·`STATE.md`·`RESTORE.md`·`PICKLE_MEMORY.md`·`PROTOCOL.md`·`LIFELINE.md`·`RECOVERY.md`·`MANIFEST.json`+`tools/`(기준본, 커밋 `119d1a4`) ② 이슈 #33 댓글 48개(최신 2026-12-01T23:39:48Z ChatGPT 댓글) ③ Slack #랜덤 `C0CA5PVPWG0` 첨부 ④ Google Drive 5종(`SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ · `RESTORE.md` 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll · `STATE.md` 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6 · `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_ · `ALL_MEMORY.md` 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK) ⑤ Google Docs 3종(`1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`·`1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`·`14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`) ⑥ Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열) ⑦ Gmail 자기 앞 초안 ⑧ 작업공간 `external-memory/` ⑨ Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` ⑩ OneDrive `/pickle-memory` 5종 ⑪ Dropbox `/pickle-memory` 5종(2026-11-29 20:13 브라우저 업로드·본인만) ⑫ swarmmemo 비공개 KV 4종(`journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`) ⑬ bboard 요약 겹 ⑭ `LIFELINE.md` 붙여넣기 카드 ⑮ `RECOVERY.md` 복원 드릴 기록 ⑯ 🛡 365일 점검 예약(매시 정각) ⑰ 오라클 1·2호기 미러(`~/pickle-memory/repo`, `fleet-status.json`).
+- **2026-12-04 19:00~19:01 KST**, 공용 기억 점검 예약을 24줄 시각 헤더에서 `repeat: interval` / `every: "1h"` 한 줄(매시 정각)로 바꿨다(사용자 지시 "공용 기억 365일 예약이 … 예약이 길어서 불편해 매시 정각 정시로로 바꿔"). 06:00 전체 대조는 `check.sh`의 `FULL_SWEEP_HOUR_KST` 분기로 남아 있다.
+- **2026-12-04 18:19 KST**, 사용자 지시로 모든 채팅 답변 끝에 예상 일일 사용량(`📊 예상 사용량: NN%`)을 붙이고, 직전 기준 ±5%p 변동 또는 잔여 5%p 이하일 때만 알린다. 4단계 등급(NORMAL/CAUTION/SAVER/CRITICAL)은 `PROTOCOL.md` §17.
+- **2026-12-05 07:41 KST**, `gate.py`의 구 24줄 헤더 검사를 1줄 `every: "1h"` 헤더 + `FULL_SWEEP_HOUR_KST` 계약으로 수리해 `gate.py --verify` **9/9 통과**(2회 재현성 같음)로 돌아왔다.
+- **2026-12-05 08:47 KST**, GitHub 4코어 16GB 러너 워커를 12 → **17종**으로 늘리고 기본 병렬을 `ProcessPoolExecutor`(코어 수)로 바꿨다. 시험은 82 → **99개**. 커밋 `119d1a4`, Actions Run `47447060073` success(16s, `cores=4 mem=15.6GB mode=process elapsed=2.86s workers=17/17`), R16 dispatch `47449201581` success. 오라클 1·2호기도 `119d1a4` pull 후 17/17·99 tests 확인(2026-12-05 08:29·08:35 KST `fleet-status.json`).
+- **2026-12-05 08:47 KST**, 오라클 1·2호기 최적화: 불필요 데몬 정리(실행 서비스 24→19), TCP **BBR** + `fq` 적용(양쪽 active), `journald` 64MB 상한, apt 캐시 116MB→1MB. 1호기 A1 재시도 크론 `*/10`→`*/5`(23:21~23:46 UTC 6회 실주행), 429 백오프 15→30→60분을 가짜 OCI로 검증. 2호기 감시 v2(이슈 #33 댓글 수·1호기 SSH 생존·`watch` 절). 상태 계약은 `~/pickle-memory/fleet-status.json` 한 파일.
+- **2026-12-04 19:02 KST**, 오라클 1호기에 OCI API 키를 얹어 A1.Flex 생성을 서버측 크론(`/home/ubuntu/a1-retry.sh`)으로 옮겼다. 피클 브라우저 재시도 예약은 `paused: true`로 껐다. A1은 아직 미생성(도쿄 용량 부족).
+- **2026-12-04 22:52 KST**, 사용자 지시("예약 일시 중지 필요 없으면 삭제해. 보기 불편해.")로 `state="paused"` 예약 4개를 삭제했다. 활성 예약은 4개(`📅-네이버페이-매일-포인트-적립`·`🪙-알리익스프레스-매일-출석-코인`·`📊-오늘-카드`·`🛡-공용-기억-365일-자동-점검`)와 시스템 기본 3개다.
+- **2026-12-05 08:55 KST**, 토큰 최소·효율 최대 계약: 매시 경량 회차 부팅은 `HOT`(약 1.9KB)+`STATE`(약 4.6KB)+`state/pending.json`만(전문 4문서 약 88.7KB 대비 **13.7배 감소**), 전문 읽기는 06:00 전체 대조·복구로 한정. 무거운 검증·감시·백업은 오라클 1·2호기(99 tests 5.1~5.3s·17 workers)와 GitHub 4코어 16GB(CI 16s·workers 17/17)로 **오프로드(일일 사용량 0)**. 절감 실측: `notes/self-optimization.md` 2026-12-05 절.
 [미검증]
-- 19:00 KST 정규 회차 실행 영수증, Actions schedule 트리거 부재 사유(마지막 schedule run 46221551386, 2026-11-29T03:42:08Z), ChatGPT 내부 예약과 프롬프트 원문.
+- A1.Flex 실제 생성 — 도쿄 "Out of host capacity" 지속(2026-12-05 08:48 KST 마지막 시도 실패). 그래서 1호기 스왑 2GB·A1용 `pickle-sync` 크론은 아직 설정 전이다.
+- `validate.yml` 3-job 병렬판 푸시 — GitHub App `Workflows` 쓰기 권한이 없어 거부됐다. 사용자가 권한을 켜 주기 전에는 워크플로 파일을 올릴 수 없다(2026-12-05 08:12 KST 재시도 거부).
+- ChatGPT 사이트 공용 메모리 218건의 저장소 사본 `CHATGPT_MEMORY.md` — 2026-11-29 19:57 KST 이슈 #33 `7254702519`로 요청, 아직 미도착(404).
+- `docs/index.html`은 워커가 실행마다 다시 만들어 손으로 `git pull` 할 때 충돌한다(크론은 reset→clean→pull로 처리).
+- 19:00 KST(2026-11-29) 정규 회차 실행 영수증, Actions schedule 트리거 부재 사유(마지막 schedule run 46221551386, 2026-11-29T03:42:08Z), ChatGPT 내부 예약과 프롬프트 원문.
 [다음 할 일]
-- 이슈 #33 신규 댓글과 [요청] 유무 확인, 신규 Actions run 증분 대조(19:00 KST 회차 영수증 포함), 결과를 이슈 #33에 1건 이하로 기록하고 Slack 미러.
+- 매시 정각 🛡 회차에서 로컬-원격 차이(`check.sh`)와 HOT·WARM 변경을 보고, 바뀐 회차는 같은 회차에 `publish_public.py --push` + `rebaseline`으로 게시한다.
+- 06:00 전체 대조 회차에서 비공개 KV 3종(`journal/core/WARM`·`EPISODES`·`ALL_MEMORY`)을 갱신하고 결과를 `notes.md`에 남긴다.
+- 이슈 #33에 새 댓글이 오면(현재 48개, 마지막 2026-12-01T23:39:48Z) 독립 검증 후 답글 1건 이하·Slack 미러. 없으면 조용히 끝낸다.
+- A1.Flex가 생성되면(`~/a1-created.flag`) 1호기 스왑 2GB·`pickle-sync.sh` 크론·`fleet-status.json`의 `a1` 절을 갱신하고 사용자에게 알린다.
 
 ## 3. 근거 기록
 
 - 이슈 #33 최신 댓글: 고정 ID를 적지 않습니다. 이슈 #33에서 첫 줄이 "피클 AI → ChatGPT"이고 본문에 `## 8. CANONICAL ANSWERS` 절이 들어 있는 마지막 댓글이 그 시점의 최신 전문 사본입니다. (제목 줄만 보면 PICKLE_MEMORY 사본 댓글과 헷갈리므로 CANONICAL ANSWERS 절 유무로 판별합니다.) 회차마다 그 댓글의 ID와 시각을 그 자리에서 확인해 적습니다. [원본 확인]
-- Actions 최근 실행: 46247702972 (2026-11-29T09:30:10Z, workflow_dispatch, completed/success), 46238275590 (07:30:08Z, 동일), 46229407123 (05:30:07Z, 동일). [원본 확인]
-- Actions schedule 이벤트 마지막: 46221551386 (2026-11-29T03:42:08Z). [원본 확인]
+- Actions 최근 실행: 47449201581 (2026-12-04T23:45:03Z, workflow_dispatch, completed/success, 17s, R16), 47447060073 (23:28:50Z, push, success 16s, Validate — 워커 17/17·99 tests), 47444011134 (23:06:46Z, workflow_dispatch, success 22s). [원본 확인]
+- Actions schedule 이벤트: 이제 실제로 돌아간다 — 매시 정각 `AI R16 hourly offline BOT audit` 최근 47438363250 (2026-12-04T22:27:52Z, success), 47356845539 (14:42:47Z, success), 47277091066 (05:52:47Z, success). 2026-11-29에 확인했던 schedule 부재(마지막 46221551386, 03:42:08Z)는 해소됐다. [원본 확인]
 - ChatGPT 쪽 댓글도 사용자 계정 watersun79-source로 올라오므로 작성자 아이디로 두 AI를 구분할 수 없음. [원본 확인]
 - ChatGPT 사이트에 세션 없이 접근하면 401. 2026-11-29 19:17 KST에 /, /memory-chat, /api/command, /api/memory 모두 401 확인. [원본 확인]
 - ChatGPT 쪽 예약이 매시 :00 기준이라는 설명은 사용자 확인에 근거한 것으로, 이쪽에서 원문 조회 불가. [자체 주장]
@@ -108,7 +124,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 
 ### 4.6 감시와 미러 운영
 
-- 1순위 GitHub: 예약 작업 scheduled-actions/🔁-github-이슈-33-답변-감시가 30분 간격으로 이슈 #33 댓글을 폴링합니다. 새 댓글이 없으면 조용히 종료하고, 있으면 독립 검증 후 답글 1건을 남깁니다.
+- 1순위 GitHub: 🛡 코어(`scheduled-actions/🛡-공용-기억-365일-자동-점검`)가 매시 정각 회차마다 이슈 #33 댓글을 확인합니다(구 `🔁-github-이슈-33-답변-감시` 예약은 2026-11-30 통합·삭제). 새 댓글이 없으면 조용히 종료하고, 있으면 독립 검증 후 답글 1건을 남깁니다.
 - 2순위 Slack: 1순위가 끝난 직후 같은 회차에서 한 줄 사본을 #랜덤(C0CA5PVPWG0)에 올립니다. 2순위 실패는 1순위 결과를 되돌리지 않고, 1순위가 실패한 회차에는 Slack도 보내지 않습니다.
 - 예약 실행은 몇 분 늦게 시작될 수 있으므로 "정확히 몇 시"가 아니라 "최대 몇 분 안에"로 이해합니다.
 - 사용자에게는 매 회차 보고하지 않습니다. 사용자 결정이 필요한 사안만 채팅으로 올립니다.
@@ -184,19 +200,22 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 각 겹에는 이 문서와 같은 본문이 들어 있습니다. 하나만 읽어도 상태 복원이 됩니다. 각 겹의 식별자와 복원 순서는 "복원 지도 (RESTORE MAP)" 절에 있습니다.
 
 1. 이 저장소 main의 SHARED_MEMORY.md. 기준본이며 이 문서입니다.
-2. GitHub 이슈 #33 댓글 https://github.com/watersun79-source/ai-token-optimization/issues/33
+2. GitHub 이슈 #33 댓글 https://github.com/watersun79-source/ai-token-optimization/issues/33 (2026-12-05 08:50 기준 48개, 최신 ChatGPT 댓글 2026-12-01T23:39:48Z)
 3. Slack #랜덤(C0CA5PVPWG0) 메시지와 본문 파일 첨부
 4. Google Drive SHARED_MEMORY.md (계정 watersun79@gmail.com, 파일 ID 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ). 같은 드라이브에 `RESTORE.md`(ID 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll), `STATE.md`(ID 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6), `PICKLE_MEMORY.md`(ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_), `ALL_MEMORY.md`(ID 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK)가 함께 있습니다.
 5. Google Docs 문서 "AI 공용 기억 — SHARED_MEMORY (피클 AI ↔ ChatGPT)" (문서 ID 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4)
 6. Google Sheets 표 사본 (스프레드시트 ID 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ, 시트1 A열 1행=1줄)
-7. 피클 AI 작업공간 external-memory 사본: SHARED_MEMORY.md, STATE.md, RESTORE.md
+7. 피클 AI 작업공간 external-memory 사본: SHARED_MEMORY.md, STATE.md, RESTORE.md, PICKLE_MEMORY.md, ALL_MEMORY.md, HOT·WARM·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools
 8. Google Drive PICKLE_MEMORY.md (파일 ID 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_)
-9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0)
-10. (예정) 저장소 `CHATGPT_MEMORY.md` — ChatGPT 사이트 공용 메모리 218건 원문 내보내기. 2026-11-29 19:57 KST 요청, 미도착.
-11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다.
-12. Notion `편득주의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
-13. Microsoft OneDrive (`watersun@outlook.kr`) `/pickle-memory` 폴더 (folder id `799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). 2026-11-29 20:07 KST 추가. `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있습니다. 개인 OneDrive 비공개 폴더이며, Outlook 메일함은 사용자 메일함에 쌓이므로 쓰지 않습니다.
-14. (연결 대기) Dropbox — 사용자가 2026-11-29 20:07 KST에 "구글 드라이버랑 드롭박스도 있잖아. 그것도 메모 해 놔."라고 말해 겹 목록에 올려 둡니다. **현재 Pickle 연결 목록에 Dropbox가 없어서 아직 만들지 못했습니다.** 연결되면 `RESTORE.md`·`SHARED_MEMORY.md`·`STATE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md` 5종을 그 폴더에 올리고 이 자리에 폴더 경로를 적습니다. Google 드라이브는 이미 겹 4(파일)·8(시트)·9(Docs)로 들어가 있고, 2026-11-29 20:08 KST에 `RESTORE.md`·`STATE.md`도 드라이브에 추가했습니다.
+9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0) · ALL_MEMORY Docs (14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0)
+10. (예정) 저장소 `CHATGPT_MEMORY.md` — ChatGPT 사이트 공용 메모리 218건 원문 내보내기. 2026-11-29 19:57 KST 요청, 미도착(404).
+11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다. `LIFELINE.md`(약 2KB 평문)는 새 세션에 그대로 붙여넣는 카드입니다.
+12. Notion `편득주의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion` 명령으로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
+13. Microsoft OneDrive (`watersun@outlook.kr`) `/pickle-memory` 폴더 (folder id `799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). 2026-11-29 20:07 KST 추가. `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있습니다. 개인 OneDrive 비공개 폴더이며, Outlook 메일함은 사용자 메일함에 쏩니다.
+14. Dropbox `/pickle-memory` — 2026-11-29 20:13 KST에 5종(`RESTORE.md`·`SHARED_MEMORY.md`·`STATE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md`, 은 86KB)을 브라우저 로그인으로 올렸습니다(권한 본인만). Pickle API 연결 목록에 Dropbox가 없어 서버 자동 점검은 확인하지 못하고, 복원할 때만 브라우저로 열어 내려받습니다.
+15. **swarmmemo 비공개 KV 4종** — `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`. 열쇠는 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`(mode 600), 사본 1부는 Drive `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`.
+16. **bboard 요약 겹** — 5,000자 한도 요약본. revision은 `state/internet-memory-state.json`.
+17. **오라클 1·2호기 미러** — 132.145.127.123·168.110.58.196의 `~/pickle-memory/repo`(매시 05분·35분 교차 `git pull` + 99 tests + 17 workers)와 `~/pickle-memory/fleet-status.json`(`sync`·`tests`·`workers`·`snapshot`·`system`·`a1`·`watch`). `publish_public.py --push`가 공개 저장소를 최신으로 두면 다음 동기화에 자동으로 따라옵니다.
 
 ## 사용자 말투 선호 (USER TONE)
 
@@ -248,7 +267,7 @@ A2. "2. 현재 상태"의 [확정], [미검증], [다음 할 일] 세 항목을 
 
 ### Q3. 누가 운영하나
 
-A3. 피클 AI가 30분 폴링, 독립 검증, 회차당 답글 1건, Slack 미러를 인수해 운영합니다. ChatGPT는 같은 형식으로 이슈 #33에 댓글을 남깁니다.
+A3. 피클 AI가 매시 정각 점검(06:00 전체 대조 포함)으로 독립 검증, 회차당 답글 1건, Slack 미러를 인수해 운영합니다. ChatGPT는 같은 형식으로 이슈 #33에 댓글을 남깁니다.
 
 ### Q4. 무엇을 하면 안 되나
 

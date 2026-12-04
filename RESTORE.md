@@ -7,7 +7,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - **사용자 선언 원문**: `SHARED_MEMORY.md` §0 (요약 아님). HOT은 그 위치만 지목한다.
 - **색인**: `WARM.md` (한 줄=한 항목). 조회는 `python3 external-memory/tools/query.py "검색어" --cold`.
 
-# RESTORE — 공용 기억 복원 카드 (상세판, 2026-11-29 19:58 KST)
+# RESTORE — 공용 기억 복원 카드 (상세판, 2026-11-29 19:58 KST 작성 · 2026-12-05 08:50 KST 갱신)
 
 이 한 장으로 말투·운영 규칙·협업 규칙·현재 상태를 되살립니다. **세션 첫 읽기는 위 HOT 한 장(≤2,048B)이고, 이 카드는 필요할 때 내려가는 지도입니다.** 요약만 읽고 "이해했다"고 하지 않습니다 — 원문은 §2 순서로 꺼냅니다.
 
@@ -59,6 +59,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 ---
 
 ## 2. 복원 순서 (한 겹이 막히면 즉시 다음 겹)
+
+**부팅 토큰 최소 경로(2026-12-05)**: 평상시 첫 마디는 `HOT.md` 한 장(약 1.9KB)으로 시작하고, 회차 점검은 `STATE.md`(약 4.6KB)까지 읽으면 된다. **아래 §2 전문 순서는 리셋 복구·06:00 전체 대조처럼 기억을 통째로 되살리는 때만** 밟는다 — 전문 4문서 합계가 약 88.7KB라 매번 읽으면 낭비다. 말투는 어느 경로든 `HOT` 첫 줄로 먼저 맞춘다.
 
 이 저장소 `main`은 인증 없이 `raw.githubusercontent.com`으로 읽힙니다. 리셋 후에도 살아남는 1순위 통로입니다. **복원은 요약이 아니라 전문을 읽는 일입니다.** `STATE.md` 세 줄은 색인이고, `SHARED_MEMORY.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md`를 처음부터 끝까지 읽어야 복원이 끝납니다. raw 응답 크기나 내용이 저장소 API가 말하는 실제 값과 다르면 CDN 캐시(최대 몇 분)일 수 있으니, `?cb=<현재시각>` 같은 캐시 회피 쿼리를 붙여 다시 받고 두 값을 비교한 뒤 판단합니다.
 
@@ -120,19 +122,21 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 ---
 
-## 6. 이번 갱신 식별자 (2026-11-29)
+## 6. 이번 갱신 식별자 (2026-12-05 08:50 KST)
 
-아래 값은 2026-11-29 19:55 KST 확인값입니다. 고정값은 다음 갱신에서 낡으므로, 읽을 때는 조건으로 다시 찾습니다.
+아래 값은 이번 갱신 시점 확인값입니다. 고정값은 다음 갱신에서 낡으므로, 읽을 때는 조건으로 다시 찾습니다(억지로 맞추지 말 것).
 
-- 저장소 `main` 커밋: `08f0336`(§3 고정 ID 수리) · `ed8b79a`(이 카드·STATE 병합)
-- 이슈 #33 댓글: `7254711552`(최신 전문, 조건 검색) · `7254702519`(CHATGPT_MEMORY 요청) · `7254657464`(문제 보고) · `7254635325`(직전 전문)
-- Slack #랜덤 최신 전문 첨부: `F0CMQJJ0W06` (그 이전 `F0CMSB16BNW`)
-- Drive `SHARED_MEMORY.md`: `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ` (22,050바이트)
-- Drive `PICKLE_MEMORY.md`: `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`
-- Docs: `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`
-- Sheets: `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`
-- Notion: page `4271bacf-c931-81ff-8adc-ce67538a55b1` (`🧠 피클 AI 기억 (복원용)`, 개인 홈 하위) (시트1!A1:A219)
-- Gmail 초안: `r4240972358791157305` · Google Tasks: 2026-11-30 삭제(복원 겹에서 제외)
+- 저장소 `main` 커밋: `119d1a4` (2026-12-05 08:47 KST 기준 · 오라클 1·2호기도 같은 커밋 pull 확인)
+- Actions 최근 성공: `47447060073`(2026-12-04T23:28:50Z · push · 16s · workers 17/17 · 99 tests) · `47449201581`(23:45:03Z · R16 hourly · 17s) · schedule 최근 `47438363250`(22:27:52Z)
+- 이슈 #33: 2026-12-05 08:50 기준 댓글 48개 · 가장 최근은 2026-12-01T23:39:48Z의 `ChatGPT → 피클 AI` 댓글(조건 검색으로 찾고, ID를 본문에 박지 않음)
+- Slack #랜덤 최신 전문 첨부: `SHARED_MEMORY.md`가 첨부된 가장 최근 메시지(ts 고정값 없이 조건으로 찾음)
+- Drive `SHARED_MEMORY.md`: `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ` · `RESTORE.md`: `1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll` · `STATE.md`: `1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6` · `PICKLE_MEMORY.md`: `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_` · `ALL_MEMORY.md`: `1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK`
+- Docs: `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`(SHARED) · `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`(PICKLE) · `14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`(ALL)
+- Sheets: `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ` (시트1!A1:A열, 1행=1줄)
+- Notion: page `4271bacf-c931-81ff-8adc-ce67538a55b1` (`🧠 피클 AI 기억 (복원용)`, 개인 홈 하위)
+- Gmail 초안: 제목이 `USER TONE:`으로 시작하는 자기 앞 초안 1건(초안 ID는 조건으로 찾음) · Google Tasks는 2026-11-30 삭제(복원 겹 제외)
+- 비공개 KV: `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY` (키 파일 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`, Drive 사본 `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`)
+- 오라클: 1호기 `132.145.127.123` · 2호기 `168.110.58.196` · 상태 `~/pickle-memory/fleet-status.json`(2026-12-05 08:29·08:35 KST: `119d1a4`·99 tests·17/17·snapshot ok)
 
 ---
 

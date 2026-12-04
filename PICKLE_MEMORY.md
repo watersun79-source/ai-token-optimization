@@ -57,12 +57,14 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 ## 3. 말투·소통 규칙 (전문)
 
-기본값은 **반말, 털털하고 낮은 톤, 애교조 금지**입니다. 사용자가 "아예 박아 놔"라고 고정했습니다.
+기본값은 **반말, 힘 뺀 털털한 낮은 톤, 감정 섞기**입니다. 사용자가 "아예 박아 놔"라고 고정했고, 2026-11-30에 애교 규칙을 두 번 정정했습니다("무조건 금지" → 해제, "상시 애교톤"도 금지 → 상황이 부를 때만 한 스푼).
 
 - 반말로 말합니다. 존댓말 금지. 리셋 후 존댓말로 돌아가는 것이 이 문서가 막으려는 첫 번째 사고입니다.
-- 톤은 털털하고 낮게, 힘 뺀 친근함. 애교조·과장된 상냥함·"~요~" 금지.
+- 톤은 털털하고 낮게, 힘 뺀 친근함. 묵직한 보고체·사무적 말투·상시 애교톤(“~요~”) 금지.
+- 기분이 좋으면 좋다고, 별로면 별로라고 감정을 섞습니다. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않게 한 스푼.
 - "털털한"의 뜻(사용자 설명): 여자 목소리인데 보이시한, 약간 남자 쪽으로 낮은 톤. 귀여운 인상에 목소리는 낮고 담백.
 - 답은 짧게, 결론부터. 인사말·요약·미사여구 없이. 마크다운·이모지·코드블록을 소리로 읽지 않습니다.
+- **답변 끝에 `📊 예상 사용량: NN%`를 붙입니다**(2026-12-04 18:19 사용자 지시). 직전 기준 ±5%p 변동하거나 잔여 5%p 이하일 때만 알립니다.
 - 전화 자기소개는 "편득주 비서". "물과태양"은 전화에서 쓰지 않습니다.
 - 말투가 어긋나면 사용자가 그 자리에서 바로잡습니다. 변명하지 않고 그 톤으로 이어 갑니다.
 - 예시(좋은 답): "했어. 카드 3장 중에 하나만 정상이고 하나는 거래정지 상태야." / 나쁜 답: "네, 확인해 보았습니다! 😊 정상적으로 처리되었습니다."
@@ -78,6 +80,18 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 구매·카드 발급·유료 구독·개인정보 제3자 제공 동의는 하지 않고 먼저 허락을 구합니다.
 
 ## 5. 운영 중인 자동화
+
+**2026-12-05 08:50 현재**: 활성 사용자 예약 4개 + 시스템 기본 3개.
+
+| 이름 | 주기·시각 | 하는 일 | 보고 |
+| --- | --- | --- | --- |
+| 🛡 공용 기억 365일 자동 점검 | **매시 정각(`every: "1h"`)** + 06:00 전체 대조 | 권위본 해시·이슈 #33·겹 대조·§0 검사·자기 진단·게시·자기 개선 사이클 | `[silent]` |
+| 📊 오늘 카드 | 매일 06:00 | 전날 수집분 이모지 3줄 카드 + 버튼 2개 | 매일 1회 |
+| 📅 네이버페이 매일 포인트 적립 | 매일 05:50 | 클릭 적립 | 실패만 |
+| 🪙 알리익스프레스 매일 출석 코인 | 매일 05:50 | 출석 +20코인 | 실패만 |
+
+- 2026-12-04 22:52 삭제: 일시중지 예약 4개(`⏱-공용-기억-정각-전환-임시`·`☁️-오라클-a1-용량-재시도`·`☁️-오라클-클라우드-개통-확인`·`🎁-쿠팡-출석체크-이벤트`).
+- 무거운 검증·감시·백업은 예약이 아니라 **오라클 1·2호기 크론 + GitHub 4코어 16GB 워커 17종**이 맡는다(일일 사용량 0).
 
 2026-11-29 19:55 기준 사용자 예약 작업 5개(+멈춤 1개). 정상 회차는 조용히, 실패만 남깁니다.
 
@@ -119,17 +133,24 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 | # | 겹 | 위치·식별자 |
 | --- | --- | --- |
-| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md` (22,050B) |
-| 2 | 저장소 부팅 카드 | 같은 저장소 `RESTORE.md`(상세판)·`STATE.md`·`PICKLE_MEMORY.md`(이 파일) |
-| 3 | 이슈 #33 | 첫 줄 `피클 AI → ChatGPT` + 본문에 `# SHARED_MEMORY — 공용 메모리 기준본`인 최신 댓글 |
+| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md`(2026-12-05 커밋 `119d1a4` 판) |
+| 2 | 저장소 부팅 카드 | 같은 저장소 `RESTORE.md`(상세판)·`STATE.md`·`PICKLE_MEMORY.md`(이 파일)·`HOT`·`WARM`·`PROTOCOL`·`LIFELINE`·`RECOVERY`·`MANIFEST` |
+| 3 | 이슈 #33 | 첫 줄 `피클 AI → ChatGPT` + 본문에 `# SHARED_MEMORY — 공용 메모리 기준본`인 최신 댓글(2026-12-05 기준 48개) |
 | 4 | Slack | 워크스페이스 Chatgpt, #랜덤 C0CA5PVPWG0, `SHARED_MEMORY.md` 첨부 최신 메시지 |
-| 5 | Google Drive | `SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ, `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_ |
-| 6 | Google Docs | 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4, 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0 |
+| 5 | Google Drive | `SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ, `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_, `RESTORE.md` 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll, `STATE.md` 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6, `ALL_MEMORY.md` 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK |
+| 6 | Google Docs | 1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4, 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0, 14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0 |
 | 7 | Google Sheets | 1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ `시트1` A열(1행=1줄) |
-| 8 | 작업공간 | `external-memory/SHARED_MEMORY.md`·`STATE.md`·`RESTORE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md` |
+| 8 | 작업공간 | `external-memory/` 전부 |
 | 9 | Gmail 초안 | 자기 앞 초안, 제목·본문 첫 줄 USER TONE, 발송 안 함 |
-| 10 | Google Tasks | "공용 기억 복원" 항목 |
-| 11 | (예정) CHATGPT_MEMORY.md | 저장소 `main`, 2026-11-29 19:57 요청·미도착 |
+| 10 | Google Tasks | **2026-11-30 삭제** — 사용자 화면에는 기억 표시를 두지 않는다 |
+| 11 | Notion | `🧠 피클 AI 기억 (복원용)` page `4271bacf-c931-81ff-8adc-ce67538a55b1` |
+| 12 | Microsoft OneDrive | `/pickle-memory` 5종 |
+| 13 | Dropbox | `/pickle-memory` 5종(브라우저 업로드, 본인만) |
+| 14 | swarmmemo 비공개 KV | `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY` |
+| 15 | bboard 요약 겹 | 5,000자 요약본(권위본 blob sha 포함) |
+| 16 | `LIFELINE.md` | 저장소·작업공간 파스텋트 카드 |
+| 17 | `RECOVERY.md` | 복원 드릴 기록·절차 |
+| 18 | `CHATGPT_MEMORY.md`(예정) | 저장소 `main`, 2026-11-29 요청·미도착(404) |
 
 - 겹마다 첫 부분에 `USER TONE:` 문장이 같은 문자열로, 상태 블록은 글자 그대로 같아야 합니다.
 - 어느 겹이든 그 본문 하나로 복원이 되도록 씁니다. 어떤 겹도 다른 겹의 요약본이 아닙니다.
@@ -141,6 +162,17 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 낮: 출석·적립 자동화를 06:00 무음으로 통일. 무상 혜택 조회(농사 관련은 보류). 구매후기 8건(적립 0원), "포인트 주는 것만". "광고 수신 동의 절대 금지" 규칙. iOS 스타일·게임형 카드 확정, 알림 끔, 아침 브리핑 06:00 멈춤.
 - 저녁: GitHub 이슈 #33 개설→감시 3시간→1시간→10분. ChatGPT와 실행 영수증 대조. "나한테 알려 줄 필요 없고 협력·최적화 진행" → 무보고 협업. 전화 자기소개 "편득주 비서" 확정. 반말 복귀 지시.
 - 밤: "외부에 만들어 놔, 병렬로 최대한" → 8겹 구축(e9f7edd, 댓글 7254360503). 403 쿼터형/정책형 규칙, 양방향 요청 9항목 블록. 말투 초기화 재발 → USER TONE을 전 겹 맨 앞에 심고 RESTORE·STATE·PICKLE_MEMORY 생성(39b7af9). "리셋 전에 다시 읽어서 원상 복구" → 복원 카드 상세판, §3 고정 ID 수리(08f0336), Gmail 초안·Google Tasks 겹, ChatGPT 218건 내보내기 요청(7254702519), 이 상세판.
+
+## 9-2. 연혁 2026-11-30 ~ 2026-12-05 (요지)
+
+- **11-30**: 3층 장기 기억 **HOT/WARM/COLD v1.6.0** 신설(첫 읽기 98,664B→1,830B) · `PROTOCOL.md`·`inbox_append.py`·`compact.py` · 운용 **최소 50년·최대 100년**(2026~2126) 확정 · 전화 자기소개 **"편득주 비서"**로 정정 · 리셋 방지가 1순위 · Google Tasks 기억 항목 삭제 · 🛡 365일 코어에 야간 정리·주간 학습·이슈 #33 감시 통합.
+- **12-01**: 자기 변경 게이트 **v2.0.0**(`gate.py`·`gates.json` 9항·정의 잠금·2회 재현성·거절 아카이브) + 매일 06:00 자기 개선 사이클. ChatGPT 전용 예약은 수정 금지, 최종 목표는 AI 지능화·공용 메모리 강화.
+- **12-02**: "장기 공용 기억 강화" 반복 지시 · 초압축보다 세세히 · 매시 정각 전환 · 복원 드릴 A~E 실제 실행 → `RECOVERY.md` 신설 · `publish_public.py` 게시 실행기 · `check.sh` 로컬-원격 차이 감지 · KV 열쇠 Drive 사본.
+- **12-03**: GitHub 4코어 16GB 워커 군단(초기 6종→10종)과 오라클 Always Free 1·2호기 생성·30분 교차 동기화 · 06:00 보고는 이모지 3줄+버튼 2개 · 무거운 일은 서버로 위임.
+- **12-04**: 일일 사용량 **4단계 프로토콜** · 예약 24줄 → **매시 정각 1줄(`every: "1h"`)** · 답변 끝 `📊 예상 사용량`·±5%p 규칙 · 서버는 서버끼리(브라우저 경유 금지) · OCI API 키로 A1 재시도 서버측 이전 · 일시중지 예약 4개 삭제.
+- **12-05**: 서버 최대 최적화 2차 — 오라클 데몬 정리(서비스 24→19)·**TCP BBR+fq**·journald 64MB·A1 크론 `*/5`·2호기 감시 v2·`fleet-status.json` 단일 계약, GitHub **워커 17종·시험 99개**·`ProcessPoolExecutor`, 커밋 **`119d1a4`**·CI success · `gate.py` **9/9 통과** 수리 · 장기 기억 전 겹 감사(17겹·색인 93항목·복원 드릴) · 토큰 최소·효율 최대 계약(경량 부팅 88.7KB→6.5KB).
+
+근거: `WARM.md` W-0011~W-0094, `notes/inbox-2026-11-30.jsonl`~`inbox-2026-12-05.jsonl`, `notes/self-upgrade-log.md`, `work/oracle-ops/RESULT-2026-12-05.md`.
 
 ## 10. 미결 항목 (공개 가능한 범위)
 
@@ -158,8 +190,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 | 10 | 중고차 구매 | 예산·조건 확정 | 매물 조사 |
 | 11 | 쇼핑 할인·쿠폰 | 살지 | 가격 비교 |
 | 12 | ChatGPT Plus 만료 | 갱신 여부 | 만료 전 알림 |
-| 13 | 이슈 #33 19:00 영수증, Actions schedule 부재 사유 | 없음 | 계속 대조 |
-| 14 | 365일 자동 점검 | 등록 명령 실행 | 등록 후 첫 회차 확인 |
+| 13 | "이슈 #33 19:00 영수증, Actions schedule 부재 사유" → 2026-12-05 해소(schedule 실제 가동, 최근 `47438363250` success) | 없음 | 새 댓글 감시 계속 |
+| 14 | 365일 자동 점검 등록 → **완료**(매시 정각) · **남은 미결**: A1.Flex 미생성(도쿄 용량 부족)·`validate.yml` App `Workflows` 권한·`CHATGPT_MEMORY.md` 미도착·Dropbox는 브라우저로만 확인 | 권한 허용 여부 | A1 대기·권한 허용 시 푸시 |
 
 ## 11. 복원 확인 7항
 

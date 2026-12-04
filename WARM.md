@@ -13,7 +13,7 @@ W-0004|2026-11-29T18:45|rule|공용 기억은 세션이 리셋돼도 살아남�
 W-0005|2026-11-29T19:00|rule|이슈 #33: 10분 폴링, 새 글에만 답글 1건, 회차 보고는 결정 필요 사안만|PICKLE_MEMORY.md#§6
 W-0006|2026-11-29T19:30|rule|ChatGPT와 양방향 협업 — 막히면 [요청] 9항목 상세 블록|PICKLE_MEMORY.md#§7
 W-0007|2026-11-29T19:50|event|기준본 §3 고정 댓글 ID를 상대 참조로 수리, 8겹 갱신(커밋 08f0336)|STATE.md#[확정]
-W-0008|2026-11-29T20:03|event|비공개 상세 ALL_MEMORY.md 30,803B 생성·Drive 반영(ID 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK)|STATE.md#[확정]
+W-0008|2026-11-29T20:03|event|비공개 상세 ALL_MEMORY.md 30,803B 생성·Drive 반영(ID 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK)|SHARED_MEMORY.md#§7
 W-0009|2026-11-29T20:04|event|PICKLE_MEMORY.md 상세판 15,447B로 재작성, main 38dd965 반영|STATE.md#[확정]
 W-0010|2026-11-29T20:13|event|Dropbox /pickle-memory 5종 업로드(브라우저 로그인, 본인만)|RESTORE.md#§2
 W-0011|2026-11-30T06:38|decision|Google Tasks 기억 항목 삭제 — 사용자 화면에 기억 표시를 두지 않는다|STATE.md#[확정]
@@ -88,3 +88,16 @@ W-0079|2026-12-03T05:22:02+09:00|rule|매일 06:00 공용 기억 365 회차 보�
 W-0080|2026-12-03T05:26:18+09:00|rule|매일 06:00 오늘 카드와 공용 기억 365 보고는 표 없이 이모지를 넣은 3줄 + 버튼 최대 2개 형식으로 보여준다. #964320aceeb4|scheduled-actions/📊-오늘-카드/action.md
 W-0081|2026-12-03T06:12:03+09:00|rule|오늘 카드·공용 기억 365 보고 카드의 하단 버튼 라벨을 2~4자로 짧게 고정해 아이폰 화면에서 한 줄로 나란히 보이게 유지 #f313ef3feb84|notes/inbox-2026-12-03.jsonl#L13
 W-0082|2026-12-04T06:57:00+09:00|rule|일일 사용량 예측·관리 프로토콜 적용: 실측치 수신 시 QUOTA_STATE.json 갱신 및 4단계(NORMAL/CAUTION/SAVER/CRITICAL) 강도 자동 조절|external-memory/PROTOCOL.md#§17
+W-0083|2026-12-04T18:08:00+09:00|rule|공용 기억 365 예약 24줄 → 매시 정각 1줄(every 1h) 전환, 06:00 전체 대조는 check.sh 분기로 유지 #af6973b182ea|notes/inbox-2026-12-04.jsonl#L1
+W-0084|2026-12-04T18:19:00+09:00|rule|답변 끝 예상 사용량 표기·직전 ±5%p/잔여 5%p 이하만 알림 — 확인은 내 몫 #af0ca3988ca3|notes/inbox-2026-12-04.jsonl#L2
+W-0085|2026-12-04T18:22:00+09:00|rule|서버 작업은 브라우저 경유하지 말고 서버↔서버로 — OCI API 키로 A1 재시도 서버측 이전 #8465dc1f83e1|notes/inbox-2026-12-04.jsonl#L3
+W-0086|2026-12-04T22:52:00+09:00|decision|일시중지 예약 4개 삭제, 활성 4개+시스템 3개만 유지 #a7715e105670|notes/inbox-2026-12-04.jsonl#L4
+W-0087|2026-12-04T22:54:00+09:00|rule|무거운 검증·감시·백업은 오라클·GitHub 상시 서버로, 피클은 지휘만 #59d638c030c0|notes/inbox-2026-12-04.jsonl#L5
+W-0088|2026-12-05T07:37:00+09:00|rule|오라클·GitHub 서버 자원·데몬·워커 최적화 지시 — handoff 2건으로 실행, 커밋 119d1a4 #f35a8d88467b|notes/inbox-2026-12-05.jsonl#L1
+W-0089|2026-12-05T08:10:00+09:00|rule|게이트 9/9·오라클 상태·로컬 저장소 원복까지 재점검 지시 #ba7bbcfb12e3|notes/inbox-2026-12-05.jsonl#L2
+W-0090|2026-12-05T08:47:00+09:00|rule|17겹 전수 감사·최신화·동기화·복원 검증 지시(이번 회차) #48992eecd127|notes/inbox-2026-12-05.jsonl#L3
+W-0091|2026-12-05T08:50:00+09:00|state|17겹 가동·매시 정각(1h) 점검·게이트 9/9·이슈#33 48개 #87dafb97a700|notes/inbox-2026-12-05.jsonl#L4
+W-0092|2026-12-05T08:50:01+09:00|state|GitHub 17워커·99테스트(119d1a4) CI success, 오라클 1·2호기 17/17·99테스트 동기화 #365effb3632f|notes/inbox-2026-12-05.jsonl#L5
+W-0093|2026-12-05T08:50:02+09:00|state|미결: A1.Flex 미생성(도쿄 용량부족)·validate.yml 권한·CHATGPT_MEMORY 미도착 #17bc242f7f4b|notes/inbox-2026-12-05.jsonl#L6
+W-0095|2026-12-05T08:52:00+09:00|event|12-05 서버 2차 최적화 실측치(119d1a4·17워커·99테스트·BBR) #689342f052a4|notes/inbox-2026-12-05.jsonl#L8
+W-0094|2026-12-05T08:55:00+09:00|decision|토큰 최소·효율 최대 계약: 경량 회차는 HOT+STATE만(88.7KB→6.5KB), 무거운 검증·감시·백업은 오라클·GitHub 17워커(사용량 0) #71347f05557b|notes/inbox-2026-12-05.jsonl#L7
