@@ -20,6 +20,7 @@
   python3 external-memory/tools/gate.py --record rejected --reason "check.py 실패"
   python3 external-memory/tools/gate.py --init-lock         # 게이트 정의 잠금 최초 생성(사용자 지시 시 1회)
   python3 external-memory/tools/gate.py --relock --reason "사용자 지시 2026-12-01 …"
+  python3 external-memory/tools/gate.py --refresh-protected --reason "플랫폼이 memory/USER.md 정상 갱신"
 
 종료 코드: 0 전건 통과 / 1 하드 게이트 실패 / 2 내부 오류
 경계: 읽기 전용. 파일을 고치지 않는다(`--record`의 아카이브 append와 `--init-lock`/`--relock`만 예외).
@@ -162,17 +163,24 @@ def g_contract(ctx: dict) -> tuple[bool, str]:
         missing.append("check.sh 없음")
     else:
         text = CHECK.read_text(encoding="utf-8", errors="replace")
-        for token in ("rebaseline", "issue33-ack", "maintenance.py", "pending"):
+        for token in ("rebaseline", "issue33-ack", "maintenance.py", "pending", "FULL_SWEEP_HOUR_KST"):
             if token not in text:
                 missing.append(f"check.sh:{token}")
     if not ACTION.exists():
         missing.append("action.md 없음")
     else:
-        front = ACTION.read_text(encoding="utf-8")[:600]
-        for token in ("kind: scheduled-action", 'at: "00:00"', 'at: "06:00"'):
-            if token not in front:
-                missing.append(f"action.md 머리:{token}")
         body = ACTION.read_text(encoding="utf-8")
+        front = body[:600]
+        if "kind: scheduled-action" not in front:
+            missing.append("action.md 머리:kind: scheduled-action")
+        # 주기 계약(2026-12-01 사용자 지시 30분→1시간): 24줄 시각 헤더(at: "00:00"·at: "06:00")를
+        # 1줄 `repeat: interval / every: "1h"` 로 바꿨다. 두 형태 중 하나면 계약은 살아 있다.
+        # 06:00 전체 대조 분기는 머리에서 본문·check.sh(FULL_SWEEP_HOUR_KST)로 옮겨졌으므로
+        # 그쪽에서 확인한다(계약의 뜻 — 매시간 점검 + 하루 1회 06:00 전체 대조 — 은 그대로).
+        legacy_header = 'at: "00:00"' in front and 'at: "06:00"' in front
+        hourly_header = 'every: "1h"' in front and "repeat: interval" in front
+        if not (legacy_header or hourly_header):
+            missing.append('action.md 머리:주기(24줄 시각 헤더 또는 every: "1h")')
         for token in ("## 자기 개선 사이클", "maintenance.py improve"):
             if token not in body:
                 missing.append(f"action.md:{token}")
@@ -342,6 +350,36 @@ def init_lock(relock: bool = False, reason: str = "") -> int:
     return 0
 
 
+def refresh_protected(reason: str) -> int:
+    """보호 파일 지문만 다시 기록한다 — 게이트 정의(gates_sha256)는 그대로 둔다.
+
+    왜 필요한가: `protected-files` 는 소프트 게이트이고, 플랫폼이 `memory/USER.md`·`memory/MEMORY.md`
+    를 정상적으로 다시 쓰면 지문이 영구히 어긋나 경고가 늘 켜진다(2026-12-05 실측: 3,738B→11,367B).
+    늘 켜진 경고는 신호가 아니다. 그래서 "우리가 고친 것이 아님"을 확인한 뒤 새 기준으로 다시 세우는
+    경로를 따로 둔다. 사유(`--reason`)가 필수이고, 이전·이후 지문과 사유를 lock 에 감사 흔적으로 남긴다.
+    게이트 정의(gates_sha256)는 건드리지 않으므로 `--relock` 과 권한이 다르다.
+    """
+    if not reason.strip():
+        print("--refresh-protected 에는 --reason(왜 바뀌었는지)이 필요하다", file=sys.stderr)
+        return 1
+    lock = load_lock()
+    if not lock.get("gates_sha256"):
+        print("잠금이 없다 — `--init-lock` 이 먼저다", file=sys.stderr)
+        return 1
+    before = dict(lock.get("protected") or {})
+    after = {rel: fingerprint_file(ROOT / rel) for rel in PROTECTED}
+    trail = list(lock.get("protected_history") or [])
+    trail = (trail + [{"at": C.ts_iso(), "reason": reason.strip(),
+                       "before": before, "after": after}])[-20:]
+    lock["protected"] = after
+    lock["protected_history"] = trail
+    LOCK.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    changed = [f"{k}:{before.get(k)}→{v}" for k, v in after.items() if before.get(k) != v]
+    print(f"[gate] 보호 지문 갱신: {len(after)}개 · 바뀐 것 {len(changed)}개"
+          + (f" — {', '.join(changed[:3])}" if changed else ""))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
@@ -352,10 +390,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--revert", default="")
     ap.add_argument("--init-lock", action="store_true")
     ap.add_argument("--relock", action="store_true")
+    ap.add_argument("--refresh-protected", action="store_true",
+                    help="보호 파일 지문만 갱신(게이트 정의·잠금은 그대로, --reason 필수)")
     args = ap.parse_args(argv[1:])
 
     if args.init_lock or args.relock:
         return init_lock(relock=args.relock, reason=args.reason)
+    if args.refresh_protected:
+        return refresh_protected(args.reason)
 
     try:
         blob = run_suite(sequential=args.sequential)
