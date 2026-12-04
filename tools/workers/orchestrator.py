@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """GitHub 4-core 16GB Runner Parallel Worker Squad (Commanded by Pickle AI).
 
-Runs 12 specialized workers in parallel (ThreadPoolExecutor, per-worker timeout):
+Runs 15 specialized audit workers in parallel — default ProcessPoolExecutor sized to the
+runner's cores (GitHub runner = 4 slots; CPU-bound difflib/regex/sqlite work does not share
+the GIL), with `--mode thread` fallback and per-worker timeout. Two finishers follow
+(squad_telemetry_worker → dashboard_worker).
 0. drift_worker: MANIFEST·핵심 문서·생성물(docs/index.html) 사이의 어긋남과 HOT 이 가리키는
    WARM ID 의 끊긴 참조를 잡는다(해시는 맞는데 목록이 빠진 경우).
 0b. repo_scan_worker: 공개 저장소 전체(코드·문서·설정)를 개인정보·과대 파일 기준으로 훑는다.
@@ -19,6 +22,14 @@ Runs 12 specialized workers in parallel (ThreadPoolExecutor, per-worker timeout)
 9. squad_telemetry_worker: Summarises run time, success rate and coverage, and keeps
    docs/telemetry.json history.
 10. dashboard_worker: Renders the mobile status dashboard (docs/index.html).
+11. workflow_guard_worker: Audits .github/workflows (permissions, timeout, concurrency,
+   pull_request_target, secret echo, mutable action refs).
+12. test_registry_worker: Every worker must be referenced by at least one test.
+13. secret_scan_worker: Private keys / cloud·GitHub·OpenAI·Slack·Google tokens / hardcoded
+   passwords across the whole public tree.
+14. encoding_worker: UTF-8 corruption and NUL bytes fail; CRLF / missing final newline are info.
+15. warm_consistency_worker: WARM index integrity (dup IDs/tags, bad stamps, unknown types,
+   chronology backjumps, tag coverage).
 """
 from __future__ import annotations
 
@@ -551,10 +562,209 @@ def repo_scan_worker() -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# v13 추가 감사 워커 (2026-12-05)
+#   4코어 16GB 러너를 비워 두지 않는다 — 워크플로·문서 링크·비밀값·인코딩·WARM 정합성
+#   다섯 갈래를 더 돌린다. 모두 읽기 전용이고 개인정보를 밖으로 내보내지 않는다.
+# ---------------------------------------------------------------------------
+WORKFLOW_DIR = ROOT / ".github" / "workflows"
+
+
+def _iter_text_files() -> list[Path]:
+    """스캔 대상 텍스트 파일 목록(비밀값·인코딩 워커 공용)."""
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SCAN_SKIP_DIRS]
+        for name in filenames:
+            p = Path(dirpath) / name
+            if p.suffix.lower() in SCAN_SUFFIXES:
+                out.append(p)
+    return sorted(out)
+
+
+def workflow_guard_worker() -> dict:
+    """GitHub Actions 워크플로를 읽기 전용으로 감사한다.
+
+    워크플로 파일 자체는 App 권한상 push 할 수 없으므로(2026-12-05 확인),
+    대신 매시간 '지금 워크플로가 안전한가'를 검사해 권한·타임아웃·동시성·위험 트리거가
+    조용히 풀리는 것을 잡는다.
+    """
+    files = sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml"))
+    problems: list[str] = []
+    mutable_refs: list[str] = []
+    per_file: dict[str, dict] = {}
+    for p in files:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        checks = {
+            "permissions": re.search(r"(?m)^permissions:\s*$", text) is not None,
+            "timeout": "timeout-minutes:" in text,
+            "concurrency": re.search(r"(?m)^concurrency:", text) is not None,
+            "no_pr_target": "pull_request_target" not in text,
+            "no_write_perm": re.search(r"(?m)^\s+[\w-]+:\s*write\s*$", text) is None,
+            "no_secret_echo": re.search(r"echo[^\n]*\$\{\{\s*secrets\.", text) is None,
+        }
+        for key, ok in checks.items():
+            if not ok:
+                problems.append(f"{p.name}:{key}")
+        refs = set(re.findall(r"uses:\s*([\w.-]+/[\w.-]+@[^\s#]+)", text))
+        mutable_refs += [f"{p.name}:{r}" for r in sorted(refs) if not re.search(r"@[0-9a-f]{40}$", r)]
+        per_file[p.name] = checks
+    return {
+        "worker": "workflow_guard_worker",
+        "ok": bool(files) and not problems,
+        "files": len(files),
+        "problems": problems,
+        "mutable_action_refs": mutable_refs,
+        "per_file": per_file,
+    }
+
+
+def test_registry_worker() -> dict:
+    """시험 등록부 감사 — 새 워커가 시험 없이 들어오는 것(감사가 조용히 비는 것)을 막는다.
+
+    GitHub 4코어 러너가 도는 validate.yml 은 `tests/` 전체를 발견해 실행한다. 워커를 늘리면서
+    시험을 안 쓰면 그 감사는 CI 에서 한 번도 검증되지 않은 채 '초록불' 뒤에 숨는다.
+    """
+    tests_dir = ROOT / "tests"
+    files = sorted(tests_dir.glob("test_*.py")) if tests_dir.exists() else []
+    sources: dict[str, str] = {}
+    for p in files:
+        try:
+            sources[p.name] = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            sources[p.name] = ""
+    corpus = "\n".join(sources.values())
+    missing = [w for w in ALL_WORKERS if w not in corpus]
+    empty = [name for name, text in sources.items() if "class Test" not in text and "def test" not in text]
+    dup_classes = sorted({m.group(1) for m in re.finditer(r"(?m)^class (Test\w+)", corpus)
+                          if corpus.count(f"class {m.group(1)}") > 1})
+    return {
+        "worker": "test_registry_worker",
+        "ok": len(files) >= 5 and not missing and not empty and not dup_classes,
+        "test_files": len(files),
+        "workers_covered": f"{len(ALL_WORKERS) - len(missing)}/{len(ALL_WORKERS)}",
+        "uncovered_workers": missing,
+        "empty_test_files": empty,
+        "duplicate_class_names": dup_classes,
+    }
+
+
+SECRET_PATTERNS = (
+    ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("openai_key", re.compile(r"\bsk-[A-Za-z0-9]{32,}\b")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b")),
+    ("hardcoded_password", re.compile(r"(?i)\b(?:password|passwd|pwd)\s*[:=]\s*[\"'][^\"'\s]{6,}[\"']")),
+)
+
+
+def secret_scan_worker() -> dict:
+    """공개 저장소 전체에서 비밀값 모양(키·토큰·비밀번호)을 찾는다 — 한 번 새면 되돌릴 수 없다."""
+    hits: list[str] = []
+    scanned = 0
+    for p in _iter_text_files():
+        try:
+            text = p.read_bytes().decode("utf-8", "ignore")
+        except OSError:
+            continue
+        scanned += 1
+        rel = str(p.relative_to(ROOT))
+        for label, pat in SECRET_PATTERNS:
+            if pat.search(text):
+                hits.append(f"{rel}:{label}")
+    return {
+        "worker": "secret_scan_worker",
+        "ok": not hits,
+        "files_scanned": scanned,
+        "patterns": len(SECRET_PATTERNS),
+        "hits": hits[:10],
+    }
+
+
+def encoding_worker() -> dict:
+    """텍스트 인코딩 위생: UTF-8 파손·NUL 은 실패, CRLF·마지막 개행 없음은 정보로 남긴다."""
+    invalid: list[str] = []
+    nul: list[str] = []
+    crlf: list[str] = []
+    no_final_newline: list[str] = []
+    trailing_lines = 0
+    for p in _iter_text_files():
+        try:
+            data = p.read_bytes()
+        except OSError:
+            continue
+        rel = str(p.relative_to(ROOT))
+        if b"\x00" in data:
+            nul.append(rel)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            invalid.append(rel)
+            continue
+        if b"\r\n" in data:
+            crlf.append(rel)
+        if data and not data.endswith(b"\n"):
+            no_final_newline.append(rel)
+        trailing_lines += sum(1 for ln in text.splitlines() if ln.rstrip() != ln)
+    return {
+        "worker": "encoding_worker",
+        "ok": not invalid and not nul,
+        "invalid_utf8": invalid[:5],
+        "nul_bytes": nul[:5],
+        "crlf_files": crlf[:5],
+        "no_final_newline": no_final_newline[:5],
+        "trailing_whitespace_lines": trailing_lines,
+    }
+
+
+WARM_TYPES = {"rule", "decision", "state", "event"}
+
+
+def warm_consistency_worker() -> dict:
+    """WARM 색인 자체의 정합성: ID·태그 중복, 해석 불가 시각, 알 수 없는 종류, 시간 역행."""
+    fields = _warm_fields()
+    ids = [f[0] for f in fields]
+    dup_ids = sorted({i for i in ids if ids.count(i) > 1})
+    bad_stamp: list[str] = []
+    bad_type: list[str] = []
+    tags: list[str] = []
+    stamps: list[tuple[str, datetime]] = []
+    for f in fields:
+        stamp = _parse_stamp(f[1].strip())
+        if stamp is None:
+            bad_stamp.append(f[0])
+        else:
+            stamps.append((f[0], stamp))
+        if f[2].strip().lower() not in WARM_TYPES:
+            bad_type.append(f[0])
+        m = re.search(r"#([0-9a-f]{8,})\s*$", f[3])
+        if m:
+            tags.append(m.group(1))
+    dup_tags = sorted({t for t in tags if tags.count(t) > 1})
+    coverage = round(len(tags) / len(fields) * 100, 1) if fields else 0.0
+    backjumps = [f"{a}->{b}" for (a, sa), (b, sb) in zip(stamps, stamps[1:])
+                 if (sa - sb).days > 30]
+    return {
+        "worker": "warm_consistency_worker",
+        "ok": bool(fields) and not dup_ids and not dup_tags and not bad_stamp and not bad_type,
+        "items": len(fields),
+        "duplicate_ids": dup_ids,
+        "duplicate_tags": dup_tags,
+        "bad_timestamps": bad_stamp[:5],
+        "bad_types": bad_type[:5],
+        "tag_coverage_pct": coverage,
+        "chronology_backjumps": backjumps[:5],
+    }
+
+
 PARALLEL_WORKERS = (
     "integrity_worker", "search_worker", "privacy_worker", "protocol_worker",
     "memory_reinforce_worker", "backup_audit_worker", "rule_conflict_worker", "web_scout_worker",
     "drift_worker", "repo_scan_worker",
+    "workflow_guard_worker", "test_registry_worker", "secret_scan_worker", "encoding_worker",
+    "warm_consistency_worker",
 )
 ALL_WORKERS = PARALLEL_WORKERS + ("squad_telemetry_worker", "dashboard_worker")
 
@@ -658,6 +868,7 @@ td,th{{padding:8px 4px;border-bottom:1px solid #e5e5ea;text-align:left}}
 
 
 WORKER_TIMEOUT = float(os.environ.get("PICKLE_SQUAD_WORKER_TIMEOUT", "90"))
+SQUAD_MODE = os.environ.get("PICKLE_SQUAD_MODE", "process").strip().lower()
 
 
 def _timed(fn, *args) -> dict:
@@ -667,21 +878,75 @@ def _timed(fn, *args) -> dict:
     return result
 
 
-def run_squad() -> dict:
+def _run_named(name: str) -> dict:
+    """자식 프로세스에서 워커를 이름으로 찾아 실행한다(함수 객체 대신 문자열만 넘겨 피클 안전)."""
+    start = time.perf_counter()
+    result = globals()[name]()
+    result["duration_ms"] = round((time.perf_counter() - start) * 1000, 1)
+    return result
+
+
+def _runner_mem_gb():
+    try:
+        m = re.search(r"MemTotal:\s+(\d+) kB", Path("/proc/meminfo").read_text())
+        return round(int(m.group(1)) / 1048576, 1) if m else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _collect_results(futs, timeout: float, results: list[dict]) -> None:
+    done, not_done = concurrent.futures.wait(futs, timeout=timeout)
+    for fut in done:
+        try:
+            results.append(fut.result())
+        except Exception as exc:  # noqa: BLE001 - 워커 하나의 사고가 전체를 막지 않는다
+            results.append({"worker": futs[fut], "ok": False,
+                            "error": f"{type(exc).__name__}: {exc}"[:200]})
+    for fut in not_done:
+        results.append({"worker": futs[fut], "ok": False, "duration_ms": timeout * 1000,
+                        "timeout": True})
+
+
+def _run_workers(workers: list, timeout: float, mode: str) -> tuple[list[dict], str]:
+    """4코어 러너 최적화: 기본은 프로세스 병렬(코어 수만큼 동시), 실패하면 스레드로 되돌아간다.
+
+    워커 대부분이 difflib·정규식·sqlite 같은 CPU 작업이라 GIL 에 묶인다 — 프로세스로 나눠야
+    코어가 실제로 쓴다. 네트워크 대기(web_scout)도 다른 프로세스라 서로를 막지 않는다.
+    """
+    cores = max(os.cpu_count() or 1, 1)
+    results: list[dict] = []
+    if mode == "process" and cores > 1:
+        try:
+            pool = concurrent.futures.ProcessPoolExecutor(max_workers=min(len(workers), cores))
+        except (OSError, ValueError, NotImplementedError):
+            pool = None
+        if pool is not None:
+            try:
+                futs = {pool.submit(_run_named, fn.__name__): fn.__name__ for fn in workers}
+                _collect_results(futs, timeout, results)
+                return results, "process"
+            except concurrent.futures.process.BrokenProcessPool:
+                results = []
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(workers), max(cores * 2, 4))) as pool:
+        futs = {pool.submit(_timed, fn): fn.__name__ for fn in workers}
+        _collect_results(futs, timeout, results)
+    return results, "thread"
+
+
+def run_squad(mode: str | None = None) -> dict:
     t0 = time.perf_counter()
     workers = [integrity_worker, search_worker, privacy_worker, protocol_worker,
                memory_reinforce_worker, backup_audit_worker, rule_conflict_worker, web_scout_worker,
-               drift_worker, repo_scan_worker]
-    results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(workers)) as pool:
-        futs = {pool.submit(_timed, fn): fn.__name__ for fn in workers}
-        done, not_done = concurrent.futures.wait(futs, timeout=WORKER_TIMEOUT)
-        for fut in done:
-            results.append(fut.result())
-        # 타임아웃 워커는 실패로 남긴다 — 4코어 러너가 한 워커의 멈춤에 묶이지 않게.
-        for fut in not_done:
-            results.append({"worker": futs[fut], "ok": False, "duration_ms": WORKER_TIMEOUT * 1000,
-                            "timeout": True})
+               drift_worker, repo_scan_worker,
+               workflow_guard_worker, test_registry_worker, secret_scan_worker, encoding_worker,
+               warm_consistency_worker]
+    chosen = (mode or SQUAD_MODE).strip().lower()
+    if chosen not in {"process", "thread"}:
+        chosen = "thread"
+    results, used_mode = _run_workers(workers, WORKER_TIMEOUT, chosen)
     results.append(_timed(squad_telemetry_worker, list(results)))
     results.append(_timed(dashboard_worker, list(results)))
     results.sort(key=lambda r: r["worker"])
@@ -689,6 +954,9 @@ def run_squad() -> dict:
     return {
         "commander": "Pickle AI (물과태양)",
         "runner_cores": os.cpu_count(),
+        "runner_mem_gb": _runner_mem_gb(),
+        "mode": used_mode,
+        "parallel_slots": min(len(workers), max(os.cpu_count() or 1, 1)),
         "workers_total": len(results),
         "all_ok": all_ok,
         "elapsed_secs": round(time.perf_counter() - t0, 4),
@@ -697,6 +965,16 @@ def run_squad() -> dict:
 
 
 if __name__ == "__main__":
-    report = run_squad()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Pickle AI 병렬 감사 군단")
+    parser.add_argument("--json", action="store_true", help="JSON 으로 출력(기본과 같음)")
+    parser.add_argument("--mode", choices=("process", "thread"), default=None,
+                        help="병렬 방식(기본 process, 4코어 러너 최적)")
+    parser.add_argument("--timeout", type=float, default=None, help="워커 하나의 상한(초)")
+    args = parser.parse_args()
+    if args.timeout and args.timeout > 0:
+        WORKER_TIMEOUT = args.timeout
+    report = run_squad(args.mode)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     raise SystemExit(0 if report["all_ok"] else 1)

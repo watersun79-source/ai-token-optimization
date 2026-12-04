@@ -108,18 +108,26 @@ class TestRepoScanWorker(unittest.TestCase):
 
 
 class TestSquadTelemetryWorker(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = orchestrator.run_squad()
+
     def test_telemetry_summarises_squad(self):
-        report = orchestrator.run_squad()
-        telemetry = next(w for w in report["workers"] if w["worker"] == "squad_telemetry_worker")
+        telemetry = next(w for w in self.report["workers"] if w["worker"] == "squad_telemetry_worker")
+        expected = len(orchestrator.PARALLEL_WORKERS)
         self.assertTrue(telemetry["ok"], telemetry)
-        self.assertEqual(telemetry["workers_expected"], 12)
+        self.assertEqual(telemetry["workers_expected"], len(orchestrator.ALL_WORKERS))
         self.assertEqual(telemetry["success_rate_pct"], 100.0)
-        self.assertEqual(telemetry["coverage"], "10/10")
+        self.assertEqual(telemetry["coverage"], f"{expected}/{expected}")
         self.assertIsNotNone(telemetry["slowest"])
         self.assertGreater(telemetry["total_ms"], 0)
 
+    def test_network_and_dashboard_workers_reported(self):
+        names = {w["worker"] for w in self.report["workers"]}
+        for name in ("web_scout_worker", "dashboard_worker"):
+            self.assertIn(name, names)
+
     def test_telemetry_file_written(self):
-        orchestrator.run_squad()
         path = ROOT / "docs" / "telemetry.json"
         self.assertTrue(path.exists())
         data = json.loads(path.read_text(encoding="utf-8"))
