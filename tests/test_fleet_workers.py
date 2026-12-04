@@ -67,14 +67,54 @@ class TestRuleConflictWorker(unittest.TestCase):
         self.assertGreater(self.result["active_rules"], 0)
 
 
+class TestDriftWorker(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = orchestrator.drift_worker()
+
+    def test_passes(self):
+        self.assertTrue(self.result["ok"], f"drift_worker failed: {self.result}")
+
+    def test_core_docs_present(self):
+        self.assertEqual(self.result["missing_files"], [])
+        self.assertTrue(all(self.result["core_docs"].values()), self.result["core_docs"])
+
+    def test_hot_pointer_targets_exist(self):
+        self.assertEqual(self.result["dangling_hot_refs"], [])
+        self.assertGreater(self.result["hot_warm_refs"], 0)
+
+    def test_manifest_only_points_at_existing_core_docs(self):
+        self.assertEqual(self.result["manifest_points_missing"], [])
+
+    def test_dashboard_matches_worker_count(self):
+        self.assertEqual(self.result["dashboard"], "fresh")
+
+
+class TestRepoScanWorker(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = orchestrator.repo_scan_worker()
+
+    def test_no_private_data_in_public_tree(self):
+        self.assertEqual(self.result["pii_hits"], [], f"개인정보 패턴: {self.result['pii_hits']}")
+        self.assertTrue(self.result["ok"], f"repo_scan_worker failed: {self.result}")
+
+    def test_no_oversize_files(self):
+        self.assertEqual(self.result["oversize"], [])
+
+    def test_scans_whole_tree(self):
+        self.assertGreater(self.result["files_scanned"], 30)
+        self.assertGreater(self.result["bytes_scanned"], 100_000)
+
+
 class TestSquadTelemetryWorker(unittest.TestCase):
     def test_telemetry_summarises_squad(self):
         report = orchestrator.run_squad()
         telemetry = next(w for w in report["workers"] if w["worker"] == "squad_telemetry_worker")
         self.assertTrue(telemetry["ok"], telemetry)
-        self.assertEqual(telemetry["workers_expected"], 10)
+        self.assertEqual(telemetry["workers_expected"], 12)
         self.assertEqual(telemetry["success_rate_pct"], 100.0)
-        self.assertEqual(telemetry["coverage"], "8/8")
+        self.assertEqual(telemetry["coverage"], "10/10")
         self.assertIsNotNone(telemetry["slowest"])
         self.assertGreater(telemetry["total_ms"], 0)
 

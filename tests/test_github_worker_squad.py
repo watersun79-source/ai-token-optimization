@@ -11,13 +11,13 @@ class TestGitHubWorkerSquad(unittest.TestCase):
     def test_parallel_worker_squad(self):
         report = orchestrator.run_squad()
         self.assertTrue(report["all_ok"], f"Worker squad failed: {report}")
-        self.assertEqual(len(report["workers"]), 10)
-        self.assertEqual(report["workers_total"], 10)
+        self.assertEqual(len(report["workers"]), 12)
+        self.assertEqual(report["workers_total"], 12)
         names = [w["worker"] for w in report["workers"]]
         self.assertEqual(len(names), len(set(names)), f"Duplicate worker names: {names}")
         for name in orchestrator.ALL_WORKERS:
             self.assertIn(name, names)
-        print(f"[squad] cores={report['runner_cores']} elapsed={report['elapsed_secs']}s workers=10/10")
+        print(f"[squad] cores={report['runner_cores']} elapsed={report['elapsed_secs']}s workers=12/12")
 
     def test_command_structure(self):
         report = orchestrator.run_squad()

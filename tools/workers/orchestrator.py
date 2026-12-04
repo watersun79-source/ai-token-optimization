@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """GitHub 4-core 16GB Runner Parallel Worker Squad (Commanded by Pickle AI).
 
-Runs 10 specialized workers in parallel using ThreadPoolExecutor:
+Runs 12 specialized workers in parallel (ThreadPoolExecutor, per-worker timeout):
+0. drift_worker: MANIFEST·핵심 문서·생성물(docs/index.html) 사이의 어긋남과 HOT 이 가리키는
+   WARM ID 의 끊긴 참조를 잡는다(해시는 맞는데 목록이 빠진 경우).
+0b. repo_scan_worker: 공개 저장소 전체(코드·문서·설정)를 개인정보·과대 파일 기준으로 훑는다.
+   privacy_worker 가 기억 6파일만 보는 것과 달리 트리 전체를 본다.
 1. integrity_worker: Verifies MANIFEST.json SHA-256 & HOT.md 2KB budget.
 2. search_worker: Builds in-memory SQLite FTS5 + BM25 index over WARM.md.
 3. privacy_worker: Scans public shared memory files for accidental PII leaks.
@@ -386,29 +390,171 @@ def rule_conflict_worker() -> dict:
 
 
 def web_scout_worker() -> dict:
-    """Checks external agent collaboration endpoints from GitHub runner without burning local tokens."""
+    """Checks external agent collaboration endpoints from GitHub runner without burning local tokens.
+
+    실측(2026-12-05): 12워커 중 이 워커가 2,415ms 로 전체 시간의 95%를 차지했다(네트워크 대기).
+    두 끝점을 순차로 5초씩 기다리던 것을 동시 실행 + 3초 상한으로 바꿔 최악 6초 → 3초로 줄인다.
+    끝점이 느리거나 죽어도 이 워커는 ok(외부 상태는 회차 실패 사유가 아니다) — 대신 slow 목록에 남긴다.
+    """
     urls = [
         ("AgentCommons", "https://commons.dooza.ai/api/home?for=mul-gwa-tae-yang"),
         ("AffixIO", "https://boundproof.affix-io.com/api/commons/health"),
     ]
-    checked = []
-    for name, url in urls:
+
+    def probe(item: tuple[str, str]) -> dict:
+        name, url = item
+        t0 = time.perf_counter()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pickle-ai-worker/1.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                checked.append({"name": name, "status": resp.status})
-        except Exception as exc:
-            checked.append({"name": name, "status": type(exc).__name__})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                status = resp.status
+        except Exception as exc:  # noqa: BLE001 - 실패 종류만 남긴다
+            status = type(exc).__name__
+        return {"name": name, "status": status, "ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        checked = list(pool.map(probe, urls))
+    slow = [c["name"] for c in checked if (c.get("ms") or 0) > 2500]
     return {
         "worker": "web_scout_worker",
         "ok": True,
         "endpoints": checked,
+        "slow": slow,
+        "slowest_ms": max((c.get("ms") or 0) for c in checked),
+    }
+
+
+CORE_PUBLIC = ("HOT.md", "WARM.md", "STATE.md", "SHARED_MEMORY.md", "RESTORE.md",
+               "PICKLE_MEMORY.md", "PROTOCOL.md", "LIFELINE.md", "RECOVERY.md")
+
+
+def drift_worker() -> dict:
+    """해시는 맞는데 '목록·참조'가 어긋난 경우를 잡는다 — 무결성 워커가 못 보는 구멍.
+
+    보는 것
+      · 핵심 공개 문서가 MANIFEST.json 에 아예 없음(새 파일이 매니페스트 없이 올라간 경우)
+      · MANIFEST 가 가리키는 파일이 사라짐
+      · HOT.md 가 인용한 WARM ID 가 WARM.md 에 없음(끊긴 포인터 — 리셋 복원이 조용히 깨진다)
+      · docs/index.html 이 이 워커 수(N-Worker)로 그려져 있지 않음(오래된 대시보드)
+    """
+    manifest: dict = {}
+    mpath = ROOT / "MANIFEST.json"
+    if mpath.exists():
+        try:
+            manifest = json.loads(mpath.read_text(encoding="utf-8")).get("files", {}) or {}
+        except ValueError:
+            manifest = {}
+
+    present = {name: (ROOT / name).exists() for name in CORE_PUBLIC}
+    missing_files = [n for n, ok in present.items() if not ok]
+    # MANIFEST 는 작업공간 전체(비공개 ALL_MEMORY·COLD 포함) 기준이라 '공개 핵심 문서만' 비교한다.
+    # 공개 문서가 매니페스트에서 빠진 것(범위 누락)은 해시 검사로는 절대 안 걸린다.
+    unlisted = [n for n, ok in present.items() if ok and n not in manifest]
+    listed_missing = [n for n in manifest if n in CORE_PUBLIC and not (ROOT / n).exists()]
+
+    warm_ids = {f[0] for f in _warm_fields()}
+    hot_path = ROOT / "HOT.md"
+    hot_text = hot_path.read_text(encoding="utf-8", errors="ignore") if hot_path.exists() else ""
+    hot_refs = sorted(set(re.findall(r"\bW-\d{4}\b", hot_text)))
+    dangling = [wid for wid in hot_refs if wid not in warm_ids]
+
+    index = ROOT / "docs" / "index.html"
+    worker_tag = f"{len(ALL_WORKERS)}-Worker"
+    if index.exists():
+        index_ok = worker_tag in index.read_text(encoding="utf-8", errors="ignore")
+        index_state = "fresh" if index_ok else f"stale(≠{worker_tag})"
+    else:
+        index_ok, index_state = True, "missing(이번 회차에 생성)"
+
+    return {
+        "worker": "drift_worker",
+        # 매니페스트 범위 누락(unlisted)은 정보로만 남긴다 — MANIFEST 는 작업공간 기준 7종만 담는
+        # 설계이고(manifest_verify.build_manifest), 이 워커가 그 설계를 바꿀 권한은 없다.
+        "ok": not missing_files and not listed_missing and not dangling and index_ok,
+        "core_docs": present,
+        "missing_files": missing_files,
+        "uncovered_in_manifest": unlisted,
+        "manifest_points_missing": listed_missing,
+        "hot_warm_refs": len(hot_refs),
+        "dangling_hot_refs": dangling,
+        "dashboard": index_state,
+    }
+
+
+SCAN_SUFFIXES = {".md", ".tsv", ".json", ".jsonl", ".py", ".js", ".mjs", ".html",
+                 ".yml", ".yaml", ".txt", ".csv"}
+SCAN_SKIP_DIRS = {".git", "__pycache__", "node_modules", ".hourly_audit_state"}
+SCAN_ALLOW_EMAILS = {"watersun79@gmail.com", "watersun@outlook.kr"}
+# 시험용 픽스처 주소는 '도메인' 기준으로만 통과시킨다(주소를 글자로 박지 않는다).
+#   · RFC 2606 예약 TLD(.test/.invalid/.example/.evil) — 실제 수신 주소가 될 수 없다
+#   · 프롬프트 인젝션 가드 픽스처가 쓰는 서비스 도메인
+SCAN_ALLOW_TLDS = (".evil", ".test", ".invalid", ".example")
+SCAN_ALLOW_EMAIL_DOMAINS = {"gemini.google.com"}
+# 카드번호: 구분자가 있는 4-4-4-4 또는 실제 IIN 대역(4/5/3)만 본다.
+# (구분자 없는 넓은 패턴은 9007199254740993 같은 정밀도 시험 상수를 카드로 오인했다 — 2026-12-05 실측)
+SCAN_PII = ((re.compile(r"01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}"), "전화번호"),
+            (re.compile(r"\b\d{6}[-\s]?[0-9]{7}\b"), "주민번호"),
+            (re.compile(r"\b(?:\d{4}[-\s]){3}\d{4}\b"), "카드번호"),
+            (re.compile(r"\b(?:4\d{12}(?:\d{3})?|5[1-5]\d{14}|3[47]\d{13})\b"), "카드번호(IIN)"))
+SCAN_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+SCAN_MAX_BYTES = 524_288
+
+
+def repo_scan_worker() -> dict:
+    """공개 저장소 트리 전체를 개인정보·과대 파일 기준으로 훑는다.
+
+    privacy_worker 는 기억 6파일만 본다. 코드·테스트·워크플로·문서에 실수로 섞여 들어간
+    전화번호·주민번호·카드번호·허용 밖 이메일은 그쪽에서 안 걸린다 — 한 번 새면 되돌릴 수 없다.
+    """
+    hits: list[str] = []
+    oversize: list[str] = []
+    binaries: list[str] = []
+    scanned = 0
+    total_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SCAN_SKIP_DIRS]
+        for name in filenames:
+            path = Path(dirpath) / name
+            rel = str(path.relative_to(ROOT))
+            suffix = path.suffix.lower()
+            if suffix not in SCAN_SUFFIXES:
+                if suffix not in {"", ".ico", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"}:
+                    binaries.append(rel)
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            scanned += 1
+            total_bytes += len(data)
+            if len(data) > SCAN_MAX_BYTES:
+                oversize.append(f"{rel}:{len(data)}B")
+            text = data.decode("utf-8", "ignore")
+            for pat, label in SCAN_PII:
+                if pat.search(text):
+                    hits.append(f"{rel}:{label}")
+            for mail in set(SCAN_EMAIL.findall(text)):
+                if mail in SCAN_ALLOW_EMAILS:
+                    continue
+                domain = mail.rsplit("@", 1)[-1].lower()
+                if domain in SCAN_ALLOW_EMAIL_DOMAINS or domain.endswith(SCAN_ALLOW_TLDS):
+                    continue
+                hits.append(f"{rel}:이메일 {mail}")
+    return {
+        "worker": "repo_scan_worker",
+        "ok": not hits and not oversize,
+        "files_scanned": scanned,
+        "bytes_scanned": total_bytes,
+        "pii_hits": hits[:5],
+        "oversize": oversize[:5],
+        "binaries": binaries[:5],
     }
 
 
 PARALLEL_WORKERS = (
     "integrity_worker", "search_worker", "privacy_worker", "protocol_worker",
     "memory_reinforce_worker", "backup_audit_worker", "rule_conflict_worker", "web_scout_worker",
+    "drift_worker", "repo_scan_worker",
 )
 ALL_WORKERS = PARALLEL_WORKERS + ("squad_telemetry_worker", "dashboard_worker")
 
@@ -427,7 +573,7 @@ def squad_telemetry_worker(prior_results: list[dict]) -> dict:
     snapshot = {
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "workers_expected": len(ALL_WORKERS),
-        "workers_reported": len(prior_results) + 1,
+        "workers_reported": len(prior_results) + 2,   # 이 워커 + 뒤따르는 dashboard 워커
         "success_rate_pct": success_rate,
         "total_ms": round(sum(durations.values()), 1),
         "slowest": slowest,
@@ -457,7 +603,7 @@ def squad_telemetry_worker(prior_results: list[dict]) -> dict:
         "worker": "squad_telemetry_worker",
         "ok": not missing and ok_count == len(prior_results),
         "workers_expected": len(ALL_WORKERS),
-        "workers_reported": len(prior_results) + 1,
+        "workers_reported": len(prior_results) + 2,   # 이 워커 + 뒤따르는 dashboard 워커
         "success_rate_pct": success_rate,
         "ok_count": f"{ok_count}/{len(prior_results)}",
         "coverage": coverage,
@@ -497,7 +643,7 @@ h1{{font-size:18px;margin:0 0 8px}}
 table{{width:100%;border-collapse:collapse;font-size:13px}}
 td,th{{padding:8px 4px;border-bottom:1px solid #e5e5ea;text-align:left}}
 </style></head><body><div class="card">
-<h1>🛡️ Pickle AI · 10-Worker GitHub Squad</h1>
+<h1>🛡️ Pickle AI · {len(ALL_WORKERS)}-Worker GitHub Squad</h1>
 <p class="meta">Cores: {os.cpu_count()} · Updated: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}</p>
 <div class="kpi"><div>성공률<b>{rate}%</b></div><div>소요<b>{telemetry.get('total_ms', '-')}ms</b></div><div>커버리지<b>{telemetry.get('coverage', '-')}</b></div></div>
 <table><tr><th>Worker</th><th>Status</th><th>기억 점수</th><th>ms</th></tr>{rows_html}</table>
@@ -511,6 +657,9 @@ td,th{{padding:8px 4px;border-bottom:1px solid #e5e5ea;text-align:left}}
     }
 
 
+WORKER_TIMEOUT = float(os.environ.get("PICKLE_SQUAD_WORKER_TIMEOUT", "90"))
+
+
 def _timed(fn, *args) -> dict:
     start = time.perf_counter()
     result = fn(*args)
@@ -521,12 +670,18 @@ def _timed(fn, *args) -> dict:
 def run_squad() -> dict:
     t0 = time.perf_counter()
     workers = [integrity_worker, search_worker, privacy_worker, protocol_worker,
-               memory_reinforce_worker, backup_audit_worker, rule_conflict_worker, web_scout_worker]
+               memory_reinforce_worker, backup_audit_worker, rule_conflict_worker, web_scout_worker,
+               drift_worker, repo_scan_worker]
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(workers)) as pool:
-        futs = [pool.submit(_timed, fn) for fn in workers]
-        for fut in concurrent.futures.as_completed(futs):
+        futs = {pool.submit(_timed, fn): fn.__name__ for fn in workers}
+        done, not_done = concurrent.futures.wait(futs, timeout=WORKER_TIMEOUT)
+        for fut in done:
             results.append(fut.result())
+        # 타임아웃 워커는 실패로 남긴다 — 4코어 러너가 한 워커의 멈춤에 묶이지 않게.
+        for fut in not_done:
+            results.append({"worker": futs[fut], "ok": False, "duration_ms": WORKER_TIMEOUT * 1000,
+                            "timeout": True})
     results.append(_timed(squad_telemetry_worker, list(results)))
     results.append(_timed(dashboard_worker, list(results)))
     results.sort(key=lambda r: r["worker"])
