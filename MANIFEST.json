@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-04T07:00:59+09:00",
+  "updated": "2026-12-05T03:00:46+09:00",
   "count": 7,
   "files": {
     "SHARED_MEMORY.md": {
@@ -7,8 +7,8 @@
       "bytes": 33040
     },
     "RESTORE.md": {
-      "sha256": "4dce9b38204d7cbd152a454f3c21159b067d1df4cc89618e90c46003c4d2100f",
-      "bytes": 17178
+      "sha256": "1acaeee8bd1a43cc8b477a505ba03c09ded9ad1bc3461cf50026a02f8bf6769e",
+      "bytes": 17366
     },
     "STATE.md": {
       "sha256": "362e5d6b1d44a4847eb0db49cc736177005c2f674a4dc3318111a6bb76c730a2",
