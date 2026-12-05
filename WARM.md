@@ -101,3 +101,6 @@ W-0092|2026-12-05T08:50:01+09:00|state|GitHub 17워커·99테스트(119d1a4) CI 
 W-0093|2026-12-05T08:50:02+09:00|state|미결: A1.Flex 미생성(도쿄 용량부족)·validate.yml 권한·CHATGPT_MEMORY 미도착 #17bc242f7f4b|notes/inbox-2026-12-05.jsonl#L6
 W-0095|2026-12-05T08:52:00+09:00|event|12-05 서버 2차 최적화 실측치(119d1a4·17워커·99테스트·BBR) #689342f052a4|notes/inbox-2026-12-05.jsonl#L8
 W-0094|2026-12-05T08:55:00+09:00|decision|토큰 최소·효율 최대 계약: 경량 회차는 HOT+STATE만(88.7KB→6.5KB), 무거운 검증·감시·백업은 오라클·GitHub 17워커(사용량 0) #71347f05557b|notes/inbox-2026-12-05.jsonl#L7
+W-0096|2026-12-05T09:11:00+09:00|rule|본체=통합 관리자, 서버 복제 워커가 무거운 몫, 본체 사용량 절감·강화학습 #1f10d00b89e1|notes/inbox-2026-12-05.jsonl#L9
+W-0097|2026-12-05T09:14:00+09:00|rule|3축 원칙: 병렬(오라클 2대+GitHub 17워커)·최적화(경량 부팅·결점0)·진화(회차 점수→개선) #178cfb84b9f9|notes/inbox-2026-12-05.jsonl#L10
+W-0098|2026-12-05T09:16:00+09:00|event|점수화→개선→재점수 실측. 점수는 notes/rl-reward.jsonl·~/pickle-load/reward.jsonl #1d67ec802c4c|notes/inbox-2026-12-05.jsonl#L11

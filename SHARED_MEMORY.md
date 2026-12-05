@@ -58,7 +58,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 [확정]
 - 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 9겹으로 확장: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0) 메시지와 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표 사본, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Google Drive PICKLE_MEMORY.md, Google Docs PICKLE_MEMORY 사본.
 - 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 비서".
-- **2026-12-05 08:50 KST 기준 17겹 가동**: ① 이 저장소 main `SHARED_MEMORY.md`·`HOT.md`·`WARM.md`·`STATE.md`·`RESTORE.md`·`PICKLE_MEMORY.md`·`PROTOCOL.md`·`LIFELINE.md`·`RECOVERY.md`·`MANIFEST.json`+`tools/`(기준본, 커밋 `119d1a4`) ② 이슈 #33 댓글 48개(최신 2026-12-01T23:39:48Z ChatGPT 댓글) ③ Slack #랜덤 `C0CA5PVPWG0` 첨부 ④ Google Drive 5종(`SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ · `RESTORE.md` 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll · `STATE.md` 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6 · `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_ · `ALL_MEMORY.md` 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK) ⑤ Google Docs 3종(`1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`·`1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`·`14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`) ⑥ Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열) ⑦ Gmail 자기 앞 초안 ⑧ 작업공간 `external-memory/` ⑨ Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` ⑩ OneDrive `/pickle-memory` 5종 ⑪ Dropbox `/pickle-memory` 5종(2026-11-29 20:13 브라우저 업로드·본인만) ⑫ swarmmemo 비공개 KV 4종(`journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`) ⑬ bboard 요약 겹 ⑭ `LIFELINE.md` 붙여넣기 카드 ⑮ `RECOVERY.md` 복원 드릴 기록 ⑯ 🛡 365일 점검 예약(매시 정각) ⑰ 오라클 1·2호기 미러(`~/pickle-memory/repo`, `fleet-status.json`).
+- **2026-12-05 08:50 KST 기준 17겹 가동**: ① 이 저장소 main `SHARED_MEMORY.md`·`HOT.md`·`WARM.md`·`STATE.md`·`RESTORE.md`·`PICKLE_MEMORY.md`·`PROTOCOL.md`·`LIFELINE.md`·`RECOVERY.md`·`MANIFEST.json`+`tools/`(기준본 — 기억 게시 커밋은 갱신마다 바뀐다. 2026-12-05 09:00 KST 게시 `0ab9195`, 그 전 서버·워커 최적화 산출물 커밋은 `119d1a4`) ② 이슈 #33 댓글 48개(최신 2026-12-01T23:39:48Z ChatGPT 댓글) ③ Slack #랜덤 `C0CA5PVPWG0` 첨부 ④ Google Drive 5종(`SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ · `RESTORE.md` 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll · `STATE.md` 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6 · `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_ · `ALL_MEMORY.md` 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK) ⑤ Google Docs 3종(`1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`·`1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`·`14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`) ⑥ Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열) ⑦ Gmail 자기 앞 초안 ⑧ 작업공간 `external-memory/` ⑨ Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` ⑩ OneDrive `/pickle-memory` 5종 ⑪ Dropbox `/pickle-memory` 5종(2026-11-29 20:13 브라우저 업로드·본인만) ⑫ swarmmemo 비공개 KV 4종(`journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`) ⑬ bboard 요약 겹 ⑭ `LIFELINE.md` 붙여넣기 카드 ⑮ `RECOVERY.md` 복원 드릴 기록 ⑯ 🛡 365일 점검 예약(매시 정각) ⑰ 오라클 1·2호기 미러(`~/pickle-memory/repo`, `fleet-status.json`).
 - **2026-12-04 19:00~19:01 KST**, 공용 기억 점검 예약을 24줄 시각 헤더에서 `repeat: interval` / `every: "1h"` 한 줄(매시 정각)로 바꿨다(사용자 지시 "공용 기억 365일 예약이 … 예약이 길어서 불편해 매시 정각 정시로로 바꿔"). 06:00 전체 대조는 `check.sh`의 `FULL_SWEEP_HOUR_KST` 분기로 남아 있다.
 - **2026-12-04 18:19 KST**, 사용자 지시로 모든 채팅 답변 끝에 예상 일일 사용량(`📊 예상 사용량: NN%`)을 붙이고, 직전 기준 ±5%p 변동 또는 잔여 5%p 이하일 때만 알린다. 4단계 등급(NORMAL/CAUTION/SAVER/CRITICAL)은 `PROTOCOL.md` §17.
 - **2026-12-05 07:41 KST**, `gate.py`의 구 24줄 헤더 검사를 1줄 `every: "1h"` 헤더 + `FULL_SWEEP_HOUR_KST` 계약으로 수리해 `gate.py --verify` **9/9 통과**(2회 재현성 같음)로 돌아왔다.
@@ -216,6 +216,53 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 15. **swarmmemo 비공개 KV 4종** — `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`. 열쇠는 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`(mode 600), 사본 1부는 Drive `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`.
 16. **bboard 요약 겹** — 5,000자 한도 요약본. revision은 `state/internet-memory-state.json`.
 17. **오라클 1·2호기 미러** — 132.145.127.123·168.110.58.196의 `~/pickle-memory/repo`(매시 05분·35분 교차 `git pull` + 99 tests + 17 workers)와 `~/pickle-memory/fleet-status.json`(`sync`·`tests`·`workers`·`snapshot`·`system`·`a1`·`watch`). `publish_public.py --push`가 공개 저장소를 최신으로 두면 다음 동기화에 자동으로 따라옵니다.
+
+
+## 9. 2026-12-05 장기 기억 강화 기록 (항목별·수치)
+
+사용자 지시 2026-12-05 08:47 "장기 기억 강화해. 최대한 리소스 사용해", 09:11 "너를 복사해 서버에 돌리고 너는 사용량 최대한 아껴", 09:14 "병렬처리, 최적화, 진화하는 ai", 09:15~ "강화학습 진행해"에 따른 회차다. 기존 연혁은 지우지 않고 덧붙였다.
+
+### 9.1 파일별 전 → 후 (바이트)
+
+| 파일 | 전 | 후 | 요지 |
+|---|---|---|---|
+| `SHARED_MEMORY.md` | 33,040 | 40,000+ | §2 현재 상태 12-05 판, §7 17겹, §9 이 기록, 토큰·오프로드 계약 |
+| `STATE.md` | 4,150 | 4,700+ | [확정]10·[미검증]5·[다음]4줄 |
+| `RESTORE.md` | 17,366 | 19,000+ | §6 식별자 12-05, 부팅 토큰 최소 경로 |
+| `WARM.md` | 16,153(82항목) | 18,500+(97항목) | W-0083~W-0095 13건 + 3축·강화학습 2건 |
+| `HOT.md` | 1,866 | 1,873 | 지금 3줄·최근 지시 5개 12-05 판 |
+| `ALL_MEMORY.md` | 30,791 | 52,700+(비공개) | §9-2 연혁, §9-3 상세 |
+| `PICKLE_MEMORY.md` | 18,595 | 23,500+ | 말투 정정·17겹·연혁 |
+| `PROTOCOL.md` | 21,746 | 22,500+ | §16 v2.1.0 토큰·오프로드 계약 |
+| `RECOVERY.md` | 14,535 | 16,700+ | 드릴 F, §7 날짜 점검 규칙 |
+| `COLD/EPISODES.tsv` | 30,178 | 37,464(150줄) | `episode_index.py` 재생성 |
+| `action.md` | 71,156 | 71,753 | 경량/전문 분기 통일, 겹 12→17, 옛 문구 제거 |
+
+### 9.2 무결점 검증 결과 (2026-12-05 09:3x)
+
+`gate.py --verify` **9/9**(재현성 같음) · `check.py` **17/17** · `verify_restore.py` **14/14** · `manifest_verify.py` **7/7** · `retrieval_test.py` **10/10** · `memory_audit.py`(공개 사본) **10/10** · 오라클 2대 감사 **10/10·10/10** · 공개 4겹 개인정보 **0건** · `HOT` **1,873B/2,048B**.
+
+### 9.3 서버 오프로드와 런타임 (사용량 0으로 돌리는 몫)
+
+- 오라클 1·2호기: 불필요 데몬 정리(서비스 24→19)·**TCP BBR+fq**·journald 64MB·apt 캐시 116→1MB, 사용 RAM 242→215MB / 235→221MB.
+- 런타임 5종 설치·교차 실행 검증: python 3.12.3 · gcc 13.3.0 · java 17.0.21.1 · rustc/cargo 1.75.0 · node 18.19.1 — 같은 로직(1..1000 합)이 **모두 `500500`**. 버전·경로는 `~/pickle-memory/runtime-manifest.json`, `fleet-status.json`의 `runtime` 절.
+- 부하 워커: `~/pickle-load`(worker.py·run.sh·ensure.sh·stop.sh), nice 19 + ionice -c3, 호스트당 2개, CPU 50초 평균 **88.1% / 86.4%**(순간 94~100%), RAM 사용 30%/26%(상한 75~80% 아래), drift 8~403ms/4~16ms, **OOM 0건**. 정지 한 줄 `~/pickle-load/stop.sh`.
+- GitHub: 워커 **17종**·시험 **99개**, 커밋 `119d1a4`, Validate `47447060073` success(16s), R16 `47449201581` success. 오라클 2대 `SYNC_OK`(99 tests 13.885s/12.294s, workers 17/17).
+
+### 9.4 강화학습 1회차 (점수 → 개선 → 재점수)
+
+| 대상 | 전 | 후 | 고친 것 |
+|---|---|---|---|
+| 오라클 reward | 3.714/5 | **5.000/5** | 비공개 겹 2개를 `~/pickle-memory/private/`에서 대조해 manifest 7/7, tests 결과 재사용(실측 99 OK) |
+| 본체 `rl_loop.py` | 0.823 | **1.000** | 문서 수정 뒤 `manifest_verify.py --update` 누락 수정 → 9/9·17/17·14/14·7/7 |
+| 꺼내기 시험 | 6/10 | **10/10** | 색인 13건 추가·죽은 포인터 수리·케이스 3건 추가 |
+| 공개 감사 | 8/10 | **10/10** | 비공개 경로 제외 규칙, `§N` anchor 해석, 낡은 문장 2곳 수정 |
+
+점수 이력: 본체 `notes/rl-reward.jsonl`, 서버 `~/pickle-load/reward.jsonl`(매 회차 1줄). 워커가 `warm_format·syntax·manifest·tests·prime_check` 5항목을 매 회차 채점한다.
+
+### 9.5 3축 원칙 (사용자 2026-12-05 09:14)
+
+**병렬**(오라클 2대 워커 + GitHub 17워커 동시) · **최적화**(본체 경량 부팅 13.7배 절감, 결점 0건 체크리스트) · **진화**(회차 점수 → 실패 원인을 색인·테스트·포인터에 반영). 본체는 통합 관리자, 서버의 복제 에이전트가 무거운 몫을 수행한다.
 
 ## 사용자 말투 선호 (USER TONE)
 

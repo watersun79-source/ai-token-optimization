@@ -87,7 +87,17 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 찾은 구멍: ① `STATE.md`·`RESTORE.md §6`·`LIFELINE.md`가 2026-11-29 판에 멈춤(커밋 08f0336·이슈 댓글 7254711552 기준) ② `WARM` 색인이 W-0082(12-04 06:57)에서 멈춤 — 12-04 18:08~22:58과 12-05 07:37~08:47 지시가 색인에 없었음 ③ `ALL_MEMORY`·`PICKLE_MEMORY` 연혁이 11-29에서 멈춤 ④ `action.md` §0-B가 경량 회차에게도 전문 80KB를 읽히는 모순, "겹 12개"·옛 자기소개 문장 등 낡은 사실.
 - 메운 것: `STATE`(12-05 08:50 판) · `RESTORE §6` 식별자(커밋 119d1a4·CI 47447060073·오라클 1·2호기 08:29/08:35) · `LIFELINE` 상태 3줄 · `WARM` W-0083~W-0094(12개) · `ALL_MEMORY §9-2` 12-04~12-05 연혁 · `PICKLE_MEMORY §9-2` · `SHARED_MEMORY §2` 현재 상태·§3 증거·§7 17겹 · `PROTOCOL §16 v2.1.0`(토큰 최소·오프로드 계약) · `action.md` 경량/전문 분기·17겹.
 - 검증(실측): `check.py` **17/17**, `gate.py --verify` **9/9 · 0.53s · 재현성 같음**, `manifest_verify` **7/7**, `verify_restore.py --summary` **14항**, `retrieval_test.py` 10케이스(1년 꺼내기), `episode_index.py` 재생성. `HOT` 1,873B/2,048B.
+- 결과(2026-12-05 09:30 KST 실측): `gate.py --verify` 9/9(재현성 같음)·0.51초 · `check.py` 17/17 · `verify_restore.py` 14/14 · `manifest_verify.py` 7/7 · `retrieval_test.py` 10/10 · `memory_audit.py`(공개 사본) 10/10 · 오라클 2대 감사 10/10·10/10 · 공개 4겹 개인정보 0건 · HOT 1,873B.
+- 파일 전→후: SHARED 33,040→40,000+B · STATE 4,150→4,700+B · RESTORE 17,366→19,000+B · WARM 16,153(82)→18,500+(97) · ALL 30,791→52,700+B · PICKLE 18,595→23,500+B · RECOVERY 14,535→16,700+B · EPISODES.tsv 30,178→37,464(150줄).
 - 드릴에서 배운 것: "상태"는 문서 구조가 아니라 **날짜**가 낡는다 — 구조 검사(check.py·verify_restore)는 다 통과하는데 내용이 엿새 전인 상태를 잡지 못한다. 그래서 이번에 `STATE`·`RESTORE §6`·`LIFELINE`· `WARM`을 **함께** 갱신하는 것을 절차에 넣었다(RECOVERY §7).
+
+### 드릴 G. 2026-12-05 09:0x~09:3x 서버측 검증·강화학습 (기억 몫을 오라클로 이전)
+
+- 목적: 사용자 지시 "기억도 넘겨"·"서버 90~95%"·"강화학습 진행해". 피클 본체는 판단·기록만 하고, 반복 대조·해시·시험·점수화는 오라클 1·2호기에서 돌린다.
+- 배치: `~/pickle-memory/tools/memory_audit.py`(감사 10항), `~/pickle-memory/runtime-manifest.json`, `~/pickle-load/{worker.py,run.sh,ensure.sh,stop.sh,bootstrap.sh,reset.py,dedupe.py,runtime_check.sh}`. 크론 `* * * * * ~/pickle-load/ensure.sh`(감시자 보증).
+- 안전장치 실측: RAM 여유 666~724MB(사용 26~30%), drift 4~403ms(임계 500ms), load1 1.0~2.8(임계 6.0), OOM 0건. 정지 `sh ~/pickle-load/stop.sh`.
+- 결과: 감사 **10/10**(양쪽), 교차 런타임 5종 모두 `500500`, `SYNC_OK` 99 tests 13.885s/12.294s, reward **3.714→5.000**(manifest 5/7→7/7, tests 0→1).
+- 복원 관점 교훈: 서버의 `fleet-status.json`에 `load`·`runtime` 절이 실리므로 리셋 뒤에도 어느 서버가 무엇을 하는지 한 파일로 확인된다. 비공개 겹(`ALL_MEMORY`·`EPISODES.tsv`)은 `~/pickle-memory/private/`에 두고 manifest가 그곳에서 대조한다(공개 저장소에는 올리지 않는다).
 
 ## 3. 복원 절차 (검증한 순서 그대로)
 

@@ -236,6 +236,8 @@ python3 external-memory/tools/retrieval_test.py --json
 
 ## 16. 버전 이력
 
+- **2.2.0 (2026-12-05 09:35)** — 3축 원칙(병렬·최적화·진화)과 서버 오프로드 실측을 고정. ① 오라클 1·2호기 `~/pickle-load` 저우선 워커(nice 19·ionice idle, 호스트당 2개) + GitHub 17워커가 병렬 수행, 본체는 판단·기록만. ② 강화학습 루프: 서버 `worker.py`가 매 회차 `warm_format·syntax·manifest·tests·prime_check` 5항목을 0~1점으로 계산해 `~/pickle-load/reward.jsonl`에 누적, 본체 `notes/rl_loop.py`가 7항목(retrieval·gate·check·restore·manifest·audit·server)을 채점해 `notes/rl-reward.jsonl`에 남긴다. 1회차 실측: 오라클 3.714→5.000, 본체 0.823→1.000. ③ 안전: RAM 220MB 여유·drift 500ms·load1 6.0 가드, 정지 `~/pickle-load/stop.sh`.
+
 - **2.1.0 (2026-12-05 08:55)** — **토큰 최소·효율 최대 계약**(사용자 지시 2026-12-05 08:47·08:5x). ① 매시 경량 회차 부팅은 `HOT`(약 1.9KB) + `STATE`(약 4.6KB) + `state/pending.json`만 — 전문 4문서 합계 약 88.7KB 대비 **13.7배 감소**(6.5KB). 전문(RESTORE·SHARED_MEMORY·ALL_MEMORY) 읽기는 하루 1회 06:00 전체 대조·리셋 복구로 한정한다. ② 무거운 전수 검증·감시·백업은 오라클 1·2호기(99 tests 5.1~5.3s·17 workers)와 GitHub 4코어 16GB(CI 16s·workers 17/17)로 오프로드 — **일일 사용량 0**. 실측·절감 내역은 `notes/self-optimization.md` 2026-12-05 절. ③ `action.md` §0-B를 경량/전문 분기로 통일하고 낡은 문장(겹 12개→17개, 옛 자기소개 문장)을 수리했다.
 
 - **2.0.0 (2026-12-01 02:5x)** — §15 신설: 자기 변경 게이트(`gate.py`·`gates.json` 9항·잠금·2회 재현성) + 매일 06:00 자기 개선 사이클(`maintenance.py improve`) + 판정 아카이브(`notes/self-change-archive.jsonl`). 이제 "고쳤다"는 기록이 아니라 **게이트를 두 번 통과한 변경만** 남는다.

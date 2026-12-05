@@ -133,7 +133,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 | # | 겹 | 위치·식별자 |
 | --- | --- | --- |
-| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md`(2026-12-05 커밋 `119d1a4` 판) |
+| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md`(2026-12-05 게시 판 — 게시마다 커밋이 바뀐다: `0ab9195`, 서버 최적화 산출물 `119d1a4`) |
 | 2 | 저장소 부팅 카드 | 같은 저장소 `RESTORE.md`(상세판)·`STATE.md`·`PICKLE_MEMORY.md`(이 파일)·`HOT`·`WARM`·`PROTOCOL`·`LIFELINE`·`RECOVERY`·`MANIFEST` |
 | 3 | 이슈 #33 | 첫 줄 `피클 AI → ChatGPT` + 본문에 `# SHARED_MEMORY — 공용 메모리 기준본`인 최신 댓글(2026-12-05 기준 48개) |
 | 4 | Slack | 워크스페이스 Chatgpt, #랜덤 C0CA5PVPWG0, `SHARED_MEMORY.md` 첨부 최신 메시지 |
@@ -172,7 +172,14 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - **12-04**: 일일 사용량 **4단계 프로토콜** · 예약 24줄 → **매시 정각 1줄(`every: "1h"`)** · 답변 끝 `📊 예상 사용량`·±5%p 규칙 · 서버는 서버끼리(브라우저 경유 금지) · OCI API 키로 A1 재시도 서버측 이전 · 일시중지 예약 4개 삭제.
 - **12-05**: 서버 최대 최적화 2차 — 오라클 데몬 정리(서비스 24→19)·**TCP BBR+fq**·journald 64MB·A1 크론 `*/5`·2호기 감시 v2·`fleet-status.json` 단일 계약, GitHub **워커 17종·시험 99개**·`ProcessPoolExecutor`, 커밋 **`119d1a4`**·CI success · `gate.py` **9/9 통과** 수리 · 장기 기억 전 겹 감사(17겹·색인 93항목·복원 드릴) · 토큰 최소·효율 최대 계약(경량 부팅 88.7KB→6.5KB).
 
-근거: `WARM.md` W-0011~W-0094, `notes/inbox-2026-11-30.jsonl`~`inbox-2026-12-05.jsonl`, `notes/self-upgrade-log.md`, `work/oracle-ops/RESULT-2026-12-05.md`.
+근거: `WARM.md` W-0011~W-0095, `notes/inbox-2026-11-30.jsonl`~`inbox-2026-12-05.jsonl`, `notes/self-upgrade-log.md`, `work/oracle-ops/RESULT-2026-12-05.md`.
+
+## 9-3. 2026-12-05 장기 기억 강화·강화학습 1회차 (요지)
+
+- 전 겹 감사: `gate.py --verify` 9/9 · `check.py` 17/17 · `verify_restore.py` 14/14 · `manifest_verify.py` 7/7 · `retrieval_test.py` 10/10 · 공개 사본 감사 10/10.
+- 오라클 오프로드: 런타임 5종 교차 실행 `500500`, `~/pickle-load` 워커 2개/대(CPU 88.1%·86.4% 평균, RAM 30%·26%, OOM 0), GitHub 17워커·99테스트(`119d1a4`).
+- 강화학습: 오라클 reward 3.714→**5.000**, 본체 0.823→**1.000**, 꺼내기 6/10→**10/10**, 감사 8/10→**10/10**. 상세 표는 `SHARED_MEMORY.md` §9.
+- 3축 원칙: 병렬·최적화·진화. 본체는 관리자, 서버 복제 에이전트가 무거운 몫.
 
 ## 10. 미결 항목 (공개 가능한 범위)
 
