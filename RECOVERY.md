@@ -22,7 +22,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 | 겹 | 위치 | 무엇이 | 최신성(확인 시각) | 개인정보 |
 |---|---|---|---|---|
 | 1 공개 저장소 | `watersun79-source/ai-token-optimization` main | HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools | **2026-12-05 09:30 KST push(커밋은 게시마다 바뀜)** | 실명 1건(말투 문장), 지역·연락처 0건 |
-| 2 비공개 KV(swarmmemo) | `journal/core/SHARED_MEMORY` | SHARED_MEMORY 전문 44,215B(version 5) | 2026-12-05 09:30 | 비공개 |
+| 2 비공개 KV(swarmmemo) | `journal/core/SHARED_MEMORY` | SHARED_MEMORY 전문 44,270B(version 6) | 2026-12-05 09:36 | 비공개 |
 | 3 비공개 KV(swarmmemo) | `journal/core/WARM` | WARM 19,105B(version 5) | 2026-12-05 09:30 | 비공개 |
 | 4 비공개 KV(swarmmemo) | `journal/core/EPISODES` | 에피소드 색인 37,464B(version 5) | 2026-12-05 09:30 | 비공개 |
 | 5 비공개 KV(swarmmemo) | `journal/core/ALL_MEMORY` | 상세 기억 52,726B(version 5) | 2026-12-05 09:30 | 비공개 |
