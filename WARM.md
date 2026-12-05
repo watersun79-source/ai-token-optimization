@@ -111,3 +111,5 @@ W-0102|2026-12-06T04:33:00+09:00|decision|A1.Flex 무료 한도 2 OCPU·12GB 개
 W-0103|2026-12-06T04:42:00+09:00|state|협력 분신 pickle-clone-1·2 가동 — 사설망 SSH JSON-RPC 왕복 agree, PII 가드 14건, pii_blocked 0 #bf6b52a25368|notes/inbox-2026-12-06.jsonl#L3
 W-0104|2026-12-06T04:44:00+09:00|decision|GCP e2-micro 외부 IPv4 0.005달러/h 확인 → 14분 만에 삭제, 실과금 0.0012달러 #370dcdfdb4fa|notes/inbox-2026-12-06.jsonl#L4
 W-0105|2026-12-06T04:50:00+09:00|decision|카드-프리 후보 실측: Cloudflare(카드 없음)·Render(750h·슬립)·Railway(크론 Hobby 전용) #c197552d4af5|notes/inbox-2026-12-06.jsonl#L5
+W-0106|2026-12-06T08:19:00+09:00|state|bboard 겹 수리 — 예산 빌더·상대경로 해석·sha256 게재, revision 4 in_sync #2128bf529aac|notes/inbox-2026-12-06.jsonl#L6
+W-0107|2026-12-06T08:19:02+09:00|decision|급락 판정 2샘플 연속·dip_guard 스로틀 한정 → 2호기 stability 0.883→1.0, reward 9/9 #b73bfdd42195|notes/inbox-2026-12-06.jsonl#L7
