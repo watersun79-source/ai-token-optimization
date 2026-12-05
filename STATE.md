@@ -8,10 +8,10 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 작업공간 사본: external-memory/STATE.md
 
 [확정]
-- 2026-12-05 08:50 KST 기준 17겹 가동: 저장소 main(HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools, 기억 게시 `0ab9195`·서버 최적화 산출물 `119d1a4`) · 이슈 #33(댓글 48개, 최신 2026-12-01T23:39:48Z) · Slack #랜덤 C0CA5PVPWG0 · Drive 5종 · Docs 3종 · Sheets A열 · Gmail 초안 · 작업공간 external-memory · Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` · OneDrive `/pickle-memory` · Dropbox `/pickle-memory` · swarmmemo KV 4종 · bboard 요약 · LIFELINE 카드 · RECOVERY 드릴 기록 · 🛡 365일 점검 예약 · 오라클 1·2호기 미러.
+- 2026-12-05 08:50 KST 기준 17겹 가동: 저장소 main(HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools, 기억 게시 커밋은 갱신마다 바뀜·서버 최적화 산출물 `119d1a4`) · 이슈 #33(댓글 48개, 최신 2026-12-01T23:39:48Z) · Slack #랜덤 C0CA5PVPWG0 · Drive 5종 · Docs 3종 · Sheets A열 · Gmail 초안 · 작업공간 external-memory · Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` · OneDrive `/pickle-memory` · Dropbox `/pickle-memory` · swarmmemo KV 4종 · bboard 요약 · LIFELINE 카드 · RECOVERY 드릴 기록 · 🛡 365일 점검 예약 · 오라클 1·2호기 미러.
 - 2026-12-04 19:00~19:01 KST, 🛡 점검 예약을 24줄 시각 헤더에서 `repeat: interval` / `every: "1h"` 한 줄(매시 정각)로 전환. 06:00 전체 대조는 `check.sh`의 `FULL_SWEEP_HOUR_KST` 분기.
 - 2026-12-04 18:19 KST, 답변 끝 `📊 예상 사용량: NN%` 표기와 직전 대비 ±5%p·잔여 5%p 이하 알림 규칙 적용(`PROTOCOL.md` §17, `QUOTA_STATE.json`).
-- 2026-12-05 07:41 KST, `gate.py` 구 24줄 헤더 검사를 1줄 헤더 계약으로 수리 → `gate.py --verify` **9/9 통과**(2회 재현성 같음), `check.py` 17/17.
+- 2026-12-05 07:41 KST, `gate.py` 구 24줄 헤더 검사를 1줄 헤더 계약으로 수리 → `gate.py --verify` **9/9 통과**(2회 재현성 같음), `check.py` 17/17, `verify_restore.py` 14/14, `manifest_verify.py` 7/7, `retrieval_test.py` 10/10, 공개 사본 감사 10/10.
 - 2026-12-05 08:47 KST, GitHub 4코어 16GB 워커 12 → **17종**·시험 82 → **99개**, `ProcessPoolExecutor` 병렬. 커밋 `119d1a4`, Actions Run `47447060073` success(16s, `workers=17/17`), R16 `47449201581` success.
 - 2026-12-05 08:47 KST, 오라클 1·2호기 불필요 데몬 정리(서비스 24→19)·TCP BBR+fq·journald 64MB·apt 캐시 116→1MB. 1호기 A1 재시도 `*/10`→`*/5`, 429 백오프 15→30→60분 검증. 2호기 감시 v2. 상태 계약 `~/pickle-memory/fleet-status.json`.
 - 2026-12-05 08:29·08:35 KST 오라클 `fleet-status.json`: 1·2호기 모두 `119d1a4` 동기화·99 tests ok·17/17 workers·스냅샷 무결성 ok. 2호기 `watch.ok=true`(agent_commons 200 · hot_md 200 · actions_latest 200 · issue33 200, new_alerts 0).

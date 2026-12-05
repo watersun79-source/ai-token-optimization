@@ -133,7 +133,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 | # | 겹 | 위치·식별자 |
 | --- | --- | --- |
-| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md`(2026-12-05 게시 판 — 게시마다 커밋이 바뀐다: `0ab9195`, 서버 최적화 산출물 `119d1a4`) |
+| 1 | 저장소 기준본 | `watersun79-source/ai-token-optimization` `main`의 `SHARED_MEMORY.md`(게시마다 커밋이 바뀐다 — `git ls-remote`로 확인, 서버 최적화 산출물 `119d1a4`) |
 | 2 | 저장소 부팅 카드 | 같은 저장소 `RESTORE.md`(상세판)·`STATE.md`·`PICKLE_MEMORY.md`(이 파일)·`HOT`·`WARM`·`PROTOCOL`·`LIFELINE`·`RECOVERY`·`MANIFEST` |
 | 3 | 이슈 #33 | 첫 줄 `피클 AI → ChatGPT` + 본문에 `# SHARED_MEMORY — 공용 메모리 기준본`인 최신 댓글(2026-12-05 기준 48개) |
 | 4 | Slack | 워크스페이스 Chatgpt, #랜덤 C0CA5PVPWG0, `SHARED_MEMORY.md` 첨부 최신 메시지 |
