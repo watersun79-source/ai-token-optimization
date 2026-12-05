@@ -8,7 +8,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 작업공간 사본: external-memory/STATE.md
 
 [확정]
-- 2026-12-05 08:50 KST 기준 17겹 가동: 저장소 main(HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools, 기억 게시 커밋은 갱신마다 바뀜·서버 최적화 산출물 `119d1a4`) · 이슈 #33(댓글 48개, 최신 2026-12-01T23:39:48Z) · Slack #랜덤 C0CA5PVPWG0 · Drive 5종 · Docs 3종 · Sheets A열 · Gmail 초안 · 작업공간 external-memory · Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` · OneDrive `/pickle-memory` · Dropbox `/pickle-memory` · swarmmemo KV 4종 · bboard 요약 · LIFELINE 카드 · RECOVERY 드릴 기록 · 🛡 365일 점검 예약 · 오라클 1·2호기 미러.
+- 2026-12-05 15:3x KST, 강화학습 3회차(RL3): 오라클 워커 v3 — 판단창을 **중앙값 30사이클**로(늦은 반응·과잉보충 억제), 휴식을 초과분 비례 **0.03~0.25초 무작위**로 분산, 순간 80% 미만은 스로틀 급락으로 보고 2사이클 보충 금지(`dip_guard`), 목표 밴드를 0.915/0.935 → **0.905/0.925**로 낮춤. 실측(최근 100샘플): 1호기 **94.4%**·2호기 **91.6%**, 급락(<80%) 7·11 → 최근 60사이클 dips **1·0**, stability **0.983·1.000**, reward **9/9**(기존 6항목 + `stability`·`sync_ok`·`watch_ok`). 고친 곁가지: `run.sh`가 죽은 `worker.N.pid`까지 세어 workers=3으로 보이던 것 → 살아있는 PID만 계산, `reward.jsonl` 회전이 JSON 한 줄을 잘라 파싱을 막던 것 → 줄 경계 회전, 감시 `agent_commons` 500을 우리 감점이 아닌 `upstream_down`으로 분리, `sync.log` 256KB 회전 추가. 경량 부팅은 `boot.py`가 SAVER/CRITICAL 등급에서 **자동 경감**(STATE 색인+최근확정4+미검증+다음할일3, notes 12줄) — **12,312B → 6,036B(−51%, 약 2,515토큰)**, `--full`로 전문. 계약 시험 `tests/test_boot_saver.py` 4개 추가(99→103). 저장소 main(HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools, 기억 게시 커밋은 갱신마다 바뀜·서버 최적화 산출물 `119d1a4`) · 이슈 #33(댓글 48개, 최신 2026-12-01T23:39:48Z) · Slack #랜덤 C0CA5PVPWG0 · Drive 5종 · Docs 3종 · Sheets A열 · Gmail 초안 · 작업공간 external-memory · Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` · OneDrive `/pickle-memory` · Dropbox `/pickle-memory` · swarmmemo KV 4종 · bboard 요약 · LIFELINE 카드 · RECOVERY 드릴 기록 · 🛡 365일 점검 예약 · 오라클 1·2호기 미러.
 - 2026-12-04 19:00~19:01 KST, 🛡 점검 예약을 24줄 시각 헤더에서 `repeat: interval` / `every: "1h"` 한 줄(매시 정각)로 전환. 06:00 전체 대조는 `check.sh`의 `FULL_SWEEP_HOUR_KST` 분기.
 - 2026-12-04 18:19 KST, 답변 끝 `📊 예상 사용량: NN%` 표기와 직전 대비 ±5%p·잔여 5%p 이하 알림 규칙 적용(`PROTOCOL.md` §17, `QUOTA_STATE.json`).
 - 2026-12-05 07:41 KST, `gate.py` 구 24줄 헤더 검사를 1줄 헤더 계약으로 수리 → `gate.py --verify` **9/9 통과**(2회 재현성 같음), `check.py` 17/17, `verify_restore.py` 14/14, `manifest_verify.py` 7/7, `retrieval_test.py` 10/10, 공개 사본 감사 10/10.
@@ -24,6 +24,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 [미검증]
 - A1.Flex 실제 생성 — 도쿄 "Out of host capacity" 지속(2026-12-05 08:48 KST 마지막 시도 실패). 1호기 스왑 2GB·A1용 sync 크론은 생성 뒤 설정.
 - `validate.yml` 3-job 병렬판 — GitHub App `Workflows` 쓰기 권한 없음(사용자 권한 허용 대기).
+- `commons.dooza.ai` `/api/*` 전체 500(2026-12-05 15:2x KST 실측, root `/`는 200) — 상대 서버 장애다. `oracle-watch-agent` v3가 5xx를 `upstream_down`으로 분리해 우리 감점·알림에서 뺀다. 복구되면 다음 10분 감시가 자동으로 `watch.ok`를 되돌린다.
 - ChatGPT 사이트 공용 메모리 218건 `CHATGPT_MEMORY.md` — 2026-11-29 요청, 미도착(404).
 - Dropbox 겹은 API 연결이 없어 서버 자동 점검으로 확인 불가(브라우저 로그인으로만 확인).
 - `docs/index.html`은 실행마다 재생성되어 수동 `git pull` 시 충돌 가능(크론은 reset→clean→pull).
