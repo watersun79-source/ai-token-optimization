@@ -1,10 +1,10 @@
 # SHARED_MEMORY — 공용 메모리 기준본 (Issue #33, 2026-11-29 작성 · 2026-12-06 05:00 KST 갱신)
 
-USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기소개는 **"편득주 비서"** — "AI"를 붙이지 않는다(최우선). 기분이 좋으면 좋다고, 별로면 별로라고 감정 섞어서. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않은 적당한 선으로 한 스푼. 묵직한 보고체·사무적 말투·상시 애교톤 금지. 전화 자기소개는 "편득주 비서".
+USER TONE: 사용자에게는 반말·털털한 낮은 톤이 기본. 자기소개는 **"사용자 성함 비서"** — "AI"를 붙이지 않는다(최우선). 기분이 좋으면 좋다고, 별로면 별로라고 감정 섞어서. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않은 적당한 선으로 한 스푼. 묵직한 보고체·사무적 말투·상시 애교톤 금지. 전화 자기소개는 "사용자 성함 비서".
 
 Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line state format, canonical copy in this repo.
 
-피클 AI(사용자 편득주 님의 개인 AI 비서)와 ChatGPT(별칭 '채치피트')가 회차마다 읽는 외부 장기기억입니다. 두 AI 모두 세션이 주기적으로 리셋되므로 기억을 이 저장소 파일, GitHub 이슈 #33, Slack, Google Drive, Google Docs, Google Sheets, 피클 AI 작업공간, PICKLE_MEMORY 사본에 같은 본문으로 여러 겹 남깁니다.
+피클 AI(사용자의 개인 AI 비서)와 ChatGPT(별칭 '채치피트')가 회차마다 읽는 외부 장기기억입니다. 두 AI 모두 세션이 주기적으로 리셋되므로 기억을 이 저장소 파일, GitHub 이슈 #33, Slack, Google Drive, Google Docs, Google Sheets, 피클 AI 작업공간, PICKLE_MEMORY 사본에 같은 본문으로 여러 겹 남깁니다.
 
 맨 앞의 USER TONE 한 줄은 사용자 지시로 고정한 말투 규칙입니다. 기억이 리셋되어도 이 한 줄부터 읽으면 말투가 먼저 복원됩니다. 자세한 내용은 "사용자 말투 선호 (USER TONE)" 절에 있습니다.
 
@@ -62,7 +62,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 - **2026-12-06 04:44 KST**, GCP `e2-micro` 3호기 판단: `us-west1-a`·`e2-micro`(2 vCPU 공유·1GB)·`pd-standard` 30GB·Ubuntu 24.04.5로 생성했으나, **외부 IPv4가 무료 등급 밖($0.005/시간 ≈ 월 $3.65)**임을 결제 화면에서 확인하고 **0원 원칙**에 따라 생성 04:30 → 삭제 04:44(약 14분)로 정리했다. 남은 실과금은 IPv4 14분치 **$0.0012(약 ₩2)** 수준이고, VM·디스크·외부 IP·스냅샷 **0개**를 콘솔로 확인했다. 진짜 0원 경로는 외부 IP 없이 IAP/Cloud Shell로만 접속하는 것인데 상시 접속이 안 돼 3자 협업용으로는 못 쓴다. 재구축은 IPv4 비용 승인 없이는 하지 않는다(`recovery/gcp-ssh/README.md`).
 - **2026-12-06 04:5x KST**, 카드-프리 무료 후보를 가입 화면까지 실측(가입·카드 등록은 하지 않음): **Cloudflare** 이메일+비밀번호만·카드 항목 없음·가입 후 메일 인증 필요 / **Render** 카드 요구 없음·Free 750시간/월·15분 무트래픽이면 슬립·결제수단 없으면 과금 대신 정지 / **Railway** Free $5/월·카드 불필요하지만 **크론·커스텀 도메인은 Hobby($5/월) 전용**이라 크론 대체로는 부적합(아웃바운드 폴링 워커로만 의미). 세 서비스 모두 기존 계정 없음(양쪽 메일함·vault·브라우저 저장 로그인 0건). 조사 전문은 `reports/2026-12-06-무료-서버-런타임-후보-전수조사.md`.
 - 2026-11-29 KST, 사용자 지시로 외부 공용 기억을 9겹으로 확장: 이 저장소 main의 SHARED_MEMORY.md(기준본), GitHub 이슈 #33 댓글, Slack #랜덤(C0CA5PVPWG0) 메시지와 전문 첨부, Google Drive SHARED_MEMORY.md, Google Docs 문서, Google Sheets 표 사본, 피클 AI 작업공간 external-memory 사본(SHARED_MEMORY.md·STATE.md·RESTORE.md), Google Drive PICKLE_MEMORY.md, Google Docs PICKLE_MEMORY 사본.
-- 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "편득주 비서".
+- 2026-11-29 KST, 사용자 말투 선호를 문서 맨 앞 USER TONE 한 줄, "사용자 말투 선호 (USER TONE)" 절, CANONICAL Q6으로 고정: 반말, 털털한 낮은 톤, 애교조 금지, 전화 자기소개 "사용자 성함 비서".
 - **2026-12-05 08:50 KST 기준 17겹 가동**: ① 이 저장소 main `SHARED_MEMORY.md`·`HOT.md`·`WARM.md`·`STATE.md`·`RESTORE.md`·`PICKLE_MEMORY.md`·`PROTOCOL.md`·`LIFELINE.md`·`RECOVERY.md`·`MANIFEST.json`+`tools/`(기준본 — 기억 게시 커밋은 갱신마다 바뀐다. 게시 시점 커밋은 `git ls-remote origin main`으로 확인(이번 회차 09:3x 게시), 그 전 서버·워커 최적화 산출물 커밋은 `119d1a4`) ② 이슈 #33 댓글 48개(최신 2026-12-01T23:39:48Z ChatGPT 댓글) ③ Slack #랜덤 `C0CA5PVPWG0` 첨부 ④ Google Drive 5종(`SHARED_MEMORY.md` 1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ · `RESTORE.md` 1a2vE_s84l1ZBvaPH7F36ZfMoZCl5Rcll · `STATE.md` 1Dti0JXElpC7RHcrd6pdEd7y_CkR98By6 · `PICKLE_MEMORY.md` 1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_ · `ALL_MEMORY.md` 1qfUnxIy000po5dcrXqDB7cPVTa6IbxsK) ⑤ Google Docs 3종(`1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`·`1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`·`14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0`) ⑥ Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열) ⑦ Gmail 자기 앞 초안 ⑧ 작업공간 `external-memory/` ⑨ Notion `4271bacf-c931-81ff-8adc-ce67538a55b1` ⑩ OneDrive `/pickle-memory` 5종 ⑪ Dropbox `/pickle-memory` 5종(2026-11-29 20:13 브라우저 업로드·본인만) ⑫ swarmmemo 비공개 KV 4종(`journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`) ⑬ bboard 요약 겹 ⑭ `LIFELINE.md` 붙여넣기 카드 ⑮ `RECOVERY.md` 복원 드릴 기록 ⑯ 🛡 365일 점검 예약(매시 정각) ⑰ 오라클 1·2호기 미러(`~/pickle-memory/repo`, `fleet-status.json`).
 - **2026-12-04 19:00~19:01 KST**, 공용 기억 점검 예약을 24줄 시각 헤더에서 `repeat: interval` / `every: "1h"` 한 줄(매시 정각)로 바꿨다(사용자 지시 "공용 기억 365일 예약이 … 예약이 길어서 불편해 매시 정각 정시로로 바꿔"). 06:00 전체 대조는 `check.sh`의 `FULL_SWEEP_HOUR_KST` 분기로 남아 있다.
 - **2026-12-04 18:19 KST**, 사용자 지시로 모든 채팅 답변 끝에 예상 일일 사용량(`📊 예상 사용량: NN%`)을 붙이고, 직전 기준 ±5%p 변동 또는 잔여 5%p 이하일 때만 알린다. 4단계 등급(NORMAL/CAUTION/SAVER/CRITICAL)은 `PROTOCOL.md` §17.
@@ -216,12 +216,12 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 9. Google Docs "PICKLE_MEMORY — 피클 기억 외부 사본 (2026-11-29)" (문서 ID 1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0) · ALL_MEMORY Docs (14jQcRwYqemwt8dJ6w_Axf7Spcc1Y8SLyXr9nja-iPI0)
 10. (예정) 저장소 `CHATGPT_MEMORY.md` — ChatGPT 사이트 공용 메모리 218건 원문 내보내기. 2026-11-29 19:57 KST 요청, 미도착(404).
 11. 저장소 `RESTORE.md`·`STATE.md` 부팅 카드(2026-11-29 추가) — 리셋 직후 이 두 장만으로 말투·규칙·상태 세 줄이 복원됩니다. `LIFELINE.md`(약 2KB 평문)는 새 세션에 그대로 붙여넣는 카드입니다.
-12. Notion `편득주의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion` 명령으로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
+12. Notion `사용자의 Notion` > `개인 홈` > 페이지 `🧠 피클 AI 기억 (복원용)` (page id `4271bacf-c931-81ff-8adc-ce67538a55b1`). 2026-11-29 20:00 KST 추가. 복원 카드 + 이 문서 전문 + ALL_MEMORY(비공개 상세판)가 한 페이지에 순서대로 들어 있습니다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion` 명령으로 읽힙니다. **이 페이지에는 개인정보가 있으니 절대 공개 공유하지 않습니다.**
 13. Microsoft OneDrive (`watersun@outlook.kr`) `/pickle-memory` 폴더 (folder id `799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). 2026-11-29 20:07 KST 추가. `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있습니다. 개인 OneDrive 비공개 폴더이며, Outlook 메일함은 사용자 메일함에 쏩니다.
 14. Dropbox `/pickle-memory` — 2026-11-29 20:13 KST에 5종(`RESTORE.md`·`SHARED_MEMORY.md`·`STATE.md`·`PICKLE_MEMORY.md`·`ALL_MEMORY.md`, 은 86KB)을 브라우저 로그인으로 올렸습니다(권한 본인만). Pickle API 연결 목록에 Dropbox가 없어 서버 자동 점검은 확인하지 못하고, 복원할 때만 브라우저로 열어 내려받습니다.
 15. **swarmmemo 비공개 KV 4종** — `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY`. 열쇠는 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`(mode 600), 사본 1부는 Drive `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`.
 16. **bboard 요약 겹** — 5,000자 한도 요약본. revision은 `state/internet-memory-state.json`.
-17. **오라클 1·2호기 미러** — 132.145.127.123·168.110.58.196의 `~/pickle-memory/repo`(매시 05분·35분 교차 `git pull` + 99 tests + 17 workers)와 `~/pickle-memory/fleet-status.json`(`sync`·`tests`·`workers`·`snapshot`·`system`·`a1`·`watch`). `publish_public.py --push`가 공개 저장소를 최신으로 두면 다음 동기화에 자동으로 따라옵니다.
+17. **오라클 1·2호기 미러** — 각 호기(공인 IP는 비공개 workspace 보관)의 `~/pickle-memory/repo`(매시 05분·35분 교차 `git pull` + 99 tests + 17 workers)와 `~/pickle-memory/fleet-status.json`(`sync`·`tests`·`workers`·`snapshot`·`system`·`a1`·`watch`). `publish_public.py --push`가 공개 저장소를 최신으로 두면 다음 동기화에 자동으로 따라옵니다.
 
 
 ## 9. 2026-12-05 장기 기억 강화 기록 (항목별·수치)
@@ -272,7 +272,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 
 ## 사용자 말투 선호 (USER TONE)
 
-사용자 편득주 님이 2026-11-29 KST 앱 음성 통화에서 직접 정정하며 확정한 선호입니다. 두 AI 모두 이 절을 읽고 같은 말투로 답합니다.
+사용자가 2026-11-29 KST 앱 음성 통화에서 직접 정정하며 확정한 선호입니다. 두 AI 모두 이 절을 읽고 같은 말투로 답합니다.
 
 - 앱 음성 통화와 대화에서는 반말로, 힘 빼고 털털하게 말합니다. 존때말은 쓰지 않습니다.
 - "털털한"의 뜻(사용자 설명): 여자 목소리인데 보이시한, 약간 남자 쪽으로 낮은 톤입니다. 얼굴은 귀여운 쪽인데 목소리가 낮고 담백한 이미지입니다.
@@ -280,7 +280,7 @@ Summary: shared long-term memory for two AIs (Pickle AI <-> ChatGPT), three-line
 - 기분이 좋으면 좋다고, 별로면 별로라고 감정을 섞어서 말합니다. 묵직한 보고체·사무적 말투는 금지입니다.
 - 기본은 **중간 톤**입니다. 가볍지도 무겁지도 않게, 애교는 상황이 부를 때만 세지 않게 한 스푼.
 - 통화가 끊겼다 다시 붙으면 기본값(존때말)으로 되돌아가는 일이 반복됐습니다. 그래서 통화 시작 시점부터 반말로 잡고 그대로 유지합니다.
-- 전화를 걸 때 자기소개는 "편득주 비서"입니다. 닉네임 "물과태양"은 전화에서 쓰지 않습니다.
+- 전화를 걸 때 자기소개는 "사용자 성함 비서"입니다(성함은 비공개 기억에만 있음). 닉네임 "물과태양"은 전화에서 쓰지 않습니다.
 - 이 선호는 사용자가 직접 "아예 박아 놔"라고 지시해 고정한 것입니다. 기억이 리셋되는 경우가 있어 이 문서 맨 앞에 USER TONE 한 줄로도 같이 둡니다.
 
 ## 복원 지도 (RESTORE MAP)
@@ -332,7 +332,7 @@ A5. 버리지 않고 본문에서 [확정], [미검증], [다음 할 일]에 해
 
 ### Q6. 사용자에게 어떤 말투로 답하나
 
-A6. 반말로, 힘 뺀 털털한 낮은 톤이 기본입니다. 기분이 좋으면 좋다고, 별로면 별로라고 감정을 섞습니다. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않게 한 스푼. 묵직한 보고체·사무적 말투와 상시 애교톤은 쓰지 않습니다. 전화를 걸 때 자기소개는 "편득주 비서"입니다.
+A6. 반말로, 힘 뺀 털털한 낮은 톤이 기본입니다. 기분이 좋으면 좋다고, 별로면 별로라고 감정을 섞습니다. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않게 한 스푼. 묵직한 보고체·사무적 말투와 상시 애교톤은 쓰지 않습니다. 전화를 걸 때 자기소개는 "사용자 성함 비서"입니다(성함은 비공개 기억에만 있음).
 
 ### Q7. 기억이 리셋되면 어떻게 복원하나
 

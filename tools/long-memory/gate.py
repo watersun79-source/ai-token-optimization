@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import py_compile
+import re
 import subprocess
 import sys
 import time
@@ -48,7 +49,10 @@ LOCK = C.EM / "state" / "gates.lock.json"
 ARCHIVE = C.NOTES / "self-change-archive.jsonl"
 ACTION = ROOT / "scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md"
 CHECK = ROOT / "scheduled-actions/🛡-공용-기억-365일-자동-점검/check.sh"
-PUBLIC_FILES = ("SHARED_MEMORY.md", "PICKLE_MEMORY.md", "HOT.md", "WARM.md")
+PUBLIC_FILES = ("SHARED_MEMORY.md", "PICKLE_MEMORY.md", "HOT.md", "WARM.md", "STATE.md",
+                "RESTORE.md", "PROTOCOL.md", "LIFELINE.md", "RECOVERY.md")
+# 실명·지역은 이 파일도 공개되므로 유니코드 이스케이프로 둔다(2026-12-06 사용자 선택: 공개 문서에서 이름·지역·IP만 가리기).
+HIDDEN_TERMS = ("\ud3b8\ub4dd\uc8fc", "\ub4dd\uc8fc", "\ub098\uc8fc", "\uacf5\uc0b0\uba74")
 PROTECTED = ("memory/USER.md", "memory/MEMORY.md")
 GATE_TIMEOUT = 20.0
 
@@ -189,6 +193,16 @@ def g_contract(ctx: dict) -> tuple[bool, str]:
     return True, "check.sh 4항 · action.md 주기·자기 개선 절"
 
 
+def public_ipv4(text: str) -> list[str]:
+    """공인으로 보이는 IPv4(첫 옥텟 ≥100). 런타임 버전 문자열(17.0.21.1)은 걸리지 않는다."""
+    out = []
+    for m in re.finditer(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])", text):
+        octets = [int(x) for x in m.groups()]
+        if octets[0] >= 100 and octets[0] != 127 and all(o <= 255 for o in octets):
+            out.append(m.group(0))
+    return out
+
+
 def g_privacy(ctx: dict) -> tuple[bool, str]:
     """공개로 나가는 겹에 개인정보 패턴이 없는가 — 한 번 새면 되돌릴 수 없다.
     전화번호·주민번호·카드번호는 무조건 실패, 이메일은 gates.json allow(복원 식별자)만 통과."""
@@ -207,6 +221,12 @@ def g_privacy(ctx: dict) -> tuple[bool, str]:
         for pattern, label in hard:
             if re.search(pattern, text):
                 hits.append(f"{name}:{label}")
+        for term in HIDDEN_TERMS:
+            if term in text:
+                hits.append(f"{name}:이름·지역 표기")
+                break
+        if public_ipv4(text):
+            hits.append(f"{name}:공인 IP")
         emails |= set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text))
     new_mail = sorted(e for e in emails if e not in allow)
     if new_mail:

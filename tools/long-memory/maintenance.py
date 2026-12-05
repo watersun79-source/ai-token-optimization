@@ -175,10 +175,10 @@ def lifeline_build():
         card = ('# LIFELINE — 복원 카드 (2026-11-30, 최소 50년·최대 100년)\n\n## 붙여넣기\n'
                 '다음 순서로 읽고 말투·상태를 복원한 뒤 계속해라: ① raw.githubusercontent.com/watersun79-source/'
                 'ai-token-optimization/main/HOT.md ② 같은 저장소 RESTORE.md ③ SHARED_MEMORY.md §0. '
-                '자기소개는 "편득주 비서". 못 읽으면 아래 상태 3줄부터.\n\n## 말투\n' + tone +
+                '자기소개는 "사용자 성함 비서". 못 읽으면 아래 상태 3줄부터.\n\n## 말투\n' + tone +
                 '\n\n## 상태 3줄\n- 확정: ' + blk('확정') + '\n- 미검증: ' + blk('미검증') +
                 '\n- 다음: ' + blk('다음 할 일') + '\n\n## 겹 17\n' + '\n'.join('- ' + l for l in layers) +
-                '\n\n## 확인 3문항\n1. 반말·중간 톤, 자기소개 "편득주 비서"인가?\n'
+                '\n\n## 확인 3문항\n1. 반말·중간 톤, 자기소개 "사용자 성함 비서"인가?\n'
                 '2. 상태 3줄이 글자 그대로 같은가?\n3. §0 사용자 선언 원문을 읽었는가?\n')
         (em / 'LIFELINE.md').write_text(card, encoding='utf-8')
         return f"LIFELINE {len(card.encode()):,}B"

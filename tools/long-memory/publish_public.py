@@ -36,11 +36,23 @@ PUBLIC = ["HOT.md", "WARM.md", "STATE.md", "SHARED_MEMORY.md", "RESTORE.md",
           "PICKLE_MEMORY.md", "PROTOCOL.md", "LIFELINE.md", "RECOVERY.md",
           "MANIFEST.json"]
 ALLOW_EMAILS = {"watersun79@gmail.com", "watersun@outlook.kr"}
+# 실명·지역은 이 파일 자체가 공개되므로 유니코드 이스케이프로 둔다(2026-12-06 사용자 선택).
+HIDDEN_TERMS = ("\ud3b8\ub4dd\uc8fc", "\ub4dd\uc8fc", "\ub098\uc8fc", "\uacf5\uc0b0\uba74")
 PRIVACY = (
     (r"01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}", "전화번호"),
     (r"\b\d{6}[-\s]?\d{7}\b", "주민번호"),
     (r"\b(?:\d{4}[-\s]?){3}\d{4}\b", "카드/계좌번호"),
 )
+
+
+def public_ipv4(text: str) -> list[str]:
+    """공인으로 보이는 IPv4(첫 옥텟 ≥100) — 런타임 버전(17.0.21.1)은 통과."""
+    out = []
+    for m in re.finditer(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])", text):
+        octets = [int(x) for x in m.groups()]
+        if octets[0] >= 100 and octets[0] != 127 and all(o <= 255 for o in octets):
+            out.append(m.group(0))
+    return out
 
 
 def privacy_scan(paths: list[Path]) -> list[str]:
@@ -50,6 +62,12 @@ def privacy_scan(paths: list[Path]) -> list[str]:
         for pat, label in PRIVACY:
             if re.search(pat, text):
                 hits.append(f"{p.name}:{label}")
+        for term in HIDDEN_TERMS:
+            if term in text:
+                hits.append(f"{p.name}:이름·지역 표기")
+                break
+        if public_ipv4(text):
+            hits.append(f"{p.name}:공인 IP")
         for e in set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text)):
             if e not in ALLOW_EMAILS:
                 hits.append(f"{p.name}:허용 밖 이메일 {e}")

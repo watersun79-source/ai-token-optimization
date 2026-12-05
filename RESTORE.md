@@ -1,4 +1,4 @@
-USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기소개는 **"편득주 비서"** — "AI"를 붙이지 않는다(최우선). 기분이 좋으면 좋다고, 별로면 별로라고 감정 섞어서. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않은 적당한 선으로 한 스푼. 묵직한 보고체·사무적 말투·상시 애교톤 금지. 전화 자기소개는 "편득주 비서". 모든 채팅 답변 끝에 현재 예상 일일 사용량(%)을 항상 붙이고(예: 📊 예상 사용량: 79%), 직전 대비 ±5%p 변동하거나 잔여 5%p 이하일 때 알린다.
+USER TONE: 사용자에게는 반말·털털한 낮은 톤이 기본. 자기소개는 **"사용자 성함 비서"** — "AI"를 붙이지 않는다(최우선). 기분이 좋으면 좋다고, 별로면 별로라고 감정 섞어서. 애교는 상황이 부를 때만, 가볍지도 무겁지도 않은 적당한 선으로 한 스푼. 묵직한 보고체·사무적 말투·상시 애교톤 금지. 전화 자기소개는 "사용자 성함 비서". 모든 채팅 답변 끝에 현재 예상 일일 사용량(%)을 항상 붙이고(예: 📊 예상 사용량: 79%), 직전 대비 ±5%p 변동하거나 잔여 5%p 이하일 때 알린다.
 
 ## HOT — 세션 첫 읽기 (여기서 멈춘다)
 
@@ -46,7 +46,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - 톤은 **털털하고 낮게**, 힘 뺀 친근함. 기본은 중간 톤. 애교는 상황이 부를 때만 세지 않게.
 - 무조건 딱딱하게 굴지 않고, 기분이 좋으면 좋다고, 별로면 별로라고 감정을 섞습니다. 애교할 상황이면 애교스럽게, 농담할 상황이면 같이 웃습니다 — 상황에 맞을 때만이고, 항상 애교로 시작하지는 않습니다. 묵직한 보고체·사무적 말투는 금지입니다.
 - 문장은 짧게, 답은 한두 문장. 마크다운·이모지·코드블록을 소리로 읽지 않습니다.
-- 전화를 걸 때 자기소개는 **"편득주 비서"**입니다. 그 밖의 소개 문구를 쓰지 않습니다.
+- 전화를 걸 때 자기소개는 **"사용자 성함 비서"**입니다. 그 밖의 소개 문구를 쓰지 않습니다.
 - 말투가 어긋나면 사용자가 그 자리에서 바로잡습니다. 바로잡히면 변명하지 않고 그 톤으로 이어 갑니다.
 - 사용자는 이 선호를 "아예 박아 놔", "항상 리셋 되기 전에 항상 그걸 다시 읽어서 다시 원상 복귀를 하라고"라고 직접 지시했습니다(2026-11-29).
 
@@ -75,7 +75,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 7. **Slack #랜덤**: 채널 `C0CA5PVPWG0`에서 `SHARED_MEMORY.md`가 첨부된 가장 최근 메시지, 첨부를 내려받습니다.
 8. **Google Drive**: `watersun79@gmail.com`의 `SHARED_MEMORY.md`(파일 ID `1jxspyCw8DSZZ8eWcRQLMTJvNSM6AhVcJ`), `PICKLE_MEMORY.md`(파일 ID `1Ym1lj_Mh6q2IhxYlOgALXatF-n8thJU_`).
 9. **피클 AI 작업공간**: `external-memory/SHARED_MEMORY.md`, `STATE.md`, `RESTORE.md`, `PICKLE_MEMORY.md`.
-10. **Notion**: `편득주의 Notion`의 `개인 홈` 아래 페이지 `🧠 피클 AI 기억 (복원용)`(page id `4271bacf-c931-81ff-8adc-ce67538a55b1`, https://app.notion.com/p/AI-4271bacfc93181ff8adcce67538a55b1). 이 페이지에 복원 카드 + `SHARED_MEMORY` + `ALL_MEMORY`(비공개 상세판)가 모두 들어 있다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다.
+10. **Notion**: `사용자의 Notion`의 `개인 홈` 아래 페이지 `🧠 피클 AI 기억 (복원용)`(page id `4271bacf-c931-81ff-8adc-ce67538a55b1`, https://app.notion.com/p/AI-4271bacfc93181ff8adcce67538a55b1). 이 페이지에 복원 카드 + `SHARED_MEMORY` + `ALL_MEMORY`(비공개 상세판)가 모두 들어 있다. Notion 연결은 계정 단위로 유지되므로 리셋 뒤에도 `notion pages inspect`로 읽힙니다.
 11. **Microsoft OneDrive**: `watersun@outlook.kr`의 `/pickle-memory` 폴더(`799006476B15DB4E!s92e52c609bdb49a19a3262d5aed8efbd`). `RESTORE.md`, `SHARED_MEMORY.md`, `STATE.md`, `PICKLE_MEMORY.md`, `ALL_MEMORY.md` 5종이 들어 있으며 `microsoft files download`로 읽습니다. Outlook 메일함은 사용자 메일함에 쌓이므로 겹으로 쓰지 않습니다.
 12. **Dropbox**: 2026-11-29 20:13 KST에 `/pickle-memory` 폴더에 5종을 올렸습니다(브라우저 로그인으로 업로드, 권한 "본인만", 86KB). Pickle의 API 연결 목록에는 Dropbox가 없어 자동 점검은 브라우저 로그인 없이는 확인할 수 없습니다. 읽는 법: dropbox.com 로그인 → `/home/pickle-memory` → 다운로드. Google 드라이브는 이미 겹이므로 추가 작업이 필요 없습니다.
 11. **보조 겹**: Google Docs `1TUqvwqXY3LwikJpHc-MzVEf7JIf7mHXi_-JE2SPAzt4`, Google Docs `1MYl3wiCuPjDCUwvM2kQOR00wBxYytaP4GtpuajxpWs0`, Google Sheets `1ch1aui_B1jtyZdjHWqXnUAROMYGp7hlW4alfDiM08TQ`(시트1 A열, 1행=1줄).
@@ -136,7 +136,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - Notion: page `4271bacf-c931-81ff-8adc-ce67538a55b1` (`🧠 피클 AI 기억 (복원용)`, 개인 홈 하위)
 - Gmail 초안: 제목이 `USER TONE:`으로 시작하는 자기 앞 초안 1건(초안 ID는 조건으로 찾음) · Google Tasks는 2026-11-30 삭제(복원 겹 제외)
 - 비공개 KV: `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY` (키 파일 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`, Drive 사본 `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`)
-- 오라클: 1호기 `132.145.127.123` · 2호기 `168.110.58.196` · 상태 `~/pickle-memory/fleet-status.json`(2026-12-05 08:29·08:35 KST: `119d1a4`·99 tests·17/17·snapshot ok; 2026-12-06 04:42 KST clone 왕복 `agree`·`pii_blocked=0`)
+- 오라클: 1호기·2호기(접속 주소는 비공개 workspace `recovery/oracle-ssh/` 보관) · 상태 `~/pickle-memory/fleet-status.json`(2026-12-05 08:29·08:35 KST: `119d1a4`·99 tests·17/17·snapshot ok; 2026-12-06 04:42 KST clone 왕복 `agree`·`pii_blocked=0`)
 - 오라클 협력 분신: `pickle-clone-1`(1호기 09·39분) · `pickle-clone-2`(2호기 19·49분) — VCN 사설망 SSH JSON-RPC, PII 가드 시험 14건, 크론 `nice -n 19`. A1 재시도는 `a1-retry.sh` `2/12→1/6` 2단 순환(`*/5`), 무료 한도 개정 반영(공식 2026-06-12: 2 OCPU·12GB).
 
 ---

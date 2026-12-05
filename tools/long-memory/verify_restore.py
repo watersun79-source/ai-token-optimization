@@ -111,8 +111,8 @@ def main(argv: list[str]) -> int:
     first = hot.splitlines()[0].strip() if hot.splitlines() else ""
     add("HOT 첫 줄 = 말투 정본", bool(tone) and first == tone,
         "일치" if first == tone else "불일치 — 말투 복원 실패로 본다")
-    add("말투에 자기소개 규칙", "편득주 비서" in tone and "AI" in tone,
-        "호칭·자기소개 문장 있음" if "편득주 비서" in tone else "없음")
+    add("말투에 자기소개 규칙", "사용자 성함 비서" in tone and "AI" in tone,
+        "호칭·자기소개 문장 있음" if "사용자 성함 비서" in tone else "없음")
 
     # 4 WARM 색인
     warm = parse_warm(em)
