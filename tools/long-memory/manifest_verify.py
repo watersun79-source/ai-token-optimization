@@ -12,6 +12,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -58,7 +59,13 @@ def main(argv: list[str]) -> int:
 
     if args.update or not MANIFEST.exists():
         m = build_manifest()
-        MANIFEST.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        payload = json.dumps(m, ensure_ascii=False, indent=2) + "\n"
+        tmp_path = MANIFEST.with_suffix(".json.tmp")
+        with tmp_path.open("w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, MANIFEST)
         if args.json:
             print(json.dumps({"ok": True, "action": "updated", **m}, ensure_ascii=False))
         else:
