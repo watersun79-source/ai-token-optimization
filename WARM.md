@@ -106,3 +106,8 @@ W-0097|2026-12-05T09:14:00+09:00|rule|3축 원칙: 병렬(오라클 2대+GitHub 
 W-0098|2026-12-05T09:16:00+09:00|event|점수화→개선→재점수 실측. 점수는 notes/rl-reward.jsonl·~/pickle-load/reward.jsonl #1d67ec802c4c|notes/inbox-2026-12-05.jsonl#L11
 W-0099|2026-12-05T13:30:28+09:00|state|RL 2회차: 서버 CPU 폐루프·워커 3개로 93.7/94.0%, reward 6.0/6, boot.py 1호출로 경량부팅(51→11.5KB) #48ce403b23b0|notes/inbox-2026-12-05.jsonl#L12
 W-0100|2026-12-05T15:31:43+09:00|state|6/6 포화 뒤 흔들림(급락)을 줄이는 회차 — 목표를 밴드 하단으로 낮추자 급락이 100샘플 7·11에서 최근60사이클 1·0으로 줄고 점수 9/9 #ecc40d26b186|notes/inbox-2026-12-05.jsonl#L13
+W-0101|2026-12-06T04:03:00+09:00|rule|일일 사용량 약 95% 도달 시 서버 관리·병렬처리·최적화·기억 확장·강화학습 무거운 작업 집중 실행 #cd91f4a96417|notes/inbox-2026-12-06.jsonl#L1
+W-0102|2026-12-06T04:33:00+09:00|decision|A1.Flex 무료 한도 2 OCPU·12GB 개정 반영, a1-retry.sh 2/12→1/6 2단 순환 조정 #5b5e13690467|notes/inbox-2026-12-06.jsonl#L2
+W-0103|2026-12-06T04:42:00+09:00|state|협력 분신 pickle-clone-1·2 가동 — 사설망 SSH JSON-RPC 왕복 agree, PII 가드 14건, pii_blocked 0 #bf6b52a25368|notes/inbox-2026-12-06.jsonl#L3
+W-0104|2026-12-06T04:44:00+09:00|decision|GCP e2-micro 외부 IPv4 0.005달러/h 확인 → 14분 만에 삭제, 실과금 0.0012달러 #370dcdfdb4fa|notes/inbox-2026-12-06.jsonl#L4
+W-0105|2026-12-06T04:50:00+09:00|decision|카드-프리 후보 실측: Cloudflare(카드 없음)·Render(750h·슬립)·Railway(크론 Hobby 전용) #c197552d4af5|notes/inbox-2026-12-06.jsonl#L5

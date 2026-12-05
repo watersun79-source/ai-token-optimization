@@ -7,7 +7,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - **사용자 선언 원문**: `SHARED_MEMORY.md` §0 (요약 아님). HOT은 그 위치만 지목한다.
 - **색인**: `WARM.md` (한 줄=한 항목). 조회는 `python3 external-memory/tools/query.py "검색어" --cold`.
 
-# RESTORE — 공용 기억 복원 카드 (상세판, 2026-11-29 19:58 KST 작성 · 2026-12-05 08:50 KST 갱신)
+# RESTORE — 공용 기억 복원 카드 (상세판, 2026-11-29 19:58 KST 작성 · 2026-12-06 05:00 KST 갱신)
 
 이 한 장으로 말투·운영 규칙·협업 규칙·현재 상태를 되살립니다. **세션 첫 읽기는 위 HOT 한 장(≤2,048B)이고, 이 카드는 필요할 때 내려가는 지도입니다.** 요약만 읽고 "이해했다"고 하지 않습니다 — 원문은 §2 순서로 꺼냅니다.
 
@@ -122,7 +122,7 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 ---
 
-## 6. 이번 갱신 식별자 (2026-12-05 08:50 KST)
+## 6. 이번 갱신 식별자 (2026-12-06 05:00 KST)
 
 아래 값은 이번 갱신 시점 확인값입니다. 고정값은 다음 갱신에서 낡으므로, 읽을 때는 조건으로 다시 찾습니다(억지로 맞추지 말 것).
 
@@ -136,7 +136,8 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 - Notion: page `4271bacf-c931-81ff-8adc-ce67538a55b1` (`🧠 피클 AI 기억 (복원용)`, 개인 홈 하위)
 - Gmail 초안: 제목이 `USER TONE:`으로 시작하는 자기 앞 초안 1건(초안 ID는 조건으로 찾음) · Google Tasks는 2026-11-30 삭제(복원 겹 제외)
 - 비공개 KV: `journal/core/SHARED_MEMORY`·`WARM`·`EPISODES`·`ALL_MEMORY` (키 파일 `scheduled-actions/🛡-공용-기억-365일-자동-점검/state/internet-memory-keys.json`, Drive 사본 `1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb`)
-- 오라클: 1호기 `132.145.127.123` · 2호기 `168.110.58.196` · 상태 `~/pickle-memory/fleet-status.json`(2026-12-05 08:29·08:35 KST: `119d1a4`·99 tests·17/17·snapshot ok)
+- 오라클: 1호기 `132.145.127.123` · 2호기 `168.110.58.196` · 상태 `~/pickle-memory/fleet-status.json`(2026-12-05 08:29·08:35 KST: `119d1a4`·99 tests·17/17·snapshot ok; 2026-12-06 04:42 KST clone 왕복 `agree`·`pii_blocked=0`)
+- 오라클 협력 분신: `pickle-clone-1`(1호기 09·39분) · `pickle-clone-2`(2호기 19·49분) — VCN 사설망 SSH JSON-RPC, PII 가드 시험 14건, 크론 `nice -n 19`. A1 재시도는 `a1-retry.sh` `2/12→1/6` 2단 순환(`*/5`), 무료 한도 개정 반영(공식 2026-06-12: 2 OCPU·12GB).
 
 ---
 
