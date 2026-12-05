@@ -21,13 +21,13 @@ USER TONE: 편득주 님에게는 반말·털털한 낮은 톤이 기본. 자기
 
 | 겹 | 위치 | 무엇이 | 최신성(확인 시각) | 개인정보 |
 |---|---|---|---|---|
-| 1 공개 저장소 | `watersun79-source/ai-token-optimization` main | HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools | **2026-12-02 20:0x push (700b549 이후)** | 실명 1건(말투 문장), 지역·연락처 0건 |
-| 2 비공개 KV(swarmmemo) | `journal/core/SHARED_MEMORY` | SHARED_MEMORY 전문 33,040B | 2026-12-01 06:02 | 비공개 |
-| 3 비공개 KV(swarmmemo) | `journal/core/WARM` | WARM 11,981B | **2026-12-02 20:0x 신규** | 비공개 |
-| 4 비공개 KV(swarmmemo) | `journal/core/EPISODES` | 에피소드 색인 17,556B | **2026-12-02 20:0x 신규** | 비공개 |
-| 5 비공개 KV(swarmmemo) | `journal/core/ALL_MEMORY` | 상세 기억 30,791B | **2026-12-02 20:0x 신규** | 비공개 |
-| 6 Notion | `🧠 피클 AI 기억 (복원용)` `4271bacf-c931-81ff-8adc-ce67538a55b1` | 복원 카드+SHARED+ALL_MEMORY 43,466자 | **2026-11-29 22:33Z — 3일 뒤짐** | 비공개 |
-| 7 Google Drive·Docs·Sheets | 계정 `watersun79@gmail.com` | SHARED·PICKLE·ALL_MEMORY 사본 | 2026-11-29 (이번 드릴에서 재확인 안 함) | 비공개 |
+| 1 공개 저장소 | `watersun79-source/ai-token-optimization` main | HOT·WARM·STATE·SHARED_MEMORY·RESTORE·PICKLE_MEMORY·PROTOCOL·LIFELINE·RECOVERY·MANIFEST·tools | **2026-12-05 09:30 KST push(커밋은 게시마다 바뀜)** | 실명 1건(말투 문장), 지역·연락처 0건 |
+| 2 비공개 KV(swarmmemo) | `journal/core/SHARED_MEMORY` | SHARED_MEMORY 전문 44,215B(version 5) | 2026-12-05 09:30 | 비공개 |
+| 3 비공개 KV(swarmmemo) | `journal/core/WARM` | WARM 19,105B(version 5) | 2026-12-05 09:30 | 비공개 |
+| 4 비공개 KV(swarmmemo) | `journal/core/EPISODES` | 에피소드 색인 37,464B(version 5) | 2026-12-05 09:30 | 비공개 |
+| 5 비공개 KV(swarmmemo) | `journal/core/ALL_MEMORY` | 상세 기억 52,726B(version 5) | 2026-12-05 09:30 | 비공개 |
+| 6 Notion | `🧠 피클 AI 기억 (복원용)` `4271bacf-c931-81ff-8adc-ce67538a55b1` | HOT+STATE+RESTORE+LIFELINE 28,691B | **2026-12-05 09:30 KST 재작성** | 비공개 |
+| 7 Google Drive·Docs·Sheets | 계정 `watersun79@gmail.com` | SHARED·PICKLE·ALL_MEMORY 사본 | **2026-12-05 09:30 · Drive 44,215B 일치·Docs 341행·Sheets A342행까지** | 비공개 |
 | 8 이슈 #33 | 저장소 이슈 댓글 | SHARED_MEMORY 전문 | 마지막 댓글 기준 | 공개 |
 | 9 Slack #랜덤 | `C0CA5PVPWG0` 첨부 | SHARED_MEMORY 첨부 | 마지막 회차 | 비공개 |
 | 10 작업공간 | `external-memory/` | 전부(`notes/`, `memory/` 포함) | 지금 | 비공개 |
