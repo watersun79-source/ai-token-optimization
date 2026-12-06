@@ -213,5 +213,35 @@ class TestPipelineFlow(unittest.TestCase):
         self.assertEqual(service.carry_used(prev), [prev["submissions"][0]["submission_id"]])
 
 
+    def test_older_round_submissions_in_inbox_are_not_reused(self):
+        """앞 회차보다 더 오래된 큐 항목도 새 파이프라인 차례를 채우지 못한다.
+
+        2026-12-06 17:24 재발 사고: 새 파이프라인이 15:20·15:24 회차 Gemini·Pickle 제출을 받아
+        4/4 로 마감했다. 24시간 큐가 여러 회차를 함께 들고 있으므로, 앞 회차 시작 전 항목도
+        '이미 씀'으로 넘겨야 한다.
+        """
+        from four_ai_hub import memory, pipeline as PL
+        from four_ai_hub.schema import validate_submission
+
+        prev = PL.new_pipeline("앞 회차", memory.canonical_sha(self.store.repo()),
+                               "2026-12-06T15:00:00+09:00")
+        prev["status"] = "completed"
+        PL.PipelineStore(self.store.root).save(prev)
+
+        for seq, agent in enumerate(("gemini", "pickle")):
+            raw = submission(agent, key=f"old-{agent}")
+            raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+            raw["created_at"] = f"2026-12-06T14:5{seq}:00+09:00"  # 앞 회차 시작 전
+            sub, errors, _ = validate_submission(raw)
+            self.assertEqual(errors, [])
+            self.store.add_submissions([sub])
+
+        result = service.run_pipeline(self.store, question="새 회차", allow_mock=True)
+        modes = {row["agent"]: row["mode"] for row in result["log"]}
+        self.assertEqual(modes.get("gemini"), "mock")  # 옛 제출 재사용 금지(피클은 local 분신이 정상)
+        self.assertIn(modes.get("pickle"), ("local", "mock"))
+        self.assertEqual(result["pipeline"]["progress"], "4/4")
+
+
 if __name__ == "__main__":
     unittest.main()

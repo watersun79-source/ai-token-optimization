@@ -341,6 +341,30 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
     _merge_fleet(store, st)
     return st
 
+def seed_used(store: HubStore, prev: dict | None, created_at: str) -> list[str]:
+    """새 파이프라인이 물려받을 '이미 쓴 제출' — 앞 회차 기록 ∪ 앞 회차보다 더 오래된 큐 항목.
+
+    2026-12-06 17:14·17:24 실측 사고: 24시간 큐에는 여러 회차 제출이 남아 있고, 앞 회차 하나만
+    물려받으면 그보다 오래된 회차(15:20·15:24)의 Gemini·Pickle 제출이 새 차례를 채워 4/4 로
+    마감했다. 그래서 '앞 회차 기록'에 더해 '앞 회차가 열리기 전에 큐에 있던 제출'도 이미 쓴 것으로 둔다.
+    (파이프라인이 아예 없을 때 큐에 있던 제출은 다음 파이프라인 차례를 채우는 것이 정상이다.)
+    """
+    used = carry_used(prev)
+    made = parse_iso(created_at)
+    prev_at = parse_iso(str((prev or {}).get("created_at") or ""))
+    for sub in store.latest_round_submissions(max_age_h=24, limit=200):
+        sid = sub.get("submission_id")
+        if not sid or sid in used:
+            continue
+        when = parse_iso(str(sub.get("created_at") or ""))
+        older_than_prev = prev_at is not None and (when is None or when < prev_at)
+        older_than_now = made is not None and (when is None or when < made)
+        # 앞 회차가 있으면 '앞 회차 시작 전' 항목이 곧 더 오래된 회차 것이다.
+        if older_than_prev or (prev_at is None and not older_than_now):
+            used.append(sid)
+    return used
+
+
 def carry_used(prev: dict | None) -> list[str]:
     """새 파이프라인이 물려받을 '이미 쓴 제출' 목록 — 앞 회차의 used ∪ 앞 회차에 기록된 모든 제출.
 
@@ -364,8 +388,9 @@ def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
     if p is None or p.get("status") == "completed":
-        prev_used = carry_used(p)
-        p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        fresh = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        prev_used = seed_used(store, p, fresh["created_at"])
+        p = fresh
         if prev_used:
             p["used"] = prev_used
     want = P.expected_agent(p)
@@ -422,8 +447,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
     if p is None or p.get("status") == "completed":
-        prev_used = carry_used(p)
-        p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        fresh = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        prev_used = seed_used(store, p, fresh["created_at"])
+        p = fresh
         if prev_used:
             # 지난 회차에서 이미 쓴 제출은 새 파이프라인에 다시 넣지 않는다 — 한 제출이 여러 회차에
             # 중복 계상돼 합의가 부풀던 문제를 막는다(새 차례는 새 제출·실제 AI 응답으로만 채운다).

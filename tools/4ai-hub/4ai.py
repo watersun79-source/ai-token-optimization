@@ -322,8 +322,8 @@ def cmd_pipeline(args) -> int:
         prev = PL.PipelineStore(store.root).load()
         p = PL.new_pipeline(args.question or service._next_question(store), canonical,
                             __import__("four_ai_hub.schema", fromlist=["now_iso"]).now_iso())
-        # 앞 회차에 기록된 제출은 새 차례로 다시 쓰지 않는다(2026-12-06 17:14 실측 사고).
-        carried = service.carry_used(prev)
+        # 앞 회차·큐에 이미 있던 제출은 새 차례로 다시 쓰지 않는다(2026-12-06 17:14·17:24 실측 사고).
+        carried = service.seed_used(store, prev, p["created_at"])
         if carried:
             p["used"] = carried
         PL.PipelineStore(store.root).save(p)
