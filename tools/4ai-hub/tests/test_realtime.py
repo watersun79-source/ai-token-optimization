@@ -129,6 +129,49 @@ class TestPipelineTimeout(unittest.TestCase):
         live = result["state"]["reward"].get("live_agents") or []
         self.assertNotIn("chatgpt", live)  # 건너뛴 AI 를 참여로 세지 않는다
 
+    def test_skipped_turn_not_counted_from_old_queue(self):
+        """2026-12-07 00:44·02:04 실측 회귀 — 큐에 남은 옛 제출이 마감 회차에 다시 합쳐지지 않는다.
+
+        chatgpt·claude 차례는 시한으로 skipped 인데, 앞 회차들이 이미 쓴 그 둘의 옛 제출이
+        24시간 큐에 남아 있어 마감 회차가 quorum 4/4 · inbox_used 20 으로 기록됐다.
+        """
+        old_ids = []
+        for agent in ("chatgpt", "claude"):
+            raw = submission(agent, key=f"k.old-{agent}", text="옛 회차 관측: 1호기 tests_ok=false")
+            raw["canonical_sha"] = self.canonical
+            raw["created_at"] = at(-60).isoformat(timespec="seconds")
+            sub, errors, _ = schema.validate_submission(raw)
+            self.assertEqual(errors, [])
+            self.store.add_submissions([sub])
+            old_ids.append(sub["submission_id"])
+        p = pipeline.PipelineStore(self.store.root).load()
+        p["used"] = old_ids  # 앞 회차가 이미 쓴 제출 — 차례를 채우지 않는다
+        pipeline.PipelineStore(self.store.root).save(p)
+
+        self.run_at(31)
+        self.run_at(62)
+        result = self.run_at(93)
+        self.assertTrue(result["complete"])
+        turns = {t["agent"]: t["status"] for t in result["pipeline"]["turns"]}
+        self.assertEqual((turns["chatgpt"], turns["claude"]), ("skipped", "skipped"))
+        st = result["state"]
+        live = set(st["reward"].get("live_agents") or [])
+        self.assertFalse(live & {"chatgpt", "claude"})
+        self.assertEqual(st["inbox_used"], 0)
+        self.assertEqual(st["quorum"], "1/4")  # 피클(local) 한 차례만 실제 제출
+        self.assertNotIn("k.old-chatgpt", {c["key"] for c in st["confirmed"] + st["unverified"]})
+
+    def test_standalone_round_still_reads_queue(self):
+        raw = submission("claude", key="k.queue")
+        raw["canonical_sha"] = self.canonical
+        sub, errors, _ = schema.validate_submission(raw)
+        self.assertEqual(errors, [])
+        self.store.add_submissions([sub])
+        st = service.run_round(self.store, question="단독 회차", allow_mock=False,
+                               keys_path=self.keys)["state"]
+        self.assertEqual(st["inbox_used"], 1)
+        self.assertIn("claude", st["agents"])
+
     def test_queued_submission_used_right_after_skip(self):
         raw = submission("claude", key="k.claude")
         raw["canonical_sha"] = self.canonical
