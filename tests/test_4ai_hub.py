@@ -27,5 +27,9 @@ class TestHubPackage(unittest.TestCase):
 
 
 def load_tests(loader, tests, pattern):
-    return loader.discover(str(HUB / "tests"), pattern="test_*.py",
-                          top_level_dir=str(HUB / "tests"))
+    suite = unittest.TestSuite()
+    suite.addTests(tests)
+    sub = unittest.TestLoader()
+    suite.addTests(sub.discover(str(HUB / "tests"), pattern="test_*.py",
+                                top_level_dir=str(HUB / "tests")))
+    return suite
