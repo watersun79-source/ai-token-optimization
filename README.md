@@ -55,6 +55,6 @@ GitHub Actions는 `main` 브랜치에 변경 사항이 푸시되거나 Pull Requ
 | dashboard_worker | 15종 결과를 iOS 스타일 HTML 대시보드(`docs/index.html`)로 렌더링 |
 
 실행:
-`python3 tools/workers/orchestrator.py --json` — 17종 모두 `ok: true`이면 종료 코드 0.
+`python3 tools/workers/orchestrator.py --json` — 18종 모두 `ok: true`이면 종료 코드 0. 16번째 병렬 워커 `hub_selfupdate_worker` 는 4-AI 허브 설치본이 있는 오라클에서만 허브를 저장소 main 에 맞추고, 다른 곳에서는 `not_installed` 로 넘어간다.
 `python3 tools/workers/orchestrator.py --mode thread --timeout 60` — 스레드 병렬·워커 상한 지정.
 

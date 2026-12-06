@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GitHub 4-core 16GB Runner Parallel Worker Squad (Commanded by Pickle AI).
 
-Runs 15 specialized audit workers in parallel — default ProcessPoolExecutor sized to the
+Runs 16 specialized workers (15 audits + hub self-update) in parallel — default ProcessPoolExecutor sized to the
 runner's cores (GitHub runner = 4 slots; CPU-bound difflib/regex/sqlite work does not share
 the GIL), with `--mode thread` fallback and per-worker timeout. Two finishers follow
 (squad_telemetry_worker → dashboard_worker).
@@ -30,6 +30,9 @@ the GIL), with `--mode thread` fallback and per-worker timeout. Two finishers fo
 14. encoding_worker: UTF-8 corruption and NUL bytes fail; CRLF / missing final newline are info.
 15. warm_consistency_worker: WARM index integrity (dup IDs/tags, bad stamps, unknown types,
    chronology backjumps, tag coverage).
+16. hub_selfupdate_worker: 4-AI 허브 설치본(~/4ai-hub)이 있는 호기(오라클)에서만, 이 저장소 사본의
+   허브 코드와 다르면 `4ai.py selfupdate`(시험 통과 시에만 교체 · 실패 시 되돌림)를 백그라운드로 띄운다.
+   설치본이 없는 곳(GitHub 러너 · 개발 PC)에서는 아무것도 하지 않는다.
 """
 from __future__ import annotations
 
@@ -38,7 +41,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
+import sys
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -759,12 +765,64 @@ def warm_consistency_worker() -> dict:
     }
 
 
+HUB_SOURCE = ROOT / "tools" / "4ai-hub"
+_SELFUPDATE_OFF = ("0", "off", "no", "false")
+_spawn = subprocess.Popen  # 시험에서 바꿔 끼운다
+
+
+def _hub_target() -> Path:
+    return Path(os.environ.get("FOURAI_ROOT") or (Path.home() / "4ai-hub")).expanduser()
+
+
+def hub_selfupdate_worker() -> dict:
+    """오라클 동기화(:05 · :35)가 돌리는 이 군단으로 허브 설치본을 저장소 main 에 맞춘다.
+
+    SSH 배포 없이도 병합된 허브 코드가 다음 동기화에 설치본으로 간다. 교체 자체는 허브의
+    `selfupdate`(임시 트리 시험 → 원자적 교체 → import 확인 → 실패 시 되돌림)가 맡는다.
+    시험이 오래 걸릴 수 있어 분리된 백그라운드로 띄우고 바로 돌아온다(동기화 시간 제한 밖).
+    끄기: 환경변수 FOURAI_SELFUPDATE=0, 또는 설치본에 STOPPED · NO_SELFUPDATE 파일.
+    """
+    base = {"worker": "hub_selfupdate_worker", "ok": True}
+    target = _hub_target()
+    if not ((target / "4ai.py").is_file() and (target / "config.json").is_file()):
+        return {**base, "action": "not_installed"}
+    if (os.environ.get("FOURAI_SELFUPDATE", "1").strip().lower() in _SELFUPDATE_OFF
+            or (target / "STOPPED").exists() or (target / "NO_SELFUPDATE").exists()):
+        return {**base, "action": "disabled"}
+    if not (HUB_SOURCE / "4ai.py").is_file():
+        return {**base, "ok": False, "action": "no_source"}
+    if str(HUB_SOURCE) not in sys.path:
+        sys.path.insert(0, str(HUB_SOURCE))
+    from four_ai_hub import selfupdate as SU  # noqa: E402 - 허브 코드는 이 저장소 사본에서 읽는다
+
+    plan = SU.plan(HUB_SOURCE, target)
+    info = {"build": SU.build_id(target), "source_build": SU.build_id(HUB_SOURCE),
+            "changed": len(plan["changed"])}
+    if plan["missing_source"]:
+        return {**base, "ok": False, "action": "no_source", **info}
+    if not plan["changed"]:
+        return {**base, "action": "none", **info}
+    cmd = [sys.executable, "-B", str(HUB_SOURCE / "4ai.py"), "selfupdate",
+           "--source", str(HUB_SOURCE), "--target", str(target), "--restart-serve"]
+    if shutil.which("timeout"):
+        cmd = ["timeout", "900"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    try:
+        with open(target / "selfupdate.log", "a", encoding="utf-8") as log:
+            _spawn(cmd, cwd=str(target), stdin=subprocess.DEVNULL, stdout=log,
+                   stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return {**base, "ok": False, "action": "spawn_failed", "error": type(exc).__name__, **info}
+    return {**base, "action": "started", **info}
+
+
 PARALLEL_WORKERS = (
     "integrity_worker", "search_worker", "privacy_worker", "protocol_worker",
     "memory_reinforce_worker", "backup_audit_worker", "rule_conflict_worker", "web_scout_worker",
     "drift_worker", "repo_scan_worker",
     "workflow_guard_worker", "test_registry_worker", "secret_scan_worker", "encoding_worker",
-    "warm_consistency_worker",
+    "warm_consistency_worker", "hub_selfupdate_worker",
 )
 ALL_WORKERS = PARALLEL_WORKERS + ("squad_telemetry_worker", "dashboard_worker")
 
@@ -942,7 +1000,7 @@ def run_squad(mode: str | None = None) -> dict:
                memory_reinforce_worker, backup_audit_worker, rule_conflict_worker, web_scout_worker,
                drift_worker, repo_scan_worker,
                workflow_guard_worker, test_registry_worker, secret_scan_worker, encoding_worker,
-               warm_consistency_worker]
+               warm_consistency_worker, hub_selfupdate_worker]
     chosen = (mode or SQUAD_MODE).strip().lower()
     if chosen not in {"process", "thread"}:
         chosen = "thread"

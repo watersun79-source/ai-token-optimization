@@ -1,8 +1,12 @@
 import hashlib
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+
+# 오라클에서 이 시험이 돌아도 군단의 hub_selfupdate_worker 가 실제 배포를 띄우지 않게 한다.
+os.environ["FOURAI_SELFUPDATE"] = "0"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "workers"))

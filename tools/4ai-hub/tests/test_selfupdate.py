@@ -153,5 +153,56 @@ class TestSelfUpdate(unittest.TestCase):
         self.assertEqual(len(SU.DEPLOY_FILES), len(set(SU.DEPLOY_FILES)))
 
 
+class TestRestartServe(unittest.TestCase):
+    """교체 뒤 상주 로컬 서버를 새 코드로 — ensure-serve.sh 가 있을 때만, STOPPED 면 손대지 않는다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dst = Path(self.tmp.name) / "4ai-hub"
+        self.dst.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_skipped_without_ensure_script(self):
+        run = FakeRun()
+        self.assertEqual(SU.restart_serve(self.dst, run=run), "skipped")
+        self.assertEqual(run.calls, [])
+
+    def test_restarts_through_ensure_script(self):
+        write(self.dst, "ensure-serve.sh", "#!/bin/sh\n")
+        run = FakeRun(0, 0)
+        self.assertEqual(SU.restart_serve(self.dst, run=run), "restarted")
+        self.assertEqual(run.calls[0]["cmd"], ["pkill", "-f", f"{self.dst}/4ai.py serve"])
+        self.assertEqual(run.calls[1]["cmd"], [str(self.dst / "ensure-serve.sh")])
+
+    def test_stopped_hub_is_left_alone(self):
+        write(self.dst, "ensure-serve.sh", "#!/bin/sh\n")
+        write(self.dst, "STOPPED", "")
+        run = FakeRun()
+        self.assertEqual(SU.restart_serve(self.dst, run=run), "skipped")
+        self.assertEqual(run.calls, [])
+
+
+class TestCliTarget(unittest.TestCase):
+    """저장소 사본의 4ai.py 로 다른 설치본을 갱신한다(--target) — 동기화 워커가 쓰는 길."""
+
+    def test_dry_run_against_other_install(self):
+        import json
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "4ai-hub"
+            target.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("FOURAI_")}
+            env["FOURAI_KEYS"] = str(Path(tmp) / "empty.env")
+            res = subprocess.run([sys.executable, "-B", str(HUB / "4ai.py"), "selfupdate", "--dry-run",
+                                  "--source", str(HUB), "--target", str(target)],
+                                 capture_output=True, text=True, timeout=60, env=env)
+            out = json.loads(res.stdout.strip().splitlines()[-1])
+            self.assertEqual(out["action"], "would_update")
+            self.assertEqual(sorted(out["changed"]), sorted(SU.DEPLOY_FILES))
+            self.assertEqual([p.name for p in target.iterdir()], [".selfupdate"])  # 파일은 그대로
+
+
 if __name__ == "__main__":
     unittest.main()

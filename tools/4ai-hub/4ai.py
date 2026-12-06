@@ -12,7 +12,7 @@
   python3 ~/4ai-hub/4ai.py pull | push | bridge-health
   python3 ~/4ai-hub/4ai.py export [--json]
   python3 ~/4ai-hub/4ai.py verify
-  python3 ~/4ai-hub/4ai.py selfupdate [--dry-run] [--source DIR]   # 저장소 사본 → 시험 통과 시 교체
+  python3 ~/4ai-hub/4ai.py selfupdate [--dry-run] [--source DIR] [--target DIR] [--restart-serve]   # 저장소 사본 → 시험 통과 시 교체
 
 경계: 전화·문자·메일·결제·광고 동의 없음. 공개 게시 없음. 개인정보는 넣지 않고, 들어오면 지운다.
 """
@@ -301,8 +301,12 @@ def cmd_mirror(args) -> int:
 def cmd_selfupdate(args) -> int:
     """저장소 사본(main)의 허브 파일로 이 설치본을 갱신한다 — 시험 통과 시에만, 실패하면 되돌린다."""
     from four_ai_hub import selfupdate as SU
-    source = Path(args.source).expanduser() if args.source else SU.source_dir(HERE)
-    out = SU.apply(source, HERE, dry_run=args.dry_run)
+    # --target: 저장소 사본의 4ai.py 로 설치본을 갱신할 때(오라클 동기화 워커가 쓴다). 기본은 이 설치본.
+    target = Path(args.target).expanduser() if getattr(args, "target", "") else HERE
+    source = Path(args.source).expanduser() if args.source else SU.source_dir(target)
+    out = SU.apply(source, target, dry_run=args.dry_run)
+    if out.get("action") == "updated" and getattr(args, "restart_serve", False):
+        out["serve"] = SU.restart_serve(target)
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("ok") else 1
 
@@ -401,6 +405,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("export"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("verify"); s.set_defaults(fn=cmd_verify)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")
     s.set_defaults(fn=cmd_selfupdate)
 
     args = p.parse_args(argv)

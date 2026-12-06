@@ -181,6 +181,23 @@ def apply(source: Path, target: Path, files=None, python: str = sys.executable,
         lock.close()
 
 
+def restart_serve(target: Path, run=subprocess.run) -> str:
+    """교체 뒤 상주 로컬 서버(`4ai.py serve`)가 새 코드로 돌게 한다.
+
+    ensure-serve.sh 가 있을 때만 한다(그 스크립트가 다시 띄우는 책임을 진다). STOPPED 면 건드리지 않는다.
+    """
+    target = Path(target)
+    ensure = target / "ensure-serve.sh"
+    if (target / "STOPPED").exists() or not ensure.exists():
+        return "skipped"
+    try:
+        run(["pkill", "-f", f"{target}/4ai.py serve"], capture_output=True, text=True, timeout=20)
+        res = run([str(ensure)], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return "failed"
+    return "restarted" if res.returncode == 0 else "failed"
+
+
 def build_id(root: Path, files=None) -> str | None:
     """배포 파일 묶음의 지문 12자리 — 설치본과 저장소 사본이 같은 코드인지 한눈에 비교한다."""
     h = hashlib.sha256()
