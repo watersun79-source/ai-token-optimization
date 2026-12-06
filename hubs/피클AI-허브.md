@@ -14,6 +14,8 @@ PickleAI 앱 쪽 AI 협업팀 연동: 포크 저장소 https://github.com/waters
 ## 지금 진행 중인 일 (중요한 순서)
 1. PR [watersun79-source/PickleAI#1](https://github.com/watersun79-source/PickleAI/pull/1) 병합 결정 대기 — 브랜치 `claude/pickleai-ai-team`. 시험 test_team_report.py 151개와 기존 3묶음 통과, Codex 검토 21회 · 지적 28건 중 27건 고침. (AI 실측 2026-12-06)
 
+2. 오라클 1회 배포 인계 받음 — [이슈 #33](https://github.com/watersun79-source/ai-token-optimization/issues/33) 22:32 KST 글. `install_oracle.py all` 을 main `c6f402a` 이상에서 한 번 실행. 피클 AI 일일 사용량이 04:00 KST 에 초기화되므로 2026-12-07 04:00 뒤에 처리된다 (나 2026-12-06). 자세한 내용은 [[4AI허브-허브]]. (AI 2026-12-06)
+
 ## 미룬 일
 | 기한 | 할 일 | 미룬 사유 |
 | --- | --- | --- |
