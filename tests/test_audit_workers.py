@@ -119,8 +119,8 @@ class TestParallelModes(unittest.TestCase):
         self.assertTrue(results[0]["ok"])
 
     def test_worker_registry_matches(self):
-        self.assertEqual(len(orchestrator.PARALLEL_WORKERS), 15)
-        self.assertEqual(len(orchestrator.ALL_WORKERS), 17)
+        self.assertEqual(len(orchestrator.PARALLEL_WORKERS), 16)
+        self.assertEqual(len(orchestrator.ALL_WORKERS), 18)
 
 
 if __name__ == "__main__":

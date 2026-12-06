@@ -49,6 +49,7 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 | 차례 시한 | 지금 차례가 시한 안에 안 내면 그 차례만 `skipped`(mode `timeout`)로 닫고 다음 AI 로 넘긴다. 피클(최종 합의) 차례는 건너뛰지 않는다. 건너뛴 차례는 합의·보상·승격에 세지 않는다. 뒤 AI 가 직접 제출하면 시한 넘긴 앞 차례를 그 자리에서 닫는다. | `FOURAI_TURN_TIMEOUT_MIN=30` (0 이면 끔) |
 | 중계 슬롯 | 그 AI 의 직접 API 키가 없으면 같은 프롬프트를 중계 흐름(Activepieces 웹훅 `/sync`)에 보내 실제 모델 답(mode `live`)으로 차례를 채운다. 공유 비밀은 `X-4AI-Relay-Key` 헤더로만 보낸다. 성공 뒤 최소 간격·실패 뒤 재시도 간격으로 비용을 묶는다. | `FOURAI_RELAY_URL` · `FOURAI_RELAY_SECRET` (둘 다 비밀값 — 저장소에 적지 않는다), `FOURAI_RELAY_AGENTS=chatgpt,claude`, `FOURAI_RELAY_MIN_INTERVAL_MIN=60`, `FOURAI_RELAY_RETRY_MIN=10` |
 | 자동 업데이트 | `4ai.py selfupdate` — 저장소 사본(main) 의 허브 파일 중 바뀐 것만 임시 트리에서 단위 시험(빈 키 파일) → 통과 시 백업 후 원자적 교체 → import 확인 실패 시 되돌림. 기록 `selfupdate.jsonl`. 크론 `20,50 * * * *`. | 없음 (`config.json` 의 repo 사용) |
+| SSH 없는 첫 배포 · 상시 갱신 | 오라클 동기화(1호기 :05 · 2호기 :35)가 돌리는 저장소 워커 군단의 `hub_selfupdate_worker` 가 설치본(`~/4ai-hub`)과 저장소 사본의 허브 지문을 비교한다. 다르면 저장소 사본의 `4ai.py selfupdate --target ~/4ai-hub --restart-serve` 를 분리된 백그라운드(`nice 19` · `timeout 900`)로 띄운다. 교체 · 시험 · 되돌림은 위 자동 업데이트와 같다. 교체되면 상주 로컬 서버를 `ensure-serve.sh` 로 다시 띄운다. 설치본이 없는 곳(GitHub 러너 · 개발 PC)에서는 아무것도 하지 않는다. 끄기: `FOURAI_SELFUPDATE=0`, 또는 설치본에 `STOPPED` · `NO_SELFUPDATE` 파일. | 없음 |
 
 중계 흐름 계약: 요청 `{agent, role, question, canonical_sha, instruction}` → 응답 `{"claims":[…], "next_actions":[…]}` 또는 `{"error": "…"}`.
 
