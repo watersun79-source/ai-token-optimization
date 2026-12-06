@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""4ai — 4-AI 통합 협업 허브 CLI (오라클 1·2호기).
+
+  python3 ~/4ai-hub/4ai.py init                    # 디렉터리·설정 준비
+  python3 ~/4ai-hub/4ai.py read [--topic 말] [--json]
+  python3 ~/4ai-hub/4ai.py status
+  python3 ~/4ai-hub/4ai.py round [--question "…"] [--no-mock] [--bridge]
+  python3 ~/4ai-hub/4ai.py submit --agent gemini --file sub.json
+  python3 ~/4ai-hub/4ai.py guide [--write 4ai-join-guide.md] [--bridge-url URL]
+  python3 ~/4ai-hub/4ai.py serve [--host 127.0.0.1] [--port 8788]
+  python3 ~/4ai-hub/4ai.py pull | push | bridge-health
+  python3 ~/4ai-hub/4ai.py export [--json]
+  python3 ~/4ai-hub/4ai.py verify
+
+경계: 전화·문자·메일·결제·광고 동의 없음. 공개 게시 없음. 개인정보는 넣지 않고, 들어오면 지운다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from four_ai_hub import bridge as B  # noqa: E402
+from four_ai_hub import guide as G  # noqa: E402
+from four_ai_hub import pipeline as PL  # noqa: E402
+from four_ai_hub import memory, service  # noqa: E402
+from adapters.base import load_keys  # noqa: E402
+from four_ai_hub.schema import AGENTS, validate_submission  # noqa: E402
+from four_ai_hub.store import HubStore  # noqa: E402
+
+
+def root_dir(args) -> Path:
+    return Path(args.root or os.environ.get("FOURAI_ROOT") or "~/4ai-hub").expanduser().resolve()
+
+
+def _print(obj, as_json=False):
+    if as_json:
+        print(json.dumps(obj, ensure_ascii=False, indent=2))
+    elif isinstance(obj, str):
+        print(obj)
+    else:
+        print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def cmd_init(args) -> int:
+    root = root_dir(args)
+    store = HubStore(root)
+    if not store.config_path.exists():
+        repo = Path(args.repo).expanduser().resolve() if args.repo else None
+        if repo is None:
+            for cand in (Path.home() / "pickle-memory" / "repo", root.parent):
+                if (cand / "HOT.md").exists():
+                    repo = cand
+                    break
+        store.config_path.write_text(json.dumps({
+            "repo": str(repo) if repo else "",
+            "created_at": store.state().get("at"),
+            "notes": "4-AI hub. 키는 ~/.4ai-keys.env(600) 에만 둔다.",
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"4ai root: {root}")
+    print(f"repo: {store.repo()}")
+    print(f"config: {store.config_path}")
+    return 0
+
+
+def cmd_read(args) -> int:
+    store = HubStore(root_dir(args))
+    view = service.read_view(store, args.topic or "")
+    if args.json:
+        _print(view, True)
+        return 0
+    if not view.get("round_id"):
+        print("아직 회차가 없다 — `4ai.py round` 를 먼저 돌린다.")
+        return 0
+    print(f"회차 {view['round_id']} · {view['at']}")
+    print(f"질문: {view['question']}")
+    print(f"합의 {view['consensus_score']} · 참여 {view['quorum']} · 보상 {view['reward']}/9")
+    print("확정:")
+    for c in view["confirmed"][:3]:
+        print(f"  - {c['text'][:160]} ({','.join(c['agents'])}, {c['consensus']})")
+    print("미검증:")
+    for c in view["unverified"][:3]:
+        print(f"  - {c['text'][:160]} ({','.join(c['agents'])}, {c['consensus']})")
+    if view["conflicts"]:
+        print(f"충돌 {len(view['conflicts'])}건:")
+        for c in view["conflicts"][:3]:
+            print(f"  - {c['key']}: 지지 {c['supporting']} vs 반박 {c['refuting']}")
+    print("다음 할 일:")
+    for a in view["next_actions"][:5]:
+        print(f"  - {a}")
+    return 0
+
+
+def cmd_status(args) -> int:
+    store = HubStore(root_dir(args))
+    st = store.state()
+    keys = load_keys()
+    out = {
+        "root": str(store.root),
+        "repo": str(store.repo()),
+        "round": st.get("round_id"),
+        "at": st.get("at"),
+        "quorum": st.get("quorum"),
+        "consensus": st.get("consensus_score"),
+        "reward": {"score": st.get("rl_4ai_reward"), "max": st.get("reward_max"),
+                   "components": (st.get("reward") or {}).get("components")},
+        "mode": {"live": (st.get("reward") or {}).get("live_agents", []),
+                 "local": (st.get("reward") or {}).get("local_agents", []),
+                 "mock": (st.get("reward") or {}).get("mock_agents", [])},
+        "conflicts": len(st.get("conflicts") or []),
+        "memory_total": st.get("memory_total"),
+        "stats": store.stats(),
+        "adapters": {name: bool(keys.get({"chatgpt": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
+                                          "claude": "ANTHROPIC_API_KEY"}.get(name, ""), ""))
+                     and str(keys.get("FOURAI_LIVE", "0")) in ("1", "true", "yes", "on")
+                     for name in ("chatgpt", "gemini", "claude")},
+        "bridge": {"url": keys.get("FOURAI_BRIDGE_URL", ""),
+                   "oracle_token": bool(keys.get("FOURAI_ORACLE_TOKEN"))},
+    }
+    _print(out, True)
+    return 0
+
+
+def cmd_round(args) -> int:
+    root = root_dir(args)
+    store = HubStore(root)
+    bridge = B.Bridge(store)
+    pulled = None
+    if args.bridge and bridge.configured():
+        pulled = bridge.pull()
+    bridge_ok = (True if (pulled or {}).get("ok") else
+                 (None if not args.bridge else False))
+    runner = service.run_pipeline if getattr(args, "pipeline", False) else service.run_round
+    result = runner(store, question=args.question, allow_mock=not args.no_mock,
+                    bridge_ok=bridge_ok, source="cron" if args.quiet else "cli")
+    pushed = None
+    if args.bridge and bridge.configured():
+        pushed = bridge.publish(result.get("state"))
+    if args.quiet:
+        rec = result.get("record") or {}
+        pl = result.get("pipeline") or {}
+        print(json.dumps({"round": rec.get("round_id") or (result.get("state") or {}).get("round_id"),
+                          "reward": rec.get("reward"),
+                          "quorum": rec.get("quorum"),
+                          "pipeline": pl.get("progress"),
+                          "turn": pl.get("current"),
+                          "complete": result.get("complete", True),
+                          "pulled": (pulled or {}).get("added"),
+                          "pushed": (pushed or {}).get("ok")}, ensure_ascii=False))
+        if "state" in result:
+            return 0 if result["state"].get("ok") else 1
+        return 0
+    if "bridge" in result:
+        print(result["bridge"])
+    else:
+        pl = result.get("pipeline") or {}
+        print(f"파이프라인 {pl.get('progress')} · 현재 {pl.get('current') or '완료'} · {pl.get('status')}")
+        for row in result.get("log", []):
+            print(f"  {row.get('agent')}: {row.get('status')} ({row.get('mode')})")
+    print()
+    if "state" in result:
+        print(f"보상 rl_4ai_reward: {result['state']['rl_4ai_reward']}/{result['state']['reward_max']}")
+    print("구성: " + ", ".join(f"{k}={v}" for k, v in
+                              result["state"]["reward"]["components"].items()))
+    print(f"실제 참여: {result['state']['reward']['live_agents'] + result['state']['reward']['local_agents']}"
+          f" · 모의: {result['state']['reward']['mock_agents']}" if "state" in result else "")
+    if pulled is not None:
+        print(f"브리지 pull: {pulled}")
+    if pushed is not None:
+        print(f"브리지 push: {pushed}")
+    return 0 if result["state"]["ok"] else 1
+
+
+def cmd_submit(args) -> int:
+    store = HubStore(root_dir(args))
+    raw_text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    try:
+        body = json.loads(raw_text)
+    except ValueError:
+        print("JSON 이 아니다")
+        return 2
+    body.setdefault("agent", args.agent)
+    sub, errors, blocked = validate_submission(body, agent=args.agent)
+    if sub is None:
+        print(json.dumps({"ok": False, "errors": errors, "pii_blocked": blocked}, ensure_ascii=False))
+        return 2
+    counts = store.add_submissions([sub])
+    print(json.dumps({"ok": True, "submission_id": sub["submission_id"],
+                      "queued": bool(counts["added"]), "duplicate": counts["duplicate"],
+                      "pii_blocked": blocked}, ensure_ascii=False))
+    return 0
+
+
+def cmd_guide(args) -> int:
+    store = HubStore(root_dir(args))
+    text = G.build_guide(str(store.repo()), bridge_url=args.bridge_url or "")
+    if args.write:
+        out = Path(args.write).expanduser()
+        out.write_text(text, encoding="utf-8")
+        print(f"guide: {out} ({len(text)} bytes)")
+    else:
+        print(text)
+    if args.publish:
+        res = B.Bridge(store).push_guide(text)
+        print(f"guide publish: {res}")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    from four_ai_hub import server as S
+    store = HubStore(root_dir(args))
+    text = G.build_guide(str(store.repo()), local_url=f"http://{args.host}:{args.port}")
+    httpd = S.make_server(store, host=args.host, port=args.port, guide_text=text)
+    print(f"4ai hub listening on http://{args.host}:{args.port} (root={store.root})", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return 0
+
+
+def cmd_pull(args) -> int:
+    store = HubStore(root_dir(args))
+    _print(B.Bridge(store).pull())
+    return 0
+
+
+def cmd_push(args) -> int:
+    store = HubStore(root_dir(args))
+    _print(B.Bridge(store).publish())
+    return 0
+
+
+def cmd_bridge_health(args) -> int:
+    store = HubStore(root_dir(args))
+    _print(B.Bridge(store).health())
+    return 0
+
+
+def cmd_export(args) -> int:
+    store = HubStore(root_dir(args))
+    st = store.state()
+    if args.json:
+        _print(st, True)
+        return 0
+    try:
+        print((store.root / "bridge.md").read_text(encoding="utf-8"))
+    except OSError:
+        print(service.render_bridge(st))
+    return 0
+
+
+def cmd_mirror(args) -> int:
+    """2호기용 — 마스터(1호기)가 Worker 에 게시한 합의 상태를 그대로 받아 적는다."""
+    import urllib.request
+    store = HubStore(root_dir(args))
+    br = B.Bridge(store)
+    if not br.url:
+        print(json.dumps({"ok": False, "error": "no_bridge_url"}))
+        return 1
+    try:
+        req = urllib.request.Request(f"{br.url}/4ai/state",
+                                     headers={"User-Agent": "pickle-4ai-hub/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            state = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001
+        print(json.dumps({"ok": False, "error": type(exc).__name__}))
+        return 0
+    if not isinstance(state, dict) or not state.get("round_id"):
+        print(json.dumps({"ok": False, "error": "no_state"}))
+        return 0
+    before = store.state().get("state_sha16")
+    store.write_state(state)
+    text = G.build_guide(str(store.repo()), bridge_url=br.url)
+    (store.root / "4ai-join-guide.md").write_text(text, encoding="utf-8")
+    after = state.get("state_sha16")
+    print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
+                      "reward": state.get("rl_4ai_reward"), "changed": before != after}, ensure_ascii=False))
+    return 0
+
+
+def cmd_verify(args) -> int:
+    store = HubStore(root_dir(args))
+    st = store.state()
+    checks = {
+        "repo_has_hot": (store.repo() / "HOT.md").exists(),
+        "canonical_sha": len(memory.canonical_sha(store.repo())) == 64,
+        "state": bool(st.get("round_id")),
+        "reward_le_9": float(st.get("rl_4ai_reward") or 0) <= 9.0,
+        "no_conflicts_in_ok": not (st.get("ok") and st.get("conflicts")),
+        "memory_jsonl": store.memory_path.exists() or not int(st.get("memory_total") or 0),
+        "bridge_block": store.bridge_path.exists(),
+    }
+    ok = all(checks.values()) or not st.get("round_id")
+    _print({"ok": ok, "checks": checks, "root": str(store.root)}, True)
+    return 0 if ok else 1
+
+
+def cmd_pipeline(args) -> int:
+    store = HubStore(root_dir(args))
+    action = args.action
+    if action == "start":
+        canonical = memory.canonical_sha(store.repo())
+        p = PL.new_pipeline(args.question or service._next_question(store), canonical,
+                            __import__("four_ai_hub.schema", fromlist=["now_iso"]).now_iso())
+        PL.PipelineStore(store.root).save(p)
+        _print({"ok": True, "pipeline": PL.summary(p)}, True)
+        return 0
+    if action == "status":
+        _print(service.pipeline_status(store), True)
+        return 0
+    if action == "next":
+        st = service.pipeline_status(store)
+        if not st.get("next_agent"):
+            print("파이프라인이 없다 — `4ai.py pipeline start`")
+            return 0
+        print(f"차례: {st['next_agent']}")
+        print(PL.ROLES.get(st["next_agent"], ""))
+        if st.get("handoff_to_next"):
+            print()
+            print(PL.handoff_text(st["handoff_to_next"]))
+        return 0
+    if action == "submit":
+        raw_text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+        try:
+            body = json.loads(raw_text)
+        except ValueError:
+            print("JSON 이 아니다")
+            return 2
+        out = service.submit_pipeline_turn(store, args.agent, body, question=args.question)
+        _print(out, True)
+        return 0 if out.get("ok") else 2
+    if action == "run":
+        result = service.run_pipeline(store, question=args.question, allow_mock=not args.no_mock)
+        pl = result.get("pipeline") or {}
+        print(f"파이프라인 {pl.get('progress')} · 현재 {pl.get('current') or '완료'} · {pl.get('status')}")
+        for row in result.get("log", []):
+            print(f"  {row.get('agent')}: {row.get('status')} ({row.get('mode')})")
+        if result.get("complete"):
+            st = result["state"]
+            print(f"보상 rl_4ai_reward: {st['rl_4ai_reward']}/{st['reward_max']}")
+            print(f"합의 {st['consensus_score']} · 참여 {st['quorum']}")
+        return 0
+    return 2
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="4ai", description="4-AI 통합 협업 허브")
+    p.add_argument("--root", default="", help="허브 데이터 폴더(기본 ~/4ai-hub)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init"); s.add_argument("--repo", default=""); s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("read"); s.add_argument("--topic", default=""); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_read)
+    s = sub.add_parser("status"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("round"); s.add_argument("--question", default=None); s.add_argument("--no-mock", action="store_true")
+    s.add_argument("--bridge", action="store_true"); s.add_argument("--quiet", action="store_true"); s.add_argument("--pipeline", action="store_true"); s.set_defaults(fn=cmd_round)
+    s = sub.add_parser("pipeline"); s.add_argument("action", choices=["start", "status", "next", "submit", "run"])
+    s.add_argument("--question", default=None); s.add_argument("--agent", choices=AGENTS, default="chatgpt")
+    s.add_argument("--file", default=""); s.add_argument("--no-mock", action="store_true"); s.set_defaults(fn=cmd_pipeline)
+    s = sub.add_parser("submit"); s.add_argument("--agent", choices=AGENTS, required=True)
+    s.add_argument("--file", default=""); s.set_defaults(fn=cmd_submit)
+    s = sub.add_parser("guide"); s.add_argument("--write", default=""); s.add_argument("--bridge-url", default=""); s.add_argument("--publish", action="store_true"); s.set_defaults(fn=cmd_guide)
+    s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8788); s.set_defaults(fn=cmd_serve)
+    s = sub.add_parser("pull"); s.set_defaults(fn=cmd_pull)
+    s = sub.add_parser("push"); s.set_defaults(fn=cmd_push)
+    s = sub.add_parser("mirror"); s.set_defaults(fn=cmd_mirror)
+    s = sub.add_parser("bridge-health"); s.set_defaults(fn=cmd_bridge_health)
+    s = sub.add_parser("export"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_export)
+    s = sub.add_parser("verify"); s.set_defaults(fn=cmd_verify)
+
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,105 @@
+# -*- coding: utf-8 -*-
+"""어댑터 공통 — 키 파일 읽기, JSON 호출, 엄격한 응답 파싱.
+
+키는 `~/.4ai-keys.env`(chmod 600) 한 곳에만 둔다. 값은 절대 로그·상태·오류 메시지에 남기지 않고
+`configured: true/false` 만 노출한다. 키가 없으면 그 어댑터는 조용히 mock 으로 남는다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+KEY_PATH = Path(os.environ.get("FOURAI_KEYS", "~/.4ai-keys.env")).expanduser()
+TIMEOUT = int(os.environ.get("FOURAI_HTTP_TIMEOUT", "45"))
+
+
+def load_keys(path: str | Path | None = None) -> dict[str, str]:
+    p = Path(path).expanduser() if path else KEY_PATH
+    out: dict[str, str] = {}
+    try:
+        with open(p, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+def key_configured(name: str, path: str | Path | None = None) -> bool:
+    value = load_keys(path).get(name, "")
+    return bool(value) and not value.startswith("(없음")
+
+
+def live_enabled(path: str | Path | None = None) -> bool:
+    keys = load_keys(path)
+    return str(keys.get("FOURAI_LIVE", "0")).strip() in ("1", "true", "yes", "on")
+
+
+def post_json(url: str, body: dict, headers: dict[str, str], timeout: int = TIMEOUT) -> tuple[int, dict | None, str]:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"content-type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(400_000).decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(raw), ""
+            except ValueError:
+                return resp.status, None, "non_json_response"
+    except urllib.error.HTTPError as exc:
+        return exc.code, None, f"http_{exc.code}"
+    except Exception as exc:  # noqa: BLE001 - 종류만 남긴다
+        return 0, None, type(exc).__name__
+
+
+def extract_json(text: str) -> dict | None:
+    """모델이 ```json 울타리나 앞말을 붙여도 첫 JSON 객체를 꺼낸다."""
+    if not text:
+        return None
+    cleaned = re.sub(r"```(?:json)?", "", text)
+    start = cleaned.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    for i in range(start, len(cleaned)):
+        ch = cleaned[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    obj = json.loads(cleaned[start:i + 1])
+                    return obj if isinstance(obj, dict) else None
+                except ValueError:
+                    return None
+    return None
+
+
+def instruction(question: str, canonical: str, snippets: list[dict], role: str,
+                handoff_text: str = "") -> str:
+    """모든 어댑터가 같은 계약으로 답하게 하는 프롬프트."""
+    context = "\n".join(f"- ({s['src']}) {s['text']}" for s in snippets) or "- (기준본 발췌 없음)"
+    prev = f"\n\n앞 단계에서 넘어온 것(이것을 검증·보완한다):\n{handoff_text}\n" if handoff_text else ""
+    return (
+        f"너는 4-AI 협업 허브의 '{role}' 슬롯이다. 아래 기준본 발췌만 근거로 답한다.\n"
+        f"질문: {question}\n"
+        f"기준본 지문(canonical_sha): {canonical}\n"
+        f"발췌:\n{context}{prev}\n"
+        "JSON 하나만 출력한다. 형식:\n"
+        '{"claims":[{"key":"짧은.안정.키","text":"주장","status":"확정|미검증|가설",'
+        '"confidence":0.0,"stance":"support|refute","refutes":"","evidence":[{"kind":"doc",'
+        '"ref":"HOT.md:12","sha256":"","excerpt":""}]}],'
+        '"next_actions":["다음 할 일"]}\n'
+        "규칙: 발췌에 없는 내용은 status=가설. 개인정보(이름·전화·주소·계좌)는 쓰지 않는다. "
+        "확정은 발췌가 직접 뒷받침할 때만."
+    )

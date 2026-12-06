@@ -1,0 +1,132 @@
+# -*- coding: utf-8 -*-
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HUB))
+
+from adapters import anthropic_adapter, base, gemini_adapter, openai_adapter, pickle_adapter  # noqa: E402
+
+SNIPPETS = [{"src": "HOT.md:4", "text": "HOT 은 2048바이트 이하", "doc": "HOT.md"}]
+
+
+def keyfile(tmp: str, **kv) -> Path:
+    p = Path(tmp) / "keys.env"
+    p.write_text("\n".join(f"{k}={v}" for k, v in kv.items()) + "\n", encoding="utf-8")
+    return p
+
+
+class TestBase(unittest.TestCase):
+    def test_load_and_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = keyfile(tmp, FOURAI_LIVE="1", GEMINI_API_KEY="x", EMPTY="")
+            self.assertTrue(base.live_enabled(p))
+            self.assertTrue(base.key_configured("GEMINI_API_KEY", p))
+            self.assertFalse(base.key_configured("EMPTY", p))
+            self.assertFalse(base.key_configured("NOPE", p))
+
+    def test_live_disabled_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = keyfile(tmp, GEMINI_API_KEY="x")
+            self.assertFalse(base.live_enabled(p))
+
+    def test_extract_json_fenced(self):
+        obj = base.extract_json('앞말 ```json\n{"claims":[{"text":"a"}]}\n``` 뒤말')
+        self.assertEqual(obj["claims"][0]["text"], "a")
+
+    def test_extract_json_bad(self):
+        self.assertIsNone(base.extract_json("JSON 없음"))
+        self.assertIsNone(base.extract_json('{"a": 1'))
+
+    def test_instruction_has_contract(self):
+        text = base.instruction("질문", "a" * 64, SNIPPETS, "gemini")
+        self.assertIn("canonical_sha", text)
+        self.assertIn('"claims"', text)
+        self.assertIn("개인정보", text)
+
+
+class TestLiveAdapters(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.keys = keyfile(self.tmp.name, FOURAI_LIVE="1", GEMINI_API_KEY="g",
+                            OPENAI_API_KEY="o", ANTHROPIC_API_KEY="c")
+        self.saved = base.post_json
+
+    def tearDown(self):
+        base.post_json = self.saved
+        self.tmp.cleanup()
+
+    def test_gemini_live_parse(self):
+        base.post_json = lambda *a, **k: (200, {"candidates": [{"content": {"parts": [
+            {"text": '{"claims":[{"key":"k","text":"주장","status":"확정","confidence":0.8,'
+                    '"evidence":[{"kind":"doc","ref":"HOT.md:4"}]}],"next_actions":["x"]}'}]}}]}, "")
+        out = gemini_adapter.GeminiAdapter(self.keys).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["mode"], "live")
+        self.assertEqual(out["claims"][0]["key"], "k")
+
+    def test_openai_live_parse(self):
+        base.post_json = lambda *a, **k: (200, {"choices": [{"message": {"content":
+            '{"claims":[{"text":"주장","status":"미검증","confidence":0.5}],"next_actions":[]}'}}]}, "")
+        out = openai_adapter.OpenAIAdapter(self.keys).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["agent"], "chatgpt")
+        self.assertEqual(len(out["claims"]), 1)
+
+    def test_anthropic_live_parse(self):
+        base.post_json = lambda *a, **k: (200, {"content": [{"type": "text", "text":
+            '{"claims":[{"text":"주장","status":"가설","confidence":0.3}],"next_actions":[]}'}]}, "")
+        out = anthropic_adapter.AnthropicAdapter(self.keys).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["agent"], "claude")
+        self.assertEqual(out["claims"][0]["status"], "가설")
+
+    def test_http_error_reported_without_secret(self):
+        base.post_json = lambda *a, **k: (401, None, "http_401")
+        out = gemini_adapter.GeminiAdapter(self.keys).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["error"], "http_401")
+        self.assertNotIn("g", str(out.get("error")))
+
+    def test_malformed_json_reported(self):
+        base.post_json = lambda *a, **k: (200, {"candidates": [{"content": {"parts": [
+            {"text": "그냥 말"}]}}]}, "")
+        out = gemini_adapter.GeminiAdapter(self.keys).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["error"], "no_json")
+
+    def test_unavailable_without_live_flag(self):
+        p = keyfile(self.tmp.name, GEMINI_API_KEY="g")
+        self.assertFalse(gemini_adapter.GeminiAdapter(p).available())
+        self.assertIsNone(gemini_adapter.GeminiAdapter(p).propose("q", "a" * 64, SNIPPETS))
+
+
+class TestMockAndPickle(unittest.TestCase):
+    def test_mock_is_labeled(self):
+        for mod, name in ((gemini_adapter, "gemini"), (openai_adapter, "chatgpt"),
+                          (anthropic_adapter, "claude")):
+            out = mod.mock_proposal("q", "a" * 64, SNIPPETS)
+            self.assertEqual(out["mode"], "mock")
+            self.assertEqual(out["agent"], name)
+            self.assertIn("[모의]", out["claims"][0]["text"])
+
+    def test_pickle_adapter_uses_repo_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "HOT.md").write_text("# HOT\n- HOT 은 2048바이트 이하\n", encoding="utf-8")
+            (repo / "WARM.md").write_text("", encoding="utf-8")
+            (repo / "RESTORE.md").write_text("", encoding="utf-8")
+            out = pickle_adapter.PickleAdapter(repo).propose("HOT 바이트", "a" * 64)
+            self.assertEqual(out["mode"], "local")
+            self.assertTrue(out["claims"])
+            self.assertEqual(out["claims"][0]["status"], "확정")
+            self.assertTrue(out["claims"][0]["evidence"][0]["ref"].startswith("HOT.md"))
+
+    def test_pickle_adapter_without_evidence_stays_hypothesis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for name in ("HOT.md", "WARM.md", "RESTORE.md"):
+                (repo / name).write_text("", encoding="utf-8")
+            out = pickle_adapter.PickleAdapter(repo).propose("없는 주제", "a" * 64)
+            self.assertEqual(out["claims"][0]["status"], "가설")
+
+
+if __name__ == "__main__":
+    unittest.main()

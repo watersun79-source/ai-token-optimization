@@ -1,0 +1,168 @@
+# -*- coding: utf-8 -*-
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from four_ai_hub import consensus, pipeline, schema, service  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import make_store, submission  # noqa: E402
+
+
+def norm(**kw):
+    sub, errors, _ = schema.validate_submission(submission(**kw))
+    assert sub is not None, errors
+    return sub
+
+
+class TestPipelineUnit(unittest.TestCase):
+    def test_order_is_chatgpt_claude_gemini_pickle(self):
+        self.assertEqual(pipeline.ORDER, ("chatgpt", "claude", "gemini", "pickle"))
+
+    def test_new_pipeline_starts_with_chatgpt(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        self.assertEqual(pipeline.expected_agent(p), "chatgpt")
+        self.assertEqual(pipeline.progress(p), "0/4")
+        self.assertEqual(len(p["turns"]), 4)
+
+    def test_record_turn_enforces_order(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        with self.assertRaises(ValueError):
+            pipeline.record_turn(p, "claude", norm(agent="claude"), "live", None)
+        pipeline.record_turn(p, "chatgpt", norm(agent="chatgpt"), "live", {"to": "claude"})
+        self.assertEqual(pipeline.expected_agent(p), "claude")
+        self.assertEqual(pipeline.progress(p), "1/4")
+
+    def test_completion_sets_status(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        for agent in pipeline.ORDER:
+            pipeline.record_turn(p, agent, norm(agent=agent), "live", None)
+        self.assertEqual(p["status"], "completed")
+        self.assertIsNone(pipeline.expected_agent(p))
+
+    def test_next_agent(self):
+        self.assertEqual(pipeline.next_agent("chatgpt"), "claude")
+        self.assertEqual(pipeline.next_agent("gemini"), "pickle")
+        self.assertIsNone(pipeline.next_agent("pickle"))
+
+    def test_build_handoff_extracts_previous_result(self):
+        a = norm(agent="chatgpt", key="k1", text="HOT 은 2048바이트 이하", status="확정")
+        b = norm(agent="claude", key="k1", text="HOT 은 2048바이트 이하", status="확정",
+                 actions=["다음에 WARM 크기 확인"])
+        out = consensus.build_consensus([a, b])
+        h = pipeline.build_handoff(out, [a, b], "claude", "a" * 64, "질문")
+        self.assertEqual(h["to"], "gemini")
+        self.assertTrue(h["confirmed"])
+        self.assertEqual(h["confirmed"][0]["key"], "k1")
+        self.assertIn("다음에 WARM 크기 확인", h["next_actions"])
+        self.assertIn("[확정]", pipeline.handoff_text(h))
+
+    def test_handoff_unverified_and_open_questions(self):
+        a = norm(agent="chatgpt", key="k2", text="아직 확인 안 된 주장", status="미검증")
+        out = consensus.build_consensus([a])
+        h = pipeline.build_handoff(out, [a], "chatgpt", "a" * 64, "q")
+        self.assertEqual(h["to"], "claude")
+        self.assertTrue(h["unverified"])
+        self.assertIn("k2", h["open_questions"])
+        self.assertIn("미검증", pipeline.handoff_text(h))
+
+    def test_summary_shape(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        s = pipeline.summary(p)
+        self.assertEqual(s["order"], list(pipeline.ORDER))
+        self.assertEqual(s["current"], "chatgpt")
+        self.assertEqual(s["progress"], "0/4")
+
+    def test_store_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ps = pipeline.PipelineStore(tmp)
+            self.assertIsNone(ps.load())
+            ps.save(pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00"))
+            self.assertEqual(ps.load()["question"], "q")
+
+
+class TestPipelineFlow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = make_store(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_manual_turn_order_and_handoff(self):
+        first = service.submit_pipeline_turn(self.store, "chatgpt",
+                                             submission("chatgpt", key="k", status="확정"),
+                                             question="질문")
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["next"], "claude")
+        self.assertTrue(first["handoff_out"]["confirmed"])
+
+        with self.assertRaises(ValueError):
+            service.submit_pipeline_turn(self.store, "gemini",
+                                         submission("gemini", key="k"))
+
+        status = service.pipeline_status(self.store)
+        self.assertEqual(status["next_agent"], "claude")
+        self.assertTrue(status["handoff_to_next"]["confirmed"])
+
+    def test_full_manual_pipeline_finalizes(self):
+        q = "파이프라인 시험"
+        service.submit_pipeline_turn(self.store, "chatgpt",
+                                     submission("chatgpt", key="k", status="확정"), question=q)
+        service.submit_pipeline_turn(self.store, "claude",
+                                     submission("claude", key="k", status="확정"), question=q)
+        service.submit_pipeline_turn(self.store, "gemini",
+                                     submission("gemini", key="k", status="확정"), question=q)
+        last = service.submit_pipeline_turn(self.store, "pickle",
+                                            submission("pickle", key="k", status="확정"), question=q)
+        self.assertTrue(last["ok"])
+        self.assertIn("state", last)
+        st = last["state"]
+        self.assertEqual(st["quorum"], "4/4")
+        self.assertEqual(st["pipeline"]["status"], "completed")
+        self.assertEqual(st["pipeline"]["progress"], "4/4")
+        self.assertGreaterEqual(st["rl_4ai_reward"], 8.0)
+
+    def test_auto_pipeline_with_mock(self):
+        result = service.run_pipeline(self.store, question="자동 파이프라인", allow_mock=True)
+        self.assertTrue(result["complete"])
+        modes = [row["mode"] for row in result["log"]]
+        self.assertEqual(modes, ["mock", "mock", "mock", "local"])
+        self.assertEqual([r["agent"] for r in result["log"]], list(pipeline.ORDER))
+        st = result["state"]
+        self.assertEqual(st["pipeline"]["progress"], "4/4")
+
+    def test_auto_pipeline_stops_when_ai_absent(self):
+        result = service.run_pipeline(self.store, question="멈춤 시험", allow_mock=False)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["pipeline"]["current"], "chatgpt")
+        self.assertEqual(result["log"][0]["status"], "waiting")
+
+    def test_queued_live_submission_is_used_in_order(self):
+        from four_ai_hub.schema import validate_submission
+        from four_ai_hub import memory
+        raw = submission("chatgpt", key="k", status="확정")
+        raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+        sub, errors, _ = validate_submission(raw)
+        self.assertEqual(errors, [])
+        self.store.add_submissions([sub])
+        result = service.run_pipeline(self.store, question="큐 시험", allow_mock=True)
+        # chatgpt 는 실제 제출(mode=live)로 처리된다
+        self.assertEqual(result["log"][0]["agent"], "chatgpt")
+        self.assertEqual(result["log"][0]["mode"], "live")
+        self.assertIn("chatgpt", result["state"]["reward"]["live_agents"])
+
+    def test_pipeline_survives_interruption(self):
+        service.submit_pipeline_turn(self.store, "chatgpt",
+                                     submission("chatgpt", key="k"), question="이어하기")
+        status = service.pipeline_status(self.store)
+        self.assertEqual(status["pipeline"]["progress"], "1/4")
+        result = service.run_pipeline(self.store, question="이어하기", allow_mock=True)
+        self.assertEqual(result["log"][0]["agent"], "claude")
+        self.assertEqual(result["pipeline"]["progress"], "4/4")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,413 @@
+# -*- coding: utf-8 -*-
+"""한 회차 실행 — 4개 슬롯의 제출을 모아 합의·충돌·보상·기억 승격까지 끝낸다.
+
+중요한 구분
+  real  = mode 가 local(피클 분신) 또는 live(실제 AI가 넣은 제출)인 것 → 합의·보상·기억에 반영
+  mock  = 키가 없을 때 파이프라인을 시험하려고 만든 것 → `simulation` 에만 남기고 절대 세지 않는다
+"""
+from __future__ import annotations
+
+import json
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import consensus as C
+from . import memory
+from . import pipeline as P
+from . import reward as R
+from .schema import AGENTS, now_iso, parse_iso, sha256_hex, validate_submission
+from .store import HubStore
+
+DEFAULT_QUESTIONS = [
+    "이번 회차 공용 기억에서 확정할 것과 미검증으로 남길 것은 무엇인가",
+    "오라클 1·2호기 상태에서 다음에 고칠 것은 무엇인가",
+    "4-AI 협업 규칙에서 충돌하는 항목은 무엇인가",
+    "장기 기억으로 승격할 만한 사실은 무엇인가",
+    "다음 회차에 각 AI가 맡을 일은 무엇인가",
+]
+
+
+def _adapters(keys_path=None, root=None):
+    hub_dir = Path(__file__).resolve().parents[1]
+    if str(hub_dir) not in sys.path:
+        sys.path.insert(0, str(hub_dir))
+    from adapters import (anthropic_adapter, gemini_adapter, openai_adapter,
+                          pickle_adapter)
+    return {
+        "pickle": pickle_adapter.PickleAdapter(root or hub_dir),
+        "chatgpt": openai_adapter.OpenAIAdapter(keys_path),
+        "gemini": gemini_adapter.GeminiAdapter(keys_path),
+        "claude": anthropic_adapter.AnthropicAdapter(keys_path),
+        "mocks": {
+            "chatgpt": openai_adapter.mock_proposal,
+            "gemini": gemini_adapter.mock_proposal,
+            "claude": anthropic_adapter.mock_proposal,
+        },
+    }
+
+
+def _submission_from(raw: dict, canonical: str) -> tuple[dict | None, list[str], int]:
+    raw = dict(raw or {})
+    raw.setdefault("canonical_sha", canonical)
+    raw.setdefault("created_at", now_iso())
+    return validate_submission(raw)
+
+
+def run_round(store: HubStore, question: str | None = None, allow_mock: bool = True,
+              bridge_ok: bool | None = None, keys_path=None, extra_submissions: list[dict] | None = None,
+              source: str = "local", collect_adapters: bool = True) -> dict:
+    with store.lock():
+        prev = store.state()
+        rounds_done = int(prev.get("rounds") or 0) + 1
+        questions = DEFAULT_QUESTIONS
+        qpath = store.root / "questions.json"
+        try:
+            custom = json.loads(qpath.read_text(encoding="utf-8"))
+            if isinstance(custom, list) and custom:
+                questions = [str(x) for x in custom]
+        except (OSError, ValueError):
+            pass
+        q = question or questions[(rounds_done - 1) % len(questions)]
+        repo = store.repo()
+        canonical = memory.canonical_sha(repo)
+        snippets = memory.search(repo, q, limit=3)
+
+        adapters = _adapters(keys_path, root=repo)
+        raw_submissions: list[dict] = []
+        adapter_report: dict[str, dict] = {}
+        errors = 0
+
+        for name in (AGENTS if collect_adapters else ()):
+            adapter = adapters[name]
+            try:
+                if name == "pickle":
+                    proposal = adapter.propose(q, canonical)
+                elif adapter.available():
+                    proposal = adapter.propose(q, canonical, snippets)
+                elif allow_mock:
+                    proposal = adapters["mocks"][name](q, canonical, snippets)
+                else:
+                    proposal = None
+            except Exception as exc:  # noqa: BLE001 - 한 어댑터 실패가 회차를 막지 않는다
+                proposal = None
+                adapter_report[name] = {"status": "error", "error": type(exc).__name__}
+            if not proposal:
+                adapter_report.setdefault(name, {"status": "absent"})
+                continue
+            if proposal.get("error"):
+                adapter_report[name] = {"status": "error", "error": proposal.get("error"),
+                                        "mode": proposal.get("mode")}
+                errors += 1
+                continue
+            sub, errs, blocked = _submission_from(proposal, canonical)
+            if sub is None:
+                errors += 1
+                adapter_report[name] = {"status": "invalid", "errors": errs, "pii_blocked": blocked}
+                continue
+            raw_submissions.append(sub)
+            adapter_report[name] = {"status": "submitted", "mode": sub["mode"],
+                                    "claims": len(sub["claims"]), "pii_blocked": blocked}
+
+        # 허브 HTTP/브리지로 들어온 실제 제출(inbox)도 이번 회차에 합친다.
+        inbox_subs = store.latest_round_submissions(max_age_h=24, limit=40)
+        for sub in inbox_subs:
+            if sub.get("submission_id") in {s["submission_id"] for s in raw_submissions}:
+                continue
+            raw_submissions.append(sub)
+
+        if extra_submissions:
+            for item in extra_submissions:
+                sub, errs, _blocked = _submission_from(item, canonical)
+                if sub:
+                    raw_submissions.append(sub)
+                else:
+                    errors += 1
+
+        real = [s for s in raw_submissions if s.get("mode") in ("live", "local")]
+        mock = [s for s in raw_submissions if s.get("mode") == "mock"]
+
+        consensus = C.build_consensus(real)
+        simulation = C.build_consensus(mock) if mock else None
+        reward = R.compute_reward(consensus, raw_submissions, errors=errors, bridge_ok=bridge_ok,
+                                  selfcheck_ok=True)
+        blockers = sum(int((adapter_report.get(a) or {}).get("pii_blocked") or 0) for a in AGENTS)
+        if blockers:
+            reward["components"]["selfcheck"] = 0.0
+            reward["rl_4ai_reward"] = round(sum(reward["components"].values()), 3)
+
+        round_id = f"r4-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:6]}"
+        weights = store.update_weights(consensus, real, reward)
+        promoted = store.promote_memory(consensus, round_id)
+
+        confirmed = [c for c in consensus["clusters"] if c["status"] == "확정"][:5]
+        unverified = [c for c in consensus["clusters"] if c["status"] == "미검증"][:5]
+        next_actions = []
+        for s in real:
+            next_actions.extend(s.get("next_actions") or [])
+        next_actions = list(dict.fromkeys(next_actions))[:8]
+
+        state = {
+            "version": "1.0",
+            "round_id": round_id,
+            "rounds": rounds_done,
+            "at": now_iso(),
+            "source": source,
+            "question": q,
+            "canonical_sha": canonical,
+            "consensus_score": consensus["consensus_score"],
+            "quorum": f"{consensus['quorum']}/4",
+            "agents": consensus["agents"],
+            "submitted": {k: v for k, v in adapter_report.items()},
+            "inbox_used": len(inbox_subs),
+            "reward": reward,
+            "rl_4ai_reward": reward["rl_4ai_reward"],
+            "reward_max": reward["max"],
+            "confirmed": [{"key": c["key"], "text": c["text"], "agents": c["agents"],
+                           "consensus": c["consensus"]} for c in confirmed],
+            "unverified": [{"key": c["key"], "text": c["text"], "agents": c["agents"],
+                            "consensus": c["consensus"]} for c in unverified],
+            "conflicts": consensus["conflicts"],
+            "next_actions": next_actions,
+            "promoted": promoted,
+            "memory_total": len(store.memory()),
+            "agent_reliability": {a: weights["agents"].get(a, {}).get("ema") for a in AGENTS},
+            "simulation": None if simulation is None else {
+                "note": "키 없는 모의(mock) 제출 — 합의·보상·기억에 세지 않음",
+                "agents": simulation["agents"],
+                "consensus_score": simulation["consensus_score"],
+                "claim_count": simulation["claim_count"],
+            },
+            "ok": consensus["quorum"] >= 1 and not consensus["conflicts"],
+        }
+        ps = P.PipelineStore(store.root)
+        pl = ps.load()
+        state["pipeline"] = P.summary(pl)
+        if pl and P.expected_agent(pl):
+            prev = pl["submissions"][-1]["agent"] if pl["submissions"] else "start"
+            state["pipeline_handoff"] = P.build_handoff(consensus, pl["submissions"], prev,
+                                                        canonical, pl["question"])
+        else:
+            state["pipeline_handoff"] = None
+        state["state_sha16"] = sha256_hex(json.dumps(state, ensure_ascii=False, sort_keys=True))[:16]
+        store.write_state(state)
+
+        bridge = render_bridge(state)
+        store.write_bridge(bridge)
+        record = {
+            "round_id": round_id, "at": state["at"], "question": q,
+            "quorum": state["quorum"], "consensus": consensus["consensus_score"],
+            "reward": reward["rl_4ai_reward"], "conflicts": len(consensus["conflicts"]),
+            "agents": consensus["agents"], "promoted": [p["key"] for p in promoted],
+            "simulation": bool(simulation), "ok": state["ok"],
+        }
+        store.append_round(record)
+        return {"state": state, "bridge": bridge, "record": record}
+
+
+def render_bridge(state: dict) -> str:
+    """SHARED_MEMORY.md·이슈 #33 에 그대로 붙이는 4줄 블록(개인정보 없음)."""
+    conf = state.get("confirmed") or []
+    unv = state.get("unverified") or []
+    acts = state.get("next_actions") or []
+    lines = [f"### 4AI {state['round_id']} · {state['at']}"]
+    lines.append("[확정] " + (conf[0]["text"] if conf else "없음"))
+    lines.append("[미검증] " + (unv[0]["text"] if unv else "없음"))
+    lines.append("[다음 할 일] " + ("; ".join(acts[:2]) if acts else "다음 회차 제출 대기"))
+    r = state.get("reward") or {}
+    lines.append(
+        f"canonical_sha: {state.get('canonical_sha', '')[:16]} · consensus: "
+        f"{state.get('consensus_score')} · quorum {state.get('quorum')} · "
+        f"conflicts {len(state.get('conflicts') or [])} · rl_4ai_reward "
+        f"{r.get('rl_4ai_reward')}/{r.get('max')}")
+    return "\n".join(lines)
+
+
+def read_view(store: HubStore, topic: str = "") -> dict:
+    st = store.state()
+    mem = store.memory()
+    if topic:
+        mem = [m for m in mem if topic.lower() in (m.get("key", "") + m.get("text", "")).lower()]
+    return {
+        "round_id": st.get("round_id"),
+        "at": st.get("at"),
+        "question": st.get("question"),
+        "canonical_sha": st.get("canonical_sha"),
+        "consensus_score": st.get("consensus_score"),
+        "quorum": st.get("quorum"),
+        "reward": st.get("rl_4ai_reward"),
+        "confirmed": st.get("confirmed", []),
+        "unverified": st.get("unverified", []),
+        "next_actions": st.get("next_actions", []),
+        "conflicts": st.get("conflicts", []),
+        "memory": mem[-10:],
+        "pipeline": st.get("pipeline"),
+        "pipeline_handoff": st.get("pipeline_handoff"),
+        "how_to_submit": "4ai.py pipeline submit --agent <이름> --file submission.json",
+    }
+
+
+# ── 순서형 파이프라인 (1 ChatGPT → 2 Claude → 3 Gemini → 4 피클) ─────────────
+def _next_question(store: HubStore) -> str:
+    qpath = store.root / "questions.json"
+    questions = DEFAULT_QUESTIONS
+    try:
+        custom = json.loads(qpath.read_text(encoding="utf-8"))
+        if isinstance(custom, list) and custom:
+            questions = [str(x) for x in custom]
+    except (OSError, ValueError):
+        pass
+    return questions[len(store.rounds()) % len(questions)]
+
+
+def _adapter_proposal(adapters: dict, agent: str, question: str, canonical: str,
+                      snippets: list[dict], handoff: dict, allow_mock: bool):
+    adapter = adapters[agent]
+    payload = dict(handoff)
+    payload["_text"] = P.handoff_text(handoff)
+    if agent == "pickle":
+        return adapter.propose(question, canonical, handoff=payload), "local"
+    if adapter.available():
+        return adapter.propose(question, canonical, snippets, handoff=payload), "live"
+    if allow_mock:
+        return adapters["mocks"][agent](question, canonical, snippets, handoff=payload), "mock"
+    return None, "absent"
+
+
+
+def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
+    """파이프라인이 아직 진행 중이어도 현재 턴·핸드오프를 state 에 실어 브리지가 내보내게 한다."""
+    st = store.state() or {"version": "1.0", "rounds": 0, "ok": True,
+                           "canonical_sha": p.get("canonical_sha", "")}
+    st["pipeline"] = P.summary(p)
+    cur = P.expected_agent(p)
+    if cur:
+        real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
+        prev = p["submissions"][-1]["agent"] if p["submissions"] else cur
+        st["pipeline_handoff"] = P.build_handoff(C.build_consensus(real), p["submissions"],
+                                                prev, p.get("canonical_sha", ""), p.get("question", ""))
+    else:
+        st["pipeline_handoff"] = None
+    st["pipeline_at"] = now_iso()
+    store.write_state(st)
+    return st
+
+def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
+                         question: str | None = None) -> dict:
+    """사람/AI 가 자기 차례에 한 번 제출한다. 차례가 아니면 거절한다."""
+    ps = P.PipelineStore(store.root)
+    p = ps.load()
+    canonical = memory.canonical_sha(store.repo())
+    if p is None or p.get("status") == "completed":
+        p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+    want = P.expected_agent(p)
+    if want != agent:
+        raise ValueError(f"turn_order: expected={want} got={agent}")
+    raw = dict(raw or {})
+    raw.setdefault("agent", agent)
+    raw.setdefault("canonical_sha", canonical)
+    raw.setdefault("created_at", now_iso())
+    raw.setdefault("mode", "live")
+    sub, errors, blocked = validate_submission(raw, agent=agent)
+    if sub is None:
+        return {"ok": False, "errors": errors, "pii_blocked": blocked, "expected": want}
+    interim = [s for s in p["submissions"] if s.get("mode") in ("live", "local")] + [sub]
+    consensus_now = C.build_consensus(interim)
+    nxt = P.next_agent(agent)
+    handoff_out = P.build_handoff(consensus_now, p["submissions"] + [sub], agent,
+                                  canonical, p["question"]) if nxt else None
+    P.record_turn(p, agent, sub, sub.get("mode", "live"), handoff_out)
+    ps.save(p)
+    store.add_submissions([sub])
+    result = {"ok": True, "turn": P.turn_for(p, agent), "handoff_out": handoff_out,
+              "next": P.expected_agent(p), "progress": P.progress(p), "pii_blocked": blocked}
+    if p["status"] != "completed":
+        _publish_pipeline_state(store, p)
+    if p["status"] == "completed":
+        final = run_round(store, question=p["question"], allow_mock=False,
+                          extra_submissions=p["submissions"], source="pipeline",
+                          collect_adapters=False)
+        result["state"] = final["state"]
+        result["bridge"] = final["bridge"]
+    return result
+
+
+def pipeline_status(store: HubStore) -> dict:
+    ps = P.PipelineStore(store.root)
+    p = ps.load()
+    if not p:
+        return {"pipeline": None, "hint": "4ai.py pipeline start --question '…'"}
+    cur = P.expected_agent(p)
+    handoff = None
+    if cur:
+        real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
+        prev = p["submissions"][-1]["agent"] if p["submissions"] else cur
+        handoff = P.build_handoff(C.build_consensus(real), p["submissions"], prev,
+                                  p.get("canonical_sha", ""), p.get("question", ""))
+    return {"pipeline": P.summary(p), "next_agent": cur, "handoff_to_next": handoff}
+
+
+def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool = True,
+                 bridge_ok: bool | None = None, keys_path=None, source: str = "cli") -> dict:
+    """차례대로 생성·이어받기·기록. 실제 AI 제출이 큐에 있으면 그것을 먼저 쓴다."""
+    ps = P.PipelineStore(store.root)
+    p = ps.load()
+    canonical = memory.canonical_sha(store.repo())
+    if p is None or p.get("status") == "completed":
+        p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+    if question:
+        p["question"] = question
+        p["canonical_sha"] = canonical
+    adapters = _adapters(keys_path, root=store.repo())
+    inbox = store.latest_round_submissions(max_age_h=24, limit=60)
+    log = []
+    while True:
+        agent = P.expected_agent(p)
+        if agent is None:
+            break
+        queued = [s for s in inbox
+                  if s.get("agent") == agent and s.get("submission_id") not in p["used"]]
+        sub = queued[-1] if queued else None
+        mode = sub.get("mode", "live") if sub else None
+        if sub is None:
+            real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
+            prev = p["submissions"][-1]["agent"] if p["submissions"] else agent
+            handoff = P.build_handoff(C.build_consensus(real), p["submissions"], prev,
+                                      canonical, p["question"])
+            snippets = memory.search(store.repo(), p["question"], limit=3)
+            try:
+                proposal, mode = _adapter_proposal(adapters, agent, p["question"], canonical,
+                                                   snippets, handoff, allow_mock)
+            except Exception as exc:  # noqa: BLE001
+                proposal, mode = None, f"error:{type(exc).__name__}"
+            if not proposal:
+                log.append({"agent": agent, "status": "waiting", "mode": mode})
+                break
+            if proposal.get("error"):
+                log.append({"agent": agent, "status": "error", "error": proposal["error"]})
+                break
+            sub, errors, _blocked = _submission_from(proposal, canonical)
+            if sub is None:
+                log.append({"agent": agent, "status": "invalid", "errors": errors})
+                break
+        real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
+        interim = C.build_consensus(real + ([sub] if sub.get("mode") in ("live", "local") else []))
+        nxt = P.next_agent(agent)
+        handoff_out = P.build_handoff(interim, p["submissions"] + [sub], agent,
+                                      canonical, p["question"]) if nxt else None
+        P.record_turn(p, agent, sub, sub.get("mode", "live"), handoff_out)
+        log.append({"agent": agent, "status": "done", "mode": sub.get("mode"),
+                    "submission_id": sub["submission_id"]})
+    ps.save(p)
+
+    result = {"pipeline": P.summary(p), "log": log, "complete": p.get("status") == "completed"}
+    if p.get("status") != "completed":
+        _publish_pipeline_state(store, p)
+    if p.get("status") == "completed":
+        final = run_round(store, question=p["question"], allow_mock=allow_mock,
+                          bridge_ok=bridge_ok, extra_submissions=p["submissions"],
+                          source=source, collect_adapters=False)
+        result.update(final)
+        result["pipeline"] = P.summary(p)
+    return result
