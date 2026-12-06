@@ -8,6 +8,7 @@ HUB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HUB))
 
 from adapters import anthropic_adapter, base, gemini_adapter, openai_adapter, pickle_adapter  # noqa: E402
+from four_ai_hub import schema  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import helpers  # noqa: E402,F401 — 실제 키 파일을 읽지 않게 격리
@@ -100,6 +101,79 @@ class TestLiveAdapters(unittest.TestCase):
         self.assertFalse(gemini_adapter.GeminiAdapter(p).available())
         self.assertIsNone(gemini_adapter.GeminiAdapter(p).propose("q", "a" * 64, SNIPPETS))
 
+
+
+class TestOpenAICompatible(unittest.TestCase):
+    """무료 플랜 — OpenAI 호환 주소(Groq 등)로 chatgpt 슬롯을 채운다."""
+
+    REPLY = (200, {"choices": [{"message": {"content":
+             '{"claims":[{"key":"k","text":"HOT 은 2048바이트 이하를 유지한다","status":"가설","confidence":0.4}],"next_actions":[]}'}}]}, "")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = base.post_json
+        self.calls = []
+
+    def tearDown(self):
+        base.post_json = self.saved
+        self.tmp.cleanup()
+
+    def capture(self, url, body, headers, timeout=None):
+        self.calls.append({"url": url, "body": body, "headers": headers})
+        return self.REPLY
+
+    def adapter(self, **kv):
+        return openai_adapter.OpenAIAdapter(keyfile(self.tmp.name, FOURAI_LIVE="1", OPENAI_API_KEY="k", **kv))
+
+    def test_default_is_openai(self):
+        base.post_json = self.capture
+        out = self.adapter().propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(self.calls[0]["url"], "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(self.calls[0]["body"]["model"], "gpt-4o-mini")
+        self.assertEqual(self.calls[0]["body"]["response_format"], {"type": "json_object"})
+        self.assertNotIn("reasoning_effort", self.calls[0]["body"])
+        self.assertEqual(out["model"], "gpt-4o-mini")
+
+    def test_groq_free_tier_settings(self):
+        base.post_json = self.capture
+        out = self.adapter(FOURAI_OPENAI_BASE_URL="https://api.groq.com/openai/v1/",
+                           FOURAI_OPENAI_MODEL="openai/gpt-oss-120b",
+                           FOURAI_OPENAI_REASONING_EFFORT="low", FOURAI_OPENAI_MAX_TOKENS="2000").propose(
+            "q", "a" * 64, SNIPPETS)
+        call = self.calls[0]
+        self.assertEqual(call["url"], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual((call["body"]["model"], call["body"]["reasoning_effort"], call["body"]["max_tokens"]),
+                         ("openai/gpt-oss-120b", "low", 2000))
+        self.assertEqual(call["headers"]["Authorization"], "Bearer k")
+        self.assertEqual(out["model"], "openai/gpt-oss-120b via api.groq.com")
+        sub, errors, _ = schema.validate_submission(dict(out, created_at="2026-12-06T23:00:00+09:00"))
+        self.assertEqual(errors, [])
+        self.assertEqual(sub["model"], "openai/gpt-oss-120b via api.groq.com")
+
+    def test_json_mode_can_be_turned_off(self):
+        base.post_json = self.capture
+        self.adapter(FOURAI_OPENAI_JSON_MODE="0").propose("q", "a" * 64, SNIPPETS)
+        self.assertNotIn("response_format", self.calls[0]["body"])
+
+    def test_plain_http_base_url_is_refused(self):
+        base.post_json = self.capture
+        adapter = self.adapter(FOURAI_OPENAI_BASE_URL="http://example.com/v1")
+        self.assertFalse(adapter.available())
+        self.assertIsNone(adapter.propose("q", "a" * 64, SNIPPETS))
+        self.assertEqual(self.calls, [])
+
+    def test_error_never_carries_url_or_key(self):
+        base.post_json = lambda *a, **k: (429, None, "http_429")
+        out = self.adapter(FOURAI_OPENAI_BASE_URL="https://api.groq.com/openai/v1").propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["error"], "http_429")
+        self.assertNotIn("groq", str(out))
+
+    def test_submission_without_model_has_no_model_key(self):
+        sub, errors, _ = schema.validate_submission({
+            "agent": "gemini", "created_at": "2026-12-06T23:00:00+09:00", "canonical_sha": "a" * 64,
+            "claims": [{"key": "k", "text": "HOT 은 2048바이트 이하를 유지한다", "status": "가설", "confidence": 0.4}]})
+        self.assertEqual(errors, [])
+        self.assertNotIn("model", sub)
 
 class TestMockAndPickle(unittest.TestCase):
     def test_mock_is_labeled(self):

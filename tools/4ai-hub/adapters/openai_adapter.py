@@ -1,13 +1,44 @@
 # -*- coding: utf-8 -*-
-"""ChatGPT(OpenAI) 슬롯 — `OPENAI_API_KEY` 가 키 파일에 들어오면 켜진다.
+"""ChatGPT(OpenAI) 슬롯 — OpenAI 또는 OpenAI 호환 API 키가 키 파일에 들어오면 켜진다.
 
-  OPENAI_API_KEY=...
+  OPENAI_API_KEY=...                         (OpenAI 키, 또는 아래 호환 서비스의 키)
   FOURAI_LIVE=1
-  FOURAI_OPENAI_MODEL=gpt-4o-mini   (선택)
+  FOURAI_OPENAI_MODEL=gpt-4o-mini            (선택)
+  FOURAI_OPENAI_BASE_URL=https://api.openai.com/v1   (선택 — OpenAI 호환 주소, https 만)
+  FOURAI_OPENAI_JSON_MODE=1                  (선택 — 0 이면 response_format 을 보내지 않는다)
+  FOURAI_OPENAI_MAX_TOKENS=                  (선택)
+  FOURAI_OPENAI_REASONING_EFFORT=            (선택 — low · medium · high, 추론 모델용)
+
+무료 플랜 예 — Groq 무료 등급의 OpenAI 공개 모델(gpt-oss-120b, 하루 1,000회 · 20만 토큰):
+  FOURAI_OPENAI_BASE_URL=https://api.groq.com/openai/v1
+  FOURAI_OPENAI_MODEL=openai/gpt-oss-120b
+  FOURAI_OPENAI_REASONING_EFFORT=low
+제출에는 `model`(예: openai/gpt-oss-120b via api.groq.com)이 남아, ChatGPT 제품이 아닌 다른 모델이
+그 차례를 채웠는지 상태에서 보인다.
 """
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from . import base
+
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_MODEL = "gpt-4o-mini"
+
+
+def settings(keys: dict[str, str]) -> dict:
+    base_url = (keys.get("FOURAI_OPENAI_BASE_URL") or DEFAULT_BASE_URL).strip().rstrip("/")
+    model = (keys.get("FOURAI_OPENAI_MODEL") or DEFAULT_MODEL).strip()
+    json_mode = str(keys.get("FOURAI_OPENAI_JSON_MODE", "1")).strip().lower() not in ("0", "false", "no", "off")
+    try:
+        max_tokens = int(keys.get("FOURAI_OPENAI_MAX_TOKENS") or 0)
+    except ValueError:
+        max_tokens = 0
+    effort = (keys.get("FOURAI_OPENAI_REASONING_EFFORT") or "").strip().lower()
+    return {"base_url": base_url, "model": model, "json_mode": json_mode,
+            "max_tokens": max_tokens if max_tokens > 0 else None,
+            "effort": effort if effort in ("low", "medium", "high") else None,
+            "host": urlparse(base_url).hostname or ""}
 
 
 class OpenAIAdapter:
@@ -18,7 +49,9 @@ class OpenAIAdapter:
         self.keys_path = keys_path
 
     def available(self) -> bool:
-        return base.live_enabled(self.keys_path) and base.key_configured("OPENAI_API_KEY", self.keys_path)
+        if not (base.live_enabled(self.keys_path) and base.key_configured("OPENAI_API_KEY", self.keys_path)):
+            return False
+        return settings(base.load_keys(self.keys_path))["base_url"].startswith("https://")
 
     def propose(self, question: str, canonical: str, snippets: list[dict],
                 handoff=None) -> dict | None:
@@ -26,19 +59,24 @@ class OpenAIAdapter:
         key = keys.get("OPENAI_API_KEY", "")
         if not self.available() or not key:
             return None
-        model = keys.get("FOURAI_OPENAI_MODEL", "gpt-4o-mini")
+        cfg = settings(keys)
         body = {
-            "model": model,
+            "model": cfg["model"],
             "temperature": 0.2,
-            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": "너는 4-AI 협업 허브의 chatgpt 슬롯이다. JSON 하나만 출력한다."},
                 {"role": "user", "content": base.instruction(question, canonical, snippets, "chatgpt",
                                                   handoff.get("_text", "") if handoff else "")},
             ],
         }
+        if cfg["json_mode"]:
+            body["response_format"] = {"type": "json_object"}
+        if cfg["max_tokens"]:
+            body["max_tokens"] = cfg["max_tokens"]
+        if cfg["effort"]:
+            body["reasoning_effort"] = cfg["effort"]
         status, data, err = base.post_json(
-            "https://api.openai.com/v1/chat/completions", body,
+            cfg["base_url"] + "/chat/completions", body,
             {"Authorization": f"Bearer {key}", "User-Agent": "pickle-4ai-hub/1.0"})
         if status != 200 or not data:
             return {"agent": self.name, "mode": "live", "error": err or f"http_{status}"}
@@ -49,7 +87,8 @@ class OpenAIAdapter:
         obj = base.extract_json(text)
         if not obj:
             return {"agent": self.name, "mode": "live", "error": "no_json"}
-        return {"agent": self.name, "mode": "live", "canonical_sha": canonical,
+        label = cfg["model"] if cfg["host"] == "api.openai.com" else f"{cfg['model']} via {cfg['host']}"
+        return {"agent": self.name, "mode": "live", "canonical_sha": canonical, "model": label[:60],
                 "claims": obj.get("claims") or [], "next_actions": obj.get("next_actions") or []}
 
 
