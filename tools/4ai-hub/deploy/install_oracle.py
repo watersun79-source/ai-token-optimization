@@ -41,9 +41,9 @@ def _hosts() -> dict:
         pass
     return {
         "1": {"ip": ips.get("ORACLE_1_IP") or os.environ.get("ORACLE_1_IP", ""),
-              "name": "pickle-always-free-1", "cron": "4,24,44 * * * *"},
+              "name": "pickle-always-free-1", "cron": "4-59/10 * * * *"},
         "2": {"ip": ips.get("ORACLE_2_IP") or os.environ.get("ORACLE_2_IP", ""),
-              "name": "pickle-always-free-2", "cron": "14,34,54 * * * *"},
+              "name": "pickle-always-free-2", "cron": "9-59/10 * * * *"},
     }
 
 

@@ -79,6 +79,14 @@ def cmd_read(args) -> int:
     if not view.get("round_id"):
         print("아직 회차가 없다 — `4ai.py round` 를 먼저 돌린다.")
         return 0
+    pl = view.get("pipeline") or {}
+    if pl:
+        print(f"파이프라인 {pl.get('progress')} · 현재 {pl.get('current') or '완료'} — {pl.get('current_role') or ''}")
+        if pl.get("question"):
+            print(f"이번 턴 질문: {pl['question']}")
+        ho = view.get("pipeline_handoff") or {}
+        if ho.get("confirmed"):
+            print("앞 턴 확정: " + ho["confirmed"][0]["text"][:120])
     print(f"회차 {view['round_id']} · {view['at']}")
     print(f"질문: {view['question']}")
     print(f"합의 {view['consensus_score']} · 참여 {view['quorum']} · 보상 {view['reward']}/9")
