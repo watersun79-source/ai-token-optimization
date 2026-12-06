@@ -175,6 +175,82 @@ class TestOpenAICompatible(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertNotIn("model", sub)
 
+
+class TestOpenAIBridgeWorkersAI(unittest.TestCase):
+    """키가 없을 때 — 브리지 Worker 의 Workers AI 중계(gpt-oss)로 chatgpt 차례를 채운다."""
+
+    BRIDGE = {"FOURAI_BRIDGE_URL": "https://hub.example/", "FOURAI_ORACLE_TOKEN": "oracle-tok"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = base.post_json
+        self.calls = []
+
+    def tearDown(self):
+        base.post_json = self.saved
+        self.tmp.cleanup()
+
+    def capture(self, url, body, headers, timeout=None):
+        self.calls.append({"url": url, "body": body, "headers": headers})
+        return TestOpenAICompatible.REPLY
+
+    def adapter(self, **kv):
+        return openai_adapter.OpenAIAdapter(keyfile(self.tmp.name, **kv))
+
+    def test_bridge_is_default_without_openai_key(self):
+        # 오라클 설치 기본값: FOURAI_LIVE=0, OPENAI_API_KEY 비어 있음, 브리지 설정만 있음.
+        base.post_json = self.capture
+        adapter = self.adapter(FOURAI_LIVE="0", OPENAI_API_KEY="", **self.BRIDGE)
+        self.assertTrue(adapter.available())
+        out = adapter.propose("q", "a" * 64, SNIPPETS)
+        call = self.calls[0]
+        self.assertEqual(call["url"], "https://hub.example/4ai/v1/chat/completions")
+        self.assertEqual(call["headers"]["Authorization"], "Bearer oracle-tok")
+        self.assertEqual(call["body"]["model"], "@cf/openai/gpt-oss-120b")
+        self.assertEqual(call["body"]["response_format"], {"type": "json_object"})
+        self.assertEqual(call["body"]["max_tokens"], 2048)
+        self.assertEqual((out["mode"], out["model"]), ("live", "openai/gpt-oss-120b via workers-ai"))
+        sub, errors, _ = schema.validate_submission(dict(out, created_at="2026-12-06T23:30:00+09:00"))
+        self.assertEqual(errors, [])
+        self.assertEqual(sub["model"], "openai/gpt-oss-120b via workers-ai")
+
+    def test_direct_key_wins_over_bridge(self):
+        base.post_json = self.capture
+        self.adapter(FOURAI_LIVE="1", OPENAI_API_KEY="k", **self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(self.calls[0]["url"], "https://api.openai.com/v1/chat/completions")
+        self.assertEqual(self.calls[0]["headers"]["Authorization"], "Bearer k")
+
+    def test_key_without_live_flag_falls_back_to_bridge(self):
+        base.post_json = self.capture
+        self.adapter(FOURAI_LIVE="0", OPENAI_API_KEY="k", **self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(self.calls[0]["headers"]["Authorization"], "Bearer oracle-tok")
+
+    def test_switch_off_and_unsafe_bridge(self):
+        base.post_json = self.capture
+        for kv in ({"FOURAI_BRIDGE_AI": "0", **self.BRIDGE},
+                   {"FOURAI_BRIDGE_URL": "http://hub.example", "FOURAI_ORACLE_TOKEN": "t"},
+                   {"FOURAI_BRIDGE_URL": "https://hub.example"},
+                   {}):
+            adapter = self.adapter(**kv)
+            self.assertFalse(adapter.available(), kv)
+            self.assertIsNone(adapter.propose("q", "a" * 64, SNIPPETS))
+        self.assertEqual(self.calls, [])
+
+    def test_model_allowlist(self):
+        base.post_json = self.capture
+        self.adapter(FOURAI_BRIDGE_AI_MODEL="@cf/openai/gpt-oss-20b", **self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.adapter(FOURAI_BRIDGE_AI_MODEL="@cf/paid/model", **self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual([c["body"]["model"] for c in self.calls],
+                         ["@cf/openai/gpt-oss-20b", "@cf/openai/gpt-oss-120b"])
+
+    def test_daily_cap_error_carries_no_token_or_url(self):
+        base.post_json = lambda *a, **k: (429, None, "http_429")
+        out = self.adapter(**self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["error"], "http_429")
+        self.assertNotIn("oracle-tok", str(out))
+        self.assertNotIn("hub.example", str(out))
+
+
 class TestMockAndPickle(unittest.TestCase):
     def test_mock_is_labeled(self):
         for mod, name in ((gemini_adapter, "gemini"), (openai_adapter, "chatgpt"),
