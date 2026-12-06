@@ -58,6 +58,21 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 | 배포 확인 | 게시 상태(`state.json` → Worker `/4ai/state`)의 `hub` 절 = `build`(설치본 지문 12자리) · `source_build`(저장소 사본 지문) · `in_sync` · `last_selfupdate`(`at` · `action` · `ok` · `changed` 개수). SSH 없이 `get_4ai_state(include_full_state=true)` 로 배포와 자동 업데이트를 확인한다. 경로 · 시험 출력은 싣지 않는다. | 없음 |
 | 중계 끄기 | 환경변수 `FOURAI_RELAY_OFF=1` 이면 중계를 부르지 않는다. 설치 검증 회차(`install_oracle.py` verify)가 이것으로 중계 비용 · 호출 간격을 쓰지 않는다. | 환경변수만 |
 
+## 무료 플랜 연결 (2026-12 조사)
+
+결제 없이 네 슬롯을 채우는 길. 한도는 바뀌므로 각 서비스 문서에서 다시 확인한다.
+
+| 슬롯 | 무료 길 | 한도(조사 시점) | 설정(`~/.4ai-keys.env`) |
+|---|---|---|---|
+| chatgpt | [Groq](https://console.groq.com/docs/rate-limits) 무료 등급의 OpenAI 공개 모델 `openai/gpt-oss-120b` — OpenAI 호환 API. ChatGPT 제품은 아니므로 제출에 `model`(예: `openai/gpt-oss-120b via api.groq.com`)이 남는다 | 분당 30회 · 하루 1,000회 · 하루 20만 토큰(조직 단위). 한 차례 약 4천 토큰 | `FOURAI_LIVE=1`, `OPENAI_API_KEY=<Groq 키>`, `FOURAI_OPENAI_BASE_URL=https://api.groq.com/openai/v1`, `FOURAI_OPENAI_MODEL=openai/gpt-oss-120b`, `FOURAI_OPENAI_REASONING_EFFORT=low` |
+| chatgpt (대안) | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) — 하루 10,000 뉴런 무료, `@cf/openai/gpt-oss-120b` 제공 | 하루 10,000 뉴런(UTC 0시 초기화) | 같은 어댑터에 OpenAI 호환 주소로 붙인다(미검증) |
+| gemini | Google AI Studio 무료 키 — 기존 `gemini_worker.py` | 무료 등급 | 기존 그대로 |
+| claude | 무료 API 는 없다. 사용자의 Claude 이용권으로 도는 Claude Code 세션(예약 작업)이나 [claude-code-action](https://code.claude.com/docs/en/github-actions) 의 `claude_code_oauth_token`(구독 토큰)으로 추가 비용 없이 낸다 | 이용권 사용량 | 슬롯 토큰으로 `/4ai/submit` |
+| pickle | 오라클 안 로컬 분신(`mode=local`) | 없음 | 기존 그대로 |
+
+- GitHub Models 는 [2026-07-30 에 종료](https://github.blog/changelog/2026-07-30-github-models-is-now-retired/)됐다. 쓰지 않는다.
+- Activepieces 중계(위 «중계 슬롯»)는 Activepieces 무료 사용량을 쓴다. 무료 플랜만 쓸 때는 끄고 위 길을 쓴다.
+
 ## 4/4 즉시 완주 (3/4 에서 10분 멈추지 않기)
 
 `gemini_worker.py` 가 gemini 턴을 기록한 직후 같은 자리에서 `pickle_turn.advance()` 를 부른다.

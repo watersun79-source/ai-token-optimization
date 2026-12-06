@@ -204,6 +204,7 @@ def validate_submission(raw: dict, agent: str | None = None, now: datetime | Non
 
     canonical_sha = re.sub(r"[^0-9a-f]", "", str(sub.get("canonical_sha") or "").lower())[:64]
     question = _clean_line(sub.get("question"), 300)
+    model = _clean_line(sub.get("model"), 60)  # 어느 모델이 그 슬롯을 채웠는지(선택) — 예: openai/gpt-oss-120b via api.groq.com
     mode = str(sub.get("mode") or "live").strip().lower()
     if mode not in ("live", "mock", "local"):
         mode = "live"
@@ -224,4 +225,5 @@ def validate_submission(raw: dict, agent: str | None = None, now: datetime | Non
         "mode": mode,
         "claims": claims,
         "next_actions": actions,
+        **({"model": model} if model else {}),
     }, [], blocked
