@@ -12,6 +12,8 @@
 | 파일 | 역할 |
 |---|---|
 | `4ai.py` | CLI — `read`·`status`·`round`·`submit`·`serve`·`guide`·`pull`·`push`·`verify` |
+| `gemini_worker.py` | gemini 차례를 무료 API 로 수 초 만에 제출하는 상시 폴링 워커(10초) |
+| `pickle_turn.py` | gemini(3/4) 직후 pickle(4/4) 턴을 그 자리에서 채워 즉시 완주 |
 | `four_ai_hub/schema.py` | 제출 스키마·정규화·개인정보 치환 |
 | `four_ai_hub/consensus.py` | 묶음(cluster)·교차 합의·충돌 감지 |
 | `four_ai_hub/reward.py` | `rl_4ai_reward` 9항목 (최대 9.0) |
@@ -34,6 +36,19 @@ python3 4ai.py submit --agent gemini --file sub.json
 python3 4ai.py serve --port 8788          # 127.0.0.1 전용 HTTP
 python3 4ai.py guide --write 4ai-join-guide.md
 python3 4ai.py round --bridge --quiet     # 크론: Worker 수거 → 합의 → 게시
+python3 pickle_turn.py --inspect          # 지금 4번(피클) 턴이 열렸는지 읽기만
+python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 완주(+회차 계산)
+```
+
+## 4/4 즉시 완주 (3/4 에서 10분 멈추지 않기)
+
+`gemini_worker.py` 가 gemini 턴을 기록한 직후 같은 자리에서 `pickle_turn.advance()` 를 부른다.
+사람이 허브 `/submit` 으로 올려 둔 pickle 제출(24시간, 아직 안 쓴 것)이 있으면 그것을 먼저 쓰고,
+없으면 PickleAdapter(로컬 분신, `mode=local`, 과금 0)가 기준본 발췌를 근거로 제출한다.
+제출은 `service.submit_pipeline_turn` 그대로라서 차례 검사·개인정보 치환·턴 기록·4/4 회차
+계산(`rl_4ai_reward`)·기억 승격·브리지 게시가 기존 코드로 돈다. 파이프라인이 없거나 이미
+completed 면 새 파이프라인을 만들지 않고 그대로 둔다(반복 재계상 금지). 동시 실행은
+`pickle-turn.lock`(flock)으로 막는다. 끄기: `PICKLE_TURN_ON=0`.
 ```
 
 ## 키 (한 파일, chmod 600)

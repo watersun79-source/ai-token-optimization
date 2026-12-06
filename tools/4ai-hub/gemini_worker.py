@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""gemini_worker.py — 4-AI 허브의 Gemini 슬롯을 무료 API로 '거의 실시간' 자동 응답하는 경량 워커.
+
+동작
+  `~/4ai-hub/pipeline.json` 의 현재 차례(`expected_agent`)가 `gemini` 이면 곧바로
+  ① 앞 턴(ChatGPT·Claude)의 handoff(확정/미검증/충돌/다음 할 일)와
+  ② 기준본 발췌(memory.search)와
+  ③ 오라클 1호기 서버 상태(load/RAM/disk/4ai 절)를 읽어
+  Google Gemini 무료 API(gemini-3.5-flash-lite → gemini-3.5-flash)를 직접 호출하고,
+  응답 JSON 을 4-AI 제출 스키마로 검증한 뒤 `3/4 → pickle` 로 넘긴다.
+  넘긴 직후(pickle_turn.advance) 4번 피클 턴을 그 자리에서 채워 `4/4` 완주까지 수 초 안에 끝낸다
+  — 10분 크론을 기다리지 않는다. 사람이 허브로 올려 둔 pickle 제출이 있으면 그것을 먼저 쓴다.
+
+경계
+  · 키는 `~/.gemini_api_key`(600) 한 곳에서만 읽고 로그·상태에 남기지 않는다.
+  · 유료 모델·결제 경로를 쓰지 않는다. 실패하면 그 턴을 mock 으로 채우지 않고 다음 폴링에 다시 시도한다.
+  · 기존 worker.py·pickle-clone·허브 크론에는 손대지 않는다(자기 프로세스·자기 로그만).
+  · 표준 라이브러리만 쓴다.
+
+쓰는 법
+  python3 ~/4ai-hub/gemini_worker.py            # 상시 폴링(기본 10초)
+  GEMINI_WORKER_ONCE=1 python3 ...              # 한 번만 점검(시험용)
+환경변수
+  FOURAI_ROOT(기본 ~/4ai-hub) · GEMINI_WORKER_POLL(기본 10) ·
+  FOURAI_GEMINI_MODELS(기본 gemini-3.5-flash-lite,gemini-3.5-flash) · GEMINI_API_KEY(선택) ·
+  PICKLE_TURN_ON(기본 1: gemini 제출 직후 pickle 턴 즉시 완주) · PICKLE_TURN_INBOX(기본 1)
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import shutil
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from adapters import base  # noqa: E402
+from four_ai_hub import consensus as C  # noqa: E402
+from four_ai_hub import memory  # noqa: E402
+from four_ai_hub import pipeline as P  # noqa: E402
+from four_ai_hub import service  # noqa: E402
+from four_ai_hub.schema import now_iso  # noqa: E402
+from four_ai_hub.store import HubStore  # noqa: E402
+
+KST = timezone(timedelta(hours=9))
+ROOT = Path(os.environ.get("FOURAI_ROOT") or "~/4ai-hub").expanduser().resolve()
+KEY_FILE = Path(os.environ.get("GEMINI_KEY_FILE") or "~/.gemini_api_key").expanduser()
+LOG_PATH = ROOT / "gemini-worker.log"
+STATE_PATH = ROOT / "gemini-worker-state.json"
+LOCK_PATH = ROOT / "gemini-worker.lock"
+POLL = max(3, int(os.environ.get("GEMINI_WORKER_POLL") or 10))
+MODELS = [m.strip() for m in (os.environ.get("FOURAI_GEMINI_MODELS")
+                              or "gemini-3.5-flash-lite,gemini-3.5-flash").split(",") if m.strip()]
+MAX_LOG = 512 * 1024
+TIMEOUT = 60
+PICKLE_ON = str(os.environ.get("PICKLE_TURN_ON", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+# ---------------------------------------------------------------- 로그·상태
+
+def log(event: dict) -> None:
+    row = dict(event)
+    row.setdefault("at", now_iso())
+    try:
+        if LOG_PATH.exists() and LOG_PATH.stat().st_size > MAX_LOG:
+            os.replace(LOG_PATH, LOG_PATH.with_suffix(".log.1"))
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def save_state(state: dict) -> None:
+    try:
+        tmp = STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, STATE_PATH)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- 입력 읽기
+
+def load_key() -> str:
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        return KEY_FILE.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def server_status() -> str:
+    """앞 턴 AI가 볼 '지금 이 서버' 실측 요약 — 짧게."""
+    bits = [f"host={socket.gethostname()}"]
+    try:
+        one, five, fifteen = os.getloadavg()
+        bits.append(f"load1={one:.2f} 5m={five:.2f} 15m={fifteen:.2f} cores={os.cpu_count()}")
+    except OSError:
+        pass
+    try:
+        mem = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition(":")
+            mem[k] = int(v.strip().split()[0]) // 1024
+        bits.append(f"mem_avail={mem.get('MemAvailable', 0)}MB/{mem.get('MemTotal', 0)}MB")
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        du = shutil.disk_usage(str(ROOT))
+        bits.append(f"disk_free={du.free // (1024 ** 3)}GB/{du.total // (1024 ** 3)}GB")
+    except OSError:
+        pass
+    try:
+        fleet = json.loads((ROOT.parent / "pickle-memory" / "fleet-status.json").read_text(encoding="utf-8"))
+        hub = fleet.get("4ai") or {}
+        if hub:
+            bits.append("4ai: round={} turn={} progress={} reward={}".format(
+                hub.get("round"), hub.get("turn"), hub.get("progress"), hub.get("reward")))
+    except (OSError, ValueError):
+        pass
+    return " · ".join(bits)
+
+
+def build_prompt(question: str, canonical: str, snippets: list[dict], handoff: dict) -> str:
+    payload = dict(handoff)
+    payload["_text"] = P.handoff_text(handoff)
+    text = base.instruction(question, canonical, snippets, "gemini", payload["_text"])
+    return (text + "\n\n서버 상태(오라클, 실측): " + server_status() + "\n"
+            "너의 역할은 '보완·연결'이다. 앞 단계 [확정]은 전제로만 쓰고, [미검증]은 발췌 근거를 붙여 "
+            "확정하거나 refute 로 반박한다. 앞 단계 AI의 주장을 이어받을 때는 evidence kind='doc', "
+            "ref='handoff:{에이전트명}' 로 인용해도 된다(주장을 그대로 확정으로 옮기지는 말고, 발췌로 "
+            "뒷받침되면 확정·아니면 미검증 유지). 근거가 없으면 status=가설. 최소 2개 이상의 주장을 낸다.")
+
+
+# ---------------------------------------------------------------- Gemini 호출
+
+def post(url: str, body: dict) -> tuple[int, dict | None, str]:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"content-type": "application/json",
+                                          "User-Agent": "pickle-4ai-gemini-worker/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            raw = resp.read(600_000).decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(raw), ""
+            except ValueError:
+                return resp.status, None, "non_json_response"
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read(400).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            pass
+        return exc.code, None, f"http_{exc.code}:{detail[:180]}"
+    except Exception as exc:  # noqa: BLE001 - 종류만 남긴다
+        return 0, None, type(exc).__name__
+
+
+def call_gemini(key: str, prompt: str, models: list[str]) -> tuple[str | None, str, dict, list[dict]]:
+    """성공하면 (model, text, usage, attempts) — 실패하면 (None, err, {}, attempts)."""
+    attempts: list[dict] = []
+    for model in models:
+        url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
+               f":generateContent?key={key}")
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json",
+                                 "maxOutputTokens": 1600},
+        }
+        status, data, err = post(url, body)
+        if status == 200 and data:
+            try:
+                cand = data["candidates"][0]
+                parts = cand["content"]["parts"]
+                text = "".join(p.get("text", "") for p in parts)
+            except (KeyError, IndexError, TypeError):
+                attempts.append({"model": model, "status": status, "error": "shape"})
+                continue
+            attempts.append({"model": model, "status": status, "tokens":
+                             (data.get("usageMetadata") or {}).get("totalTokenCount")})
+            if text.strip():
+                return model, text, (data.get("usageMetadata") or {}), attempts
+            attempts.append({"model": model, "error": "empty_text"})
+            continue
+        attempts.append({"model": model, "status": status, "error": err[:200]})
+        if status in (401, 403):
+            break  # 키 문제 — 다른 모델도 같다
+    return None, (attempts[-1].get("error") if attempts else "no_model"), {}, attempts
+
+
+# ---------------------------------------------------------------- 4/4 즉시 완주
+def advance_pickle(store: HubStore, reason: str = "") -> dict | None:
+    """3/4(gemini) 를 기록한 직후 4번 피클 턴을 즉시 채워 4/4 완주까지 잇는다.
+
+    · 차례가 pickle 이 아니거나 이미 완료면 아무 것도 하지 않는다(pickle_turn 이 판정).
+    · 사람이 허브로 올린 pickle 제출이 있으면 그것을 먼저 쓴다.
+    · 이 함수의 실패가 gemini 턴 기록·워커 수명에 영향을 주지 않는다.
+    """
+    if not PICKLE_ON:
+        return None
+    try:
+        import pickle_turn  # 같은 폴더 — 지연 import 로 워커 기동을 막지 않는다
+        out = pickle_turn.advance(store, reason=reason)
+    except Exception as exc:  # noqa: BLE001 - 즉시 완주는 보조 단계다
+        out = {"action": "error", "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+        log({"event": "pickle_advance_error", "reason": reason, **out})
+        return out
+    if out.get("action") not in ("idle", "busy"):
+        log({"event": "pickle_advance", "reason": reason,
+             **{k: out.get(k) for k in ("action", "via", "progress", "round", "reward",
+                                        "quorum", "sec", "why", "error")}})
+    return out
+
+
+# ---------------------------------------------------------------- 한 턴
+
+def handle_turn(store: HubStore, key: str) -> dict:
+    ps = P.PipelineStore(store.root)
+    p = ps.load()
+    if not p:
+        return {"action": "idle", "why": "no_pipeline"}
+    if p.get("status") == "completed":
+        return {"action": "idle", "why": "pipeline_completed"}
+    agent = P.expected_agent(p)
+    if agent != "gemini":
+        return {"action": "idle", "why": f"turn={agent}"}
+    turn = P.turn_for(p, "gemini")
+    if not turn or turn.get("status") != "waiting":
+        return {"action": "idle", "why": f"gemini_status={turn and turn.get('status')}"}
+
+    canonical = memory.canonical_sha(store.repo())
+    real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
+    prev = p["submissions"][-1]["agent"] if p["submissions"] else "claude"
+    handoff = P.build_handoff(C.build_consensus(real), p["submissions"] if "submissions" in p else [],
+                              prev, p.get("canonical_sha") or canonical, p.get("question", ""))
+    snippets = memory.search(store.repo(), p.get("question", ""), limit=5)
+    prompt = build_prompt(p.get("question", ""), p.get("canonical_sha") or canonical, snippets, handoff)
+    started = time.time()
+    model, text, usage, attempts = call_gemini(key, prompt, MODELS)
+    if not model:
+        log({"event": "api_failed", "attempts": attempts, "sec": round(time.time() - started, 1)})
+        return {"action": "failed", "attempts": attempts}
+    obj = base.extract_json(text)
+    if not obj:
+        log({"event": "no_json", "model": model, "chars": len(text),
+             "head": text[:180], "sec": round(time.time() - started, 1)})
+        # 깨진/잘린 JSON 은 재호출로 대개 바로 낫는다 — 3/4 에서 60초 멈추지 않게 한 번만 더 부른다.
+        model2, text2, usage2, attempts2 = call_gemini(key, prompt, MODELS)
+        attempts = attempts + [dict(a, retry=1) for a in attempts2]
+        obj = base.extract_json(text2 or "")
+        if obj and model2:
+            log({"event": "no_json_retry_ok", "model": model2, "sec": round(time.time() - started, 1)})
+            model, text, usage = model2, text2, usage2 or usage
+        else:
+            log({"event": "no_json_final", "model": model2 or model,
+                 "sec": round(time.time() - started, 1)})
+            return {"action": "failed", "error": "no_json", "model": model2 or model}
+
+    claims = [c for c in (obj.get("claims") or []) if isinstance(c, dict)][:12]
+    proposal = {
+        "agent": "gemini",
+        "mode": "live",
+        "canonical_sha": p.get("canonical_sha") or canonical,
+        "claims": claims,
+        "next_actions": [str(a)[:300] for a in (obj.get("next_actions") or [])][:6],
+        "model": model,
+    }
+
+    # 호출 중에 다른 경로(크론·타 AI)가 이 턴을 가져갔으면 제출하지 않는다.
+    fresh = ps.load()
+    if not fresh or P.expected_agent(fresh) != "gemini":
+        log({"event": "turn_taken_elsewhere", "model": model})
+        return {"action": "skipped", "why": "turn_moved"}
+
+    result = service.submit_pipeline_turn(store, "gemini", proposal)
+    if not result.get("ok"):
+        log({"event": "submit_rejected", "errors": result.get("errors"),
+             "pii_blocked": result.get("pii_blocked"), "model": model})
+        return {"action": "failed", "error": "rejected", "detail": result.get("errors")}
+
+    # 저장이 경쟁(크론의 낡은 저장)으로 덮였는지 확인 — 덮였으면 API 재호출 없이 한 번만 다시 기록한다.
+    subm_id = (result.get("turn") or {}).get("submission_id")
+
+    def _recorded() -> bool:
+        cur = ps.load() or {}
+        return subm_id in {s.get("submission_id") for s in (cur.get("submissions") or [])}
+
+    recorded = _recorded()
+    if not recorded:
+        try:
+            again = service.submit_pipeline_turn(store, "gemini", proposal)
+            log({"event": "rerecord", "ok": again.get("ok"),
+                 "errors": again.get("errors")})
+        except ValueError as exc:
+            log({"event": "rerecord_rejected", "error": str(exc)[:160]})
+        recorded = _recorded()
+    claims_out = [{"key": c.get("key"), "status": c.get("status"),
+                   "confidence": c.get("confidence")} for c in claims][:6]
+    event = {
+        "event": "turn_submitted", "model": model, "progress": result.get("progress"),
+        "next": result.get("next"), "claims": len(claims), "claim_keys": claims_out,
+        "actions": len(proposal["next_actions"]), "pii_blocked": result.get("pii_blocked"),
+        "tokens": usage.get("totalTokenCount"), "sec": round(time.time() - started, 1),
+        "attempts": attempts, "recorded": recorded,
+    }
+    log(event)
+    return {"action": "submitted", **event}
+
+
+# ---------------------------------------------------------------- 본체
+
+def acquire_lock():
+    fh = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    fh.write(str(os.getpid()))
+    fh.flush()
+    return fh
+
+
+def main() -> int:
+    ROOT.mkdir(parents=True, exist_ok=True)
+    lock = acquire_lock()
+    if lock is None:
+        print("already running")
+        return 0
+    key = load_key()
+    if not key:
+        log({"event": "no_key", "key_file": str(KEY_FILE)})
+        print("no key at", KEY_FILE, file=sys.stderr)
+        return 2
+    store = HubStore(ROOT)
+    once = str(os.environ.get("GEMINI_WORKER_ONCE", "")).strip() in ("1", "true", "yes")
+    state = {"pid": os.getpid(), "root": str(ROOT), "started_at": now_iso(),
+             "poll_sec": POLL, "models": MODELS, "last_heartbeat": None,
+             "last_turn_at": None, "last_result": None}
+    log({"event": "start", "pid": os.getpid(), "root": str(ROOT), "poll": POLL, "models": MODELS})
+    wait_until = 0.0
+    while True:
+        try:
+            now = time.time()
+            if now >= wait_until:
+                out = handle_turn(store, key)
+                # gemini 턴을 기록했든(3/4) 이미 pickle 차례에서 기다리든, 그 자리에서 4/4 까지 잇는다.
+                adv = advance_pickle(store, reason=f"gemini_worker:{out.get('action')}")
+                state["last_heartbeat"] = now_iso()
+                state["last_result"] = {"action": out.get("action"), "at": now_iso(),
+                                        "why": out.get("why"), "model": out.get("model"),
+                                        "next": out.get("next"), "error": out.get("error")}
+                if adv and adv.get("action") not in ("idle", "busy"):
+                    state["last_pickle"] = {"action": adv.get("action"), "via": adv.get("via"),
+                                            "progress": adv.get("progress"), "at": now_iso(),
+                                            "round": adv.get("round"), "reward": adv.get("reward"),
+                                            "sec": adv.get("sec"), "error": adv.get("error")}
+                if out.get("action") == "submitted":
+                    state["last_turn_at"] = now_iso()
+                if adv and adv.get("action") == "completed":
+                    state["last_4of4_at"] = now_iso()
+                save_state(state)
+                if out.get("action") == "failed":
+                    wait_until = time.time() + max(60, POLL * 3)  # 실패는 천천히 다시
+                else:
+                    wait_until = time.time() + POLL
+            if once:
+                return 0
+            time.sleep(min(3, POLL))
+        except KeyboardInterrupt:
+            log({"event": "stop", "pid": os.getpid()})
+            return 0
+        except Exception as exc:  # noqa: BLE001 - 워커는 죽지 않는다
+            log({"event": "loop_error", "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+            time.sleep(max(15, POLL))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+EXIT: 0
