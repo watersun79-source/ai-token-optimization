@@ -65,8 +65,8 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 
 | 슬롯 | 무료 길 | 한도(조사 시점) | 설정(`~/.4ai-keys.env`) |
 |---|---|---|---|
-| chatgpt | [Groq](https://console.groq.com/docs/rate-limits) 무료 등급의 OpenAI 공개 모델 `openai/gpt-oss-120b` — OpenAI 호환 API. ChatGPT 제품은 아니므로 제출에 `model`(예: `openai/gpt-oss-120b via api.groq.com`)이 남는다 | 분당 30회 · 하루 1,000회 · 하루 20만 토큰(조직 단위). 한 차례 약 4천 토큰 | `FOURAI_LIVE=1`, `OPENAI_API_KEY=<Groq 키>`, `FOURAI_OPENAI_BASE_URL=https://api.groq.com/openai/v1`, `FOURAI_OPENAI_MODEL=openai/gpt-oss-120b`, `FOURAI_OPENAI_REASONING_EFFORT=low` |
-| chatgpt (대안) | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) — 하루 10,000 뉴런 무료, `@cf/openai/gpt-oss-120b` 제공 | 하루 10,000 뉴런(UTC 0시 초기화) | 같은 어댑터에 OpenAI 호환 주소로 붙인다(미검증) |
+| chatgpt (키가 있을 때 우선) | [Groq](https://console.groq.com/docs/rate-limits) 무료 등급의 OpenAI 공개 모델 `openai/gpt-oss-120b` — OpenAI 호환 API. ChatGPT 제품은 아니므로 제출에 `model`(예: `openai/gpt-oss-120b via api.groq.com`)이 남는다 | 분당 30회 · 하루 1,000회 · 하루 20만 토큰(조직 단위). 한 차례 약 4천 토큰 | `FOURAI_LIVE=1`, `OPENAI_API_KEY=<Groq 키>`, `FOURAI_OPENAI_BASE_URL=https://api.groq.com/openai/v1`, `FOURAI_OPENAI_MODEL=openai/gpt-oss-120b`, `FOURAI_OPENAI_REASONING_EFFORT=low` |
+| chatgpt (기본 · 키 없음) | 허브 브리지 Worker 의 [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) 중계 — OpenAI 공개 모델 `@cf/openai/gpt-oss-120b`. 오라클 설치 기본값(`FOURAI_BRIDGE_URL` · `FOURAI_ORACLE_TOKEN`)만으로 켜지고 키 파일을 고칠 필요가 없다. 제출의 `model` 은 `openai/gpt-oss-120b via workers-ai` | 하루 10,000 뉴런 무료(UTC 0시). 한 차례 ≈ 200 뉴런, Worker 하루 상한 `LLM_DAILY_CAP` 30회 ≈ 6,000 뉴런 | 없음. 끄기 `FOURAI_BRIDGE_AI=0`. Worker 에 `AI` 바인딩이 있어야 한다(fleet-hub `cf_deploy.py --code-only`) |
 | gemini | Google AI Studio 무료 키 — 기존 `gemini_worker.py` | 무료 등급 | 기존 그대로 |
 | claude | 무료 API 는 없다. 사용자의 Claude 이용권으로 도는 Claude Code 세션(예약 작업)이나 [claude-code-action](https://code.claude.com/docs/en/github-actions) 의 `claude_code_oauth_token`(구독 토큰)으로 추가 비용 없이 낸다 | 이용권 사용량 | 슬롯 토큰으로 `/4ai/submit` |
 | pickle | 오라클 안 로컬 분신(`mode=local`) | 없음 | 기존 그대로 |

@@ -15,6 +15,14 @@
   FOURAI_OPENAI_REASONING_EFFORT=low
 제출에는 `model`(예: openai/gpt-oss-120b via api.groq.com)이 남아, ChatGPT 제품이 아닌 다른 모델이
 그 차례를 채웠는지 상태에서 보인다.
+
+키가 없을 때(기본) — 허브 브리지(Cloudflare Worker)의 무료 모델 중계:
+  FOURAI_BRIDGE_URL · FOURAI_ORACLE_TOKEN 이 있으면(오라클 설치 기본값) 추가 키 없이
+  Worker `/4ai/v1/chat/completions` 로 Workers AI 의 OpenAI 공개 모델(gpt-oss-120b)을 부른다.
+  Worker 가 하루 호출 상한(LLM_DAILY_CAP, 기본 30)으로 Workers AI 무료 사용량 안에 묶는다.
+  FOURAI_BRIDGE_AI=0              (끄기)
+  FOURAI_BRIDGE_AI_MODEL=         (선택 — @cf/openai/gpt-oss-120b · @cf/openai/gpt-oss-20b)
+  FOURAI_LIVE 와 무관하다(유료 API 가 아니다). 제출의 model 은 "openai/gpt-oss-120b via workers-ai".
 """
 from __future__ import annotations
 
@@ -24,6 +32,9 @@ from . import base
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
+BRIDGE_MODEL = "@cf/openai/gpt-oss-120b"
+BRIDGE_MODELS = ("@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b")
+_OFF = ("0", "false", "no", "off")
 
 
 def settings(keys: dict[str, str]) -> dict:
@@ -41,6 +52,42 @@ def settings(keys: dict[str, str]) -> dict:
             "host": urlparse(base_url).hostname or ""}
 
 
+def bridge_settings(keys: dict[str, str]) -> dict | None:
+    """키 없이 쓰는 길 — 브리지 Worker 의 Workers AI 중계. 꺼져 있거나 브리지 설정이 없으면 None."""
+    if str(keys.get("FOURAI_BRIDGE_AI", "1")).strip().lower() in _OFF:
+        return None
+    url = (keys.get("FOURAI_BRIDGE_URL") or "").strip().rstrip("/")
+    token = (keys.get("FOURAI_ORACLE_TOKEN") or "").strip()
+    if not url.startswith("https://") or not token:
+        return None
+    model = (keys.get("FOURAI_BRIDGE_AI_MODEL") or BRIDGE_MODEL).strip()
+    if model not in BRIDGE_MODELS:
+        model = BRIDGE_MODEL
+    return {"base_url": url + "/4ai/v1", "model": model, "json_mode": True, "max_tokens": 2048,
+            "effort": None, "host": "workers-ai", "token": token}
+
+
+def route(keys: dict[str, str]) -> tuple[dict, str] | None:
+    """(설정, 인증 값) — 직접 키(FOURAI_LIVE=1 + OPENAI_API_KEY)가 먼저, 없으면 브리지 중계."""
+    key = (keys.get("OPENAI_API_KEY") or "").strip()
+    live = str(keys.get("FOURAI_LIVE", "0")).strip().lower() in ("1", "true", "yes", "on")
+    if live and key:
+        cfg = settings(keys)
+        if cfg["base_url"].startswith("https://"):
+            return cfg, key
+    cfg = bridge_settings(keys)
+    if cfg:
+        return cfg, cfg["token"]
+    return None
+
+
+def _label(cfg: dict) -> str:
+    if cfg["host"] == "api.openai.com":
+        return cfg["model"]
+    model = cfg["model"][4:] if cfg["model"].startswith("@cf/") else cfg["model"]
+    return f"{model} via {cfg['host']}"
+
+
 class OpenAIAdapter:
     name = "chatgpt"
     kind = "live"
@@ -49,17 +96,14 @@ class OpenAIAdapter:
         self.keys_path = keys_path
 
     def available(self) -> bool:
-        if not (base.live_enabled(self.keys_path) and base.key_configured("OPENAI_API_KEY", self.keys_path)):
-            return False
-        return settings(base.load_keys(self.keys_path))["base_url"].startswith("https://")
+        return route(base.load_keys(self.keys_path)) is not None
 
     def propose(self, question: str, canonical: str, snippets: list[dict],
                 handoff=None) -> dict | None:
-        keys = base.load_keys(self.keys_path)
-        key = keys.get("OPENAI_API_KEY", "")
-        if not self.available() or not key:
+        picked = route(base.load_keys(self.keys_path))
+        if not picked:
             return None
-        cfg = settings(keys)
+        cfg, key = picked
         body = {
             "model": cfg["model"],
             "temperature": 0.2,
@@ -87,8 +131,7 @@ class OpenAIAdapter:
         obj = base.extract_json(text)
         if not obj:
             return {"agent": self.name, "mode": "live", "error": "no_json"}
-        label = cfg["model"] if cfg["host"] == "api.openai.com" else f"{cfg['model']} via {cfg['host']}"
-        return {"agent": self.name, "mode": "live", "canonical_sha": canonical, "model": label[:60],
+        return {"agent": self.name, "mode": "live", "canonical_sha": canonical, "model": _label(cfg)[:60],
                 "claims": obj.get("claims") or [], "next_actions": obj.get("next_actions") or []}
 
 
