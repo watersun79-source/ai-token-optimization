@@ -14,12 +14,19 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-KEY_PATH = Path(os.environ.get("FOURAI_KEYS", "~/.4ai-keys.env")).expanduser()
+
+
+def key_path() -> Path:
+    """키 파일 위치 — 부를 때마다 `FOURAI_KEYS` 를 다시 읽는다(시험 격리가 import 순서에 기대지 않게)."""
+    return Path(os.environ.get("FOURAI_KEYS") or "~/.4ai-keys.env").expanduser()
+
+
+KEY_PATH = key_path()  # 하위 호환용 이름. 읽을 때는 key_path() 를 쓴다.
 TIMEOUT = int(os.environ.get("FOURAI_HTTP_TIMEOUT", "45"))
 
 
 def load_keys(path: str | Path | None = None) -> dict[str, str]:
-    p = Path(path).expanduser() if path else KEY_PATH
+    p = Path(path).expanduser() if path else key_path()
     out: dict[str, str] = {}
     try:
         with open(p, encoding="utf-8") as fh:

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from adapters import base, relay_adapter  # noqa: E402
 from four_ai_hub import memory, pipeline, schema, service  # noqa: E402
+import helpers  # noqa: E402
 from helpers import make_store, submission  # noqa: E402
 
 T0 = "2026-12-06T17:44:00+09:00"
@@ -289,6 +290,28 @@ class TestRelayAdapter(unittest.TestCase):
                          ("chatgpt", "done", "live"))
         self.assertEqual(result["log"][1]["agent"], "claude")
 
+
+
+class TestHermetic(unittest.TestCase):
+    """오라클처럼 키가 채워진 곳에서 시험을 돌려도 실제 키 파일·중계 기록을 건드리지 않는다."""
+
+    def test_default_keys_file_is_the_sandbox(self):
+        self.assertEqual(base.key_path(), helpers.SANDBOX / "keys.env")
+        self.assertEqual(base.load_keys(), {})
+        relay = relay_adapter.RelayAdapter("chatgpt")
+        self.assertFalse(relay.configured())
+        self.assertTrue(str(relay.state_path).startswith(str(helpers.SANDBOX)))
+
+    def test_key_path_follows_env_at_call_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            keys = Path(d) / "k.env"
+            keys.write_text("FOURAI_RELAY_URL=https://relay.example/h\n", encoding="utf-8")
+            saved = os.environ["FOURAI_KEYS"]
+            os.environ["FOURAI_KEYS"] = str(keys)
+            try:
+                self.assertEqual(base.load_keys()["FOURAI_RELAY_URL"], "https://relay.example/h")
+            finally:
+                os.environ["FOURAI_KEYS"] = saved
 
 if __name__ == "__main__":
     unittest.main()

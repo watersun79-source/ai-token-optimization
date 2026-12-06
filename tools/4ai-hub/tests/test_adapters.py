@@ -9,6 +9,9 @@ sys.path.insert(0, str(HUB))
 
 from adapters import anthropic_adapter, base, gemini_adapter, openai_adapter, pickle_adapter  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import helpers  # noqa: E402,F401 — 실제 키 파일을 읽지 않게 격리
+
 SNIPPETS = [{"src": "HOT.md:4", "text": "HOT 은 2048바이트 이하", "doc": "HOT.md"}]
 
 

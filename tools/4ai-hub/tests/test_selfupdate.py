@@ -12,6 +12,9 @@ sys.path.insert(0, str(HUB))
 
 from four_ai_hub import selfupdate as SU  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import helpers  # noqa: E402,F401 — 실제 키 파일을 읽지 않게 격리
+
 FILES = ["4ai.py", "four_ai_hub/service.py", "adapters/new_adapter.py"]
 
 
