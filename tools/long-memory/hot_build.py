@@ -59,6 +59,7 @@ def render(state_chars=STATE_CHARS, rule_chars=RULE_CHARS) -> str:
         "- 색인: WARM.md (한 줄=한 항목, ID로 COLD 지목) · 조회 query.py",
         "- 전문: RESTORE.md §2 순서 · 기준본 SHARED_MEMORY.md",
         "- COLD: memory/episodes·memory/history (통째 읽기 금지, 검색만)",
+        "- 외부 AI 접속: AI_FAST_CONNECT.md",
     ]
     return "\n".join(out) + "\n"
 
