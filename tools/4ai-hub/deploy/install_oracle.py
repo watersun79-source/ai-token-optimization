@@ -49,18 +49,9 @@ def _hosts() -> dict:
 
 HOSTS = {}
 
-FILES = [
-    "4ai.py", "README.md", "BRIDGE_SPEC.md",
-    "four_ai_hub/__init__.py", "four_ai_hub/schema.py", "four_ai_hub/consensus.py",
-    "four_ai_hub/reward.py", "four_ai_hub/store.py", "four_ai_hub/service.py",
-    "four_ai_hub/server.py", "four_ai_hub/bridge.py", "four_ai_hub/guide.py",
-    "four_ai_hub/memory.py", "four_ai_hub/pipeline.py",
-    "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
-    "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
-    "tests/helpers.py", "tests/test_schema.py", "tests/test_consensus.py", "tests/test_reward.py",
-    "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
-    "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
-]
+# 배포 파일 목록은 자동 업데이트(selfupdate)와 같은 한 곳에서 읽는다.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from four_ai_hub.selfupdate import DEPLOY_FILES as FILES  # noqa: E402
 
 ENSURE = """#!/bin/sh
 # 4ai-hub 로컬 HTTP(127.0.0.1:8788)가 죽어 있으면 다시 띄운다. nice 19 로 부하 밴드를 건드리지 않는다.
@@ -164,6 +155,12 @@ def write_keys(c: paramiko.SSHClient, tokens: dict, tag: str) -> str:
         "FOURAI_PICKLE_TOKEN": tokens["pickle"],
         "FOURAI_ROOT": "/home/ubuntu/4ai-hub",
         "FOURAI_REPO": "/home/ubuntu/pickle-memory/repo",
+        "FOURAI_TURN_TIMEOUT_MIN": "30",
+        "FOURAI_RELAY_URL": "",
+        "FOURAI_RELAY_SECRET": "",
+        "FOURAI_RELAY_AGENTS": "chatgpt,claude",
+        "FOURAI_RELAY_MIN_INTERVAL_MIN": "60",
+        "FOURAI_RELAY_RETRY_MIN": "10",
     }
     for k, v in defaults.items():
         if not have.get(k):
@@ -217,6 +214,9 @@ def deploy_cron(c: paramiko.SSHClient, tag: str) -> str:
         f"{cron} nice -n 19 timeout 120 /usr/bin/python3 $HOME/4ai-hub/4ai.py {work} "
         ">> $HOME/4ai-hub/cron.log 2>&1\n"
         "*/5 * * * * $HOME/4ai-hub/ensure-serve.sh >/dev/null 2>&1\n"
+        # 자동 업데이트 — 저장소 사본(:05·:35 동기화) 뒤에 허브 파일을 시험 통과 시에만 교체·실패 시 되돌림.
+        "20,50 * * * * nice -n 19 timeout 900 /usr/bin/python3 $HOME/4ai-hub/4ai.py selfupdate "
+        ">> $HOME/4ai-hub/selfupdate.log 2>&1\n"
         "@reboot sleep 25 && $HOME/4ai-hub/ensure-serve.sh >/dev/null 2>&1\n"
     )
     rc, cur = run(c, "crontab -l 2>/dev/null || true")
@@ -234,7 +234,7 @@ def deploy_cron(c: paramiko.SSHClient, tag: str) -> str:
 
 def verify(c: paramiko.SSHClient, tag: str) -> str:
     parts = []
-    rc, out = run(c, "cd ~/4ai-hub && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' 2>&1 | tail -4", timeout=300)
+    rc, out = run(c, "cd ~/4ai-hub && FOURAI_KEYS=/dev/null FOURAI_RELAY_STATE=/tmp/4ai-test-relay.json /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' 2>&1 | tail -4", timeout=300)
     parts.append(("tests", out.strip()))
     rc, out = run(c, "cd ~/4ai-hub && /usr/bin/python3 4ai.py init && /usr/bin/python3 4ai.py round --no-mock 2>&1 | tail -12", timeout=120)
     parts.append(("round", out.strip()))

@@ -2,13 +2,28 @@
 """시험 공통 — 임시 저장소(기준본 4종)와 제출 생성기."""
 from __future__ import annotations
 
+import atexit
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[1]
 if str(HUB) not in sys.path:
     sys.path.insert(0, str(HUB))
+
+# 시험 격리 — 시험은 실제 키 파일(~/.4ai-keys.env)을 읽지 않는다. 오라클처럼 키가 채워진 곳에서
+# 시험을 돌려도 Gemini·중계를 실제로 부르지 않고, 중계 호출 간격 기록(relay-state.json)도 건드리지 않는다.
+SANDBOX = Path(tempfile.mkdtemp(prefix="4ai-test-"))
+atexit.register(shutil.rmtree, SANDBOX, True)
+(SANDBOX / "keys.env").write_text("", encoding="utf-8")
+os.environ["FOURAI_KEYS"] = str(SANDBOX / "keys.env")
+os.environ["FOURAI_RELAY_STATE"] = str(SANDBOX / "relay-state.json")
+for _name in ("FOURAI_LIVE", "FOURAI_TURN_TIMEOUT_MIN", "GEMINI_API_KEY",
+              "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    os.environ.pop(_name, None)
 
 from four_ai_hub import memory  # noqa: E402
 from four_ai_hub.store import HubStore  # noqa: E402

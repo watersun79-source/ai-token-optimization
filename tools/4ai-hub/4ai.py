@@ -12,6 +12,7 @@
   python3 ~/4ai-hub/4ai.py pull | push | bridge-health
   python3 ~/4ai-hub/4ai.py export [--json]
   python3 ~/4ai-hub/4ai.py verify
+  python3 ~/4ai-hub/4ai.py selfupdate [--dry-run] [--source DIR]   # 저장소 사본 → 시험 통과 시 교체
 
 경계: 전화·문자·메일·결제·광고 동의 없음. 공개 게시 없음. 개인정보는 넣지 않고, 들어오면 지운다.
 """
@@ -297,6 +298,15 @@ def cmd_mirror(args) -> int:
     return 0
 
 
+def cmd_selfupdate(args) -> int:
+    """저장소 사본(main)의 허브 파일로 이 설치본을 갱신한다 — 시험 통과 시에만, 실패하면 되돌린다."""
+    from four_ai_hub import selfupdate as SU
+    source = Path(args.source).expanduser() if args.source else SU.source_dir(HERE)
+    out = SU.apply(source, HERE, dry_run=args.dry_run)
+    print(json.dumps(out, ensure_ascii=False))
+    return 0 if out.get("ok") else 1
+
+
 def cmd_verify(args) -> int:
     store = HubStore(root_dir(args))
     st = store.state()
@@ -390,6 +400,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("bridge-health"); s.set_defaults(fn=cmd_bridge_health)
     s = sub.add_parser("export"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("verify"); s.set_defaults(fn=cmd_verify)
+    s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_selfupdate)
 
     args = p.parse_args(argv)
     return args.fn(args)

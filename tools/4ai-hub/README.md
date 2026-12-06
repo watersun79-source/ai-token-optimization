@@ -40,6 +40,18 @@ python3 pickle_turn.py --inspect          # 지금 4번(피클) 턴이 열렸는
 python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 완주(+회차 계산)
 ```
 
+## 실시간 이어가기 — 차례 시한 · 중계 · 자동 업데이트
+
+2026-12-06 17:34 KST 이후 ChatGPT 차례(1/4)에서 4시간 넘게 0/4 로 멈춘 실측에서 나온 세 가지.
+
+| 무엇 | 어떻게 | 설정(`~/.4ai-keys.env`) |
+|---|---|---|
+| 차례 시한 | 지금 차례가 시한 안에 안 내면 그 차례만 `skipped`(mode `timeout`)로 닫고 다음 AI 로 넘긴다. 피클(최종 합의) 차례는 건너뛰지 않는다. 건너뛴 차례는 합의·보상·승격에 세지 않는다. 뒤 AI 가 직접 제출하면 시한 넘긴 앞 차례를 그 자리에서 닫는다. | `FOURAI_TURN_TIMEOUT_MIN=30` (0 이면 끔) |
+| 중계 슬롯 | 그 AI 의 직접 API 키가 없으면 같은 프롬프트를 중계 흐름(Activepieces 웹훅 `/sync`)에 보내 실제 모델 답(mode `live`)으로 차례를 채운다. 공유 비밀은 `X-4AI-Relay-Key` 헤더로만 보낸다. 성공 뒤 최소 간격·실패 뒤 재시도 간격으로 비용을 묶는다. | `FOURAI_RELAY_URL` · `FOURAI_RELAY_SECRET` (둘 다 비밀값 — 저장소에 적지 않는다), `FOURAI_RELAY_AGENTS=chatgpt,claude`, `FOURAI_RELAY_MIN_INTERVAL_MIN=60`, `FOURAI_RELAY_RETRY_MIN=10` |
+| 자동 업데이트 | `4ai.py selfupdate` — 저장소 사본(main) 의 허브 파일 중 바뀐 것만 임시 트리에서 단위 시험(빈 키 파일) → 통과 시 백업 후 원자적 교체 → import 확인 실패 시 되돌림. 기록 `selfupdate.jsonl`. 크론 `20,50 * * * *`. | 없음 (`config.json` 의 repo 사용) |
+
+중계 흐름 계약: 요청 `{agent, role, question, canonical_sha, instruction}` → 응답 `{"claims":[…], "next_actions":[…]}` 또는 `{"error": "…"}`.
+
 ## 4/4 즉시 완주 (3/4 에서 10분 멈추지 않기)
 
 `gemini_worker.py` 가 gemini 턴을 기록한 직후 같은 자리에서 `pickle_turn.advance()` 를 부른다.
