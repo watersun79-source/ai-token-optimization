@@ -19,7 +19,7 @@ updated: 2026-12-06
 | 기한 | 할 일 | 미룬 사유 |
 | --- | --- | --- |
 | 1호기에 `a1-created.flag` 가 생길 때 | A1.Flex(2 OCPU · 12GB) 생성을 확인하고 다음 할 일 정하기 | 도쿄 AD-1 용량 부족으로 아직 생성되지 않음 — 1호기 `a1-retry.sh` 가 재시도 중 ([[STATE]] 2026-12-06) |
-| 피클 AI 가 오라클 배포를 마쳤을 때 | 1호기 `~/.4ai-keys.env` 에 `FOURAI_RELAY_URL`(Activepieces 흐름 «4AI 허브 턴 중계» 웹훅 주소 + `/sync`) · `FOURAI_RELAY_SECRET`(그 트리거의 Header Value) 을 채운다 | 사람만 키 파일을 고칠 수 있다. 값은 공개 저장소에 적지 않는다 (AI 2026-12-06) |
+| 피클 AI 가 오라클 배포를 마쳤고 Activepieces 를 다시 켰을 때 | 1호기 `~/.4ai-keys.env` 에 `FOURAI_RELAY_URL`(Activepieces 흐름 «4AI 허브 턴 중계» 웹훅 주소 + `/sync`) · `FOURAI_RELAY_SECRET`(그 트리거의 Header Value) 을 채운다 | 사람만 키 파일을 고칠 수 있다. 값은 공개 저장소에 적지 않는다. Activepieces 가 일시 중지돼 중계 흐름도 꺼져 있다 — 그동안 chatgpt · claude 차례는 30분 시한으로 건너뛰고 gemini · 피클만 이어 간다 ([[4AI협업운영-허브]] 미룬 일, AI 2026-12-06) |
 | 사용자가 외부 IPv4 비용을 승인할 때 | GCP e2-micro 3호기 재구축 | 외부 IPv4 가 무료 등급 밖이라 0원 원칙으로 삭제함 ([[STATE]] 2026-12-06) |
 
 ## 관련 노트
