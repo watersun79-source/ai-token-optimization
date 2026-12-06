@@ -177,5 +177,41 @@ class TestPipelineFlow(unittest.TestCase):
         self.assertEqual(again["log"][0]["mode"], "mock")  # 지난 live 제출을 재사용하지 않는다
 
 
+    def test_new_pipeline_inherits_previous_round_submissions(self):
+        """새 파이프라인은 앞 회차에 기록된 제출을 다시 쓰지 않는다.
+
+        2026-12-06 17:14 실측 사고 회귀 시험 — `pipeline start` 로 새 파이프라인을 열자
+        16:54 회차 Gemini·Pickle 제출이 그대로 2/4·3/4·4/4 를 채워 실제 작업 없이 마감했다.
+        """
+        from four_ai_hub import memory, pipeline as PL
+        for agent in pipeline.ORDER:
+            raw = submission(agent, key=f"old-{agent}")
+            raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+            service.submit_pipeline_turn(self.store, agent, raw, question="앞 회차")
+        prev = PL.PipelineStore(self.store.root).load()
+        self.assertEqual(prev["status"], "completed")
+
+        carried = service.carry_used(prev)
+        ids = {s["submission_id"] for s in prev["submissions"]}
+        self.assertEqual(set(carried) & ids, ids)  # 앞 회차 제출이 전부 '이미 씀'으로 넘어온다
+
+        started = PL.new_pipeline("새 과제", memory.canonical_sha(self.store.repo()),
+                                  "2026-12-06T17:07:34+09:00")
+        started["used"] = carried
+        PL.PipelineStore(self.store.root).save(started)
+        result = service.run_pipeline(self.store, question=None, allow_mock=True)
+        first = result["log"][0]
+        self.assertEqual(first["agent"], "chatgpt")
+        self.assertEqual(first["mode"], "mock")  # 앞 회차 live 제출 재사용 금지
+
+    def test_pipeline_start_cli_path_carries_used(self):
+        from four_ai_hub import memory, pipeline as PL
+        raw = submission("chatgpt", key="cli-one")
+        raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+        service.submit_pipeline_turn(self.store, "chatgpt", raw, question="씨앗")
+        prev = PL.PipelineStore(self.store.root).load()
+        self.assertEqual(service.carry_used(prev), [prev["submissions"][0]["submission_id"]])
+
+
 if __name__ == "__main__":
     unittest.main()

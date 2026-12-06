@@ -341,6 +341,22 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
     _merge_fleet(store, st)
     return st
 
+def carry_used(prev: dict | None) -> list[str]:
+    """새 파이프라인이 물려받을 '이미 쓴 제출' 목록 — 앞 회차의 used ∪ 앞 회차에 기록된 모든 제출.
+
+    2026-12-06 17:14 실측 사고: 새 파이프라인(p-17:07:34)이 16:54 회차의 Gemini·Pickle 제출을
+    그대로 채워 4/4 로 마감했다(합의·보상이 실제 작업 없이 부푼다). 원인은 `pipeline start` 로
+    만든 파이프라인이 앞 회차 `used` 만 물려받고, 앞 회차에 기록된 제출 id 는 몰랐던 것이다.
+    시각으로 자르면 시험 고정값(14:00)까지 늙은 것으로 보므로, 기록된 id 로 정확히 가른다.
+    """
+    used = list((prev or {}).get("used") or [])
+    for sub in (prev or {}).get("submissions") or []:
+        sid = (sub or {}).get("submission_id")
+        if sid and sid not in used:
+            used.append(sid)
+    return used
+
+
 def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
                          question: str | None = None) -> dict:
     """사람/AI 가 자기 차례에 한 번 제출한다. 차례가 아니면 거절한다."""
@@ -348,7 +364,10 @@ def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
     if p is None or p.get("status") == "completed":
+        prev_used = carry_used(p)
         p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        if prev_used:
+            p["used"] = prev_used
     want = P.expected_agent(p)
     if want != agent:
         raise ValueError(f"turn_order: expected={want} got={agent}")
@@ -403,7 +422,7 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
     if p is None or p.get("status") == "completed":
-        prev_used = list((p or {}).get("used") or [])
+        prev_used = carry_used(p)
         p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
         if prev_used:
             # 지난 회차에서 이미 쓴 제출은 새 파이프라인에 다시 넣지 않는다 — 한 제출이 여러 회차에
