@@ -55,6 +55,8 @@ class RelayAdapter:
         return base.load_keys(self.keys_path)
 
     def configured(self) -> bool:
+        if str(os.environ.get("FOURAI_RELAY_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+            return False  # 설치 검증 회차 등 — 중계 비용 · 호출 간격을 쓰지 않는다
         keys = self._keys()
         url = keys.get("FOURAI_RELAY_URL", "")
         agents = [a.strip() for a in (keys.get("FOURAI_RELAY_AGENTS") or ",".join(DEFAULT_AGENTS)).split(",")]

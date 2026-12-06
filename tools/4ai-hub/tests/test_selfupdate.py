@@ -122,6 +122,31 @@ class TestSelfUpdate(unittest.TestCase):
                                               encoding="utf-8")
         self.assertEqual(SU.source_dir(self.dst), self.src)
 
+    def test_build_info_tracks_install_against_repo_copy(self):
+        before = SU.build_info(self.dst, self.src)
+        self.assertEqual(len(before["build"]), 12)
+        self.assertFalse(before["in_sync"])
+        self.assertIsNone(before["last_selfupdate"])
+        out = SU.apply(self.src, self.dst, FILES, run=FakeRun(0, 0))
+        self.assertEqual(out["action"], "updated")
+        after = SU.build_info(self.dst, self.src)
+        self.assertNotEqual(after["build"], before["build"])
+        self.assertEqual(after["build"], after["source_build"])
+        self.assertTrue(after["in_sync"])
+        self.assertEqual((after["last_selfupdate"]["action"], after["last_selfupdate"]["changed"]),
+                         ("updated", 2))
+
+    def test_last_event_keeps_no_test_output(self):
+        SU.apply(self.src, self.dst, FILES, run=FakeRun(1))
+        ev = SU.build_info(self.dst, self.src)["last_selfupdate"]
+        self.assertEqual(set(ev), {"at", "action", "ok", "changed"})
+        self.assertEqual((ev["action"], ev["ok"]), ("rejected", False))
+
+    def test_build_info_without_repo_copy(self):
+        info = SU.build_info(self.dst, Path(self.tmp.name) / "없음")
+        self.assertIsNone(info["source_build"])
+        self.assertIsNone(info["in_sync"])
+
     def test_deploy_list_matches_repository(self):
         missing = [f for f in SU.DEPLOY_FILES if not (HUB / f).exists()]
         self.assertEqual(missing, [])
