@@ -62,6 +62,82 @@ class TestBridge(unittest.TestCase):
         self.assertIn("last_push", br.state_path.read_text(encoding="utf-8"))
         self.assertNotIn("token", br.state_path.read_text(encoding="utf-8"))
 
+    def _configure(self):
+        self.keys.write_text("FOURAI_BRIDGE_URL=https://hub.example\nFOURAI_ORACLE_TOKEN=t\n",
+                             encoding="utf-8")
+        calls = []
+
+        def fake(method, url, token, body=None, timeout=20):
+            calls.append((method, url.replace("https://hub.example", "")))
+            if url.endswith("/4ai/health"):
+                return 200, {"ok": True, "queued": self.queued}, ""
+            if "/4ai/inbox" in url:
+                return 200, {"ok": True, "items": [{"body": submission("gemini")}]}, ""
+            return self.post_status, ({"ok": True} if self.post_status == 200 else None), \
+                ("" if self.post_status == 200 else f"http_{self.post_status}")
+
+        self.queued, self.post_status = 0, 200
+        B._request = fake
+        return B.Bridge(self.store, keys_path=self.keys), calls
+
+    def test_pull_skips_ack_when_queue_empty(self):
+        """빈 큐에 ack 를 부르지 않는다 — Worker 는 빈 ack 에도 KV 를 1건 쓴다(2026-12-07 쓰기 한도 사고)."""
+        br, calls = self._configure()
+        out = br.pull()
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["skipped"], "empty")
+        self.assertEqual(calls, [("GET", "/4ai/health")])
+        self.queued = 2
+        out = br.pull()
+        self.assertEqual(out["added"], 1)
+        self.assertEqual(calls[-1], ("GET", "/4ai/inbox?ack=1&limit=50"))
+
+    def test_pull_falls_back_to_ack_when_queue_unknown(self):
+        br, calls = self._configure()
+        self.queued = None  # 옛 Worker · 읽기 실패 — 예전처럼 꺼낸다
+        out = br.pull()
+        self.assertEqual(out["added"], 1)
+        self.assertIn(("GET", "/4ai/inbox?ack=1&limit=50"), calls)
+
+    def test_publish_only_when_state_changes(self):
+        br, calls = self._configure()
+        st = {"round_id": "r1", "pipeline": {"progress": "0/4"}, "pipeline_at": "2026-12-07T06:00:00+09:00"}
+        self.assertTrue(br.publish(dict(st))["ok"])
+        st["pipeline_at"] = "2026-12-07T06:10:00+09:00"  # 시각만 바뀜 → 올리지 않는다
+        out = br.publish(dict(st))
+        self.assertEqual(out["skipped"], "unchanged")
+        st["pipeline"] = {"progress": "1/4"}  # 내용이 바뀜 → 올린다
+        self.assertNotIn("skipped", br.publish(dict(st)))
+        posts = [c for c in calls if c[0] == "POST"]
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(br.publish(dict(st), force=True)["ok"])  # 손으로 부르면 그대로 올린다
+        self.assertEqual(len([c for c in calls if c[0] == "POST"]), 3)
+
+    def test_publish_heartbeat_after_quiet_period(self):
+        br, calls = self._configure()
+        st = {"round_id": "r1", "pipeline_at": "a"}
+        br.publish(dict(st))
+        mark = br._read_mark()
+        mark["last_push_ok_at"] = "2026-01-01T00:00:00+00:00"  # 오래전
+        br.state_path.write_text(B.json.dumps(mark), encoding="utf-8")
+        self.assertNotIn("skipped", br.publish(dict(st, pipeline_at="b")))
+        self.assertEqual(len([c for c in calls if c[0] == "POST"]), 2)
+
+    def test_failed_publish_is_retried_next_run(self):
+        """Worker 가 1101 · 5xx 로 실패하면 지문을 남기지 않는다 — 다음 크론이 다시 올린다."""
+        br, calls = self._configure()
+        self.post_status = 500
+        st = {"round_id": "r2", "pipeline_at": "a"}
+        out = br.publish(dict(st))
+        self.assertFalse(out["ok"])
+        self.assertEqual(br._read_mark()["push_fail_streak"], 1)
+        self.assertFalse(br.publish(dict(st, pipeline_at="b"))["ok"])  # 건너뛰지 않고 다시 시도
+        self.assertEqual(br._read_mark()["push_fail_streak"], 2)
+        self.post_status = 200
+        self.assertTrue(br.publish(dict(st, pipeline_at="c"))["ok"])
+        self.assertEqual(br._read_mark()["push_fail_streak"], 0)
+        self.assertEqual(len([c for c in calls if c[0] == "POST"]), 3)
+
     def test_pull_http_error_recorded(self):
         self.keys.write_text("FOURAI_BRIDGE_URL=https://hub.example\nFOURAI_ORACLE_TOKEN=t\n",
                              encoding="utf-8")

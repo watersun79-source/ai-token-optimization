@@ -137,6 +137,18 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _auto_selfupdate() -> dict:
+    """10분 크론(round · mirror)마다 — 설치본이 저장소 사본과 다르면 selfupdate 를 백그라운드로 띄운다.
+
+    교체는 시험 통과 시에만 하고 serve 를 다시 띄운다(four_ai_hub.selfupdate.auto_spawn). 회차를 막지 않는다.
+    """
+    try:
+        from four_ai_hub import selfupdate as SU
+        return SU.auto_spawn(HERE)
+    except Exception as exc:  # noqa: BLE001 - 자동 업데이트 실패가 회차를 막지 않는다
+        return {"action": "error", "error": type(exc).__name__}
+
+
 def cmd_round(args) -> int:
     root = root_dir(args)
     store = HubStore(root)
@@ -152,6 +164,7 @@ def cmd_round(args) -> int:
     pushed = None
     if args.bridge and bridge.configured():
         pushed = bridge.publish(result.get("state"))
+    auto = _auto_selfupdate()
     if args.quiet:
         rec = result.get("record") or {}
         pl = result.get("pipeline") or {}
@@ -162,7 +175,9 @@ def cmd_round(args) -> int:
                           "turn": pl.get("current"),
                           "complete": result.get("complete", True),
                           "pulled": (pulled or {}).get("added"),
-                          "pushed": (pushed or {}).get("ok")}, ensure_ascii=False))
+                          "pushed": (pushed or {}).get("ok"),
+                          "push_skipped": (pushed or {}).get("skipped"),
+                          "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
         return 0
@@ -245,7 +260,7 @@ def cmd_pull(args) -> int:
 
 def cmd_push(args) -> int:
     store = HubStore(root_dir(args))
-    _print(B.Bridge(store).publish())
+    _print(B.Bridge(store).publish(force=True))  # 손으로 부를 때는 바뀐 것이 없어도 올린다
     return 0
 
 
@@ -273,8 +288,9 @@ def cmd_mirror(args) -> int:
     import urllib.request
     store = HubStore(root_dir(args))
     br = B.Bridge(store)
+    auto = _auto_selfupdate()  # Worker 읽기가 실패해도 설치본 갱신은 한다
     if not br.url:
-        print(json.dumps({"ok": False, "error": "no_bridge_url"}))
+        print(json.dumps({"ok": False, "error": "no_bridge_url", "selfupdate": auto.get("action")}))
         return 1
     try:
         req = urllib.request.Request(f"{br.url}/4ai/state",
@@ -282,10 +298,10 @@ def cmd_mirror(args) -> int:
         with urllib.request.urlopen(req, timeout=20) as resp:
             state = json.loads(resp.read().decode("utf-8", "replace"))
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": type(exc).__name__}))
+        print(json.dumps({"ok": False, "error": type(exc).__name__, "selfupdate": auto.get("action")}))
         return 0
     if not isinstance(state, dict) or not state.get("round_id"):
-        print(json.dumps({"ok": False, "error": "no_state"}))
+        print(json.dumps({"ok": False, "error": "no_state", "selfupdate": auto.get("action")}))
         return 0
     before = store.state().get("state_sha16")
     store.write_state(state)
@@ -294,7 +310,8 @@ def cmd_mirror(args) -> int:
     (store.root / "4ai-join-guide.md").write_text(text, encoding="utf-8")
     after = state.get("state_sha16")
     print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
-                      "reward": state.get("rl_4ai_reward"), "changed": before != after}, ensure_ascii=False))
+                      "reward": state.get("rl_4ai_reward"), "changed": before != after,
+                      "selfupdate": auto.get("action")}, ensure_ascii=False))
     return 0
 
 

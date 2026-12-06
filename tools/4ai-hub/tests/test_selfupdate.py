@@ -153,6 +153,95 @@ class TestSelfUpdate(unittest.TestCase):
         self.assertEqual(len(SU.DEPLOY_FILES), len(set(SU.DEPLOY_FILES)))
 
 
+class FakeSpawn:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def __call__(self, cmd, **kw):
+        if self.fail:
+            raise OSError("no fork")
+        self.calls.append({"cmd": cmd, **kw})
+        return SimpleNamespace(pid=4242)
+
+
+class TestAutoSpawn(unittest.TestCase):
+    """10분 크론(round · mirror)이 설치본을 저장소 사본에 맞춘다 — 2026-12-07 '동기화 ≠ 배포' 회귀."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.src, self.dst = base / "repo" / "tools" / "4ai-hub", base / "4ai-hub"
+        for root in (self.src, self.dst):
+            for rel in SU.DEPLOY_FILES:
+                write(root, rel, f"{rel} v1\n")
+        write(self.dst, "config.json", '{"repo": "%s"}' % (base / "repo"))
+        self.env = {}  # helpers 의 FOURAI_SELFUPDATE=0 대신 켠 상태로 시험
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def spawn(self, **kw):
+        sp = kw.pop("spawn", None) or FakeSpawn()
+        return SU.auto_spawn(self.dst, spawn=sp, environ=kw.pop("environ", self.env), **kw), sp
+
+    def test_none_when_in_sync(self):
+        out, sp = self.spawn()
+        self.assertEqual(out["action"], "none")
+        self.assertEqual(sp.calls, [])
+
+    def test_started_when_repo_copy_is_newer(self):
+        write(self.src, "four_ai_hub/service.py", "service v2 (PR #40)\n")
+        out, sp = self.spawn()
+        self.assertEqual(out["action"], "started")
+        self.assertEqual(out["changed"], 1)
+        self.assertNotEqual(out["build"], out["source_build"])
+        cmd = sp.calls[0]["cmd"]
+        tail = cmd[cmd.index("selfupdate"):]
+        self.assertEqual(tail, ["selfupdate", "--source", str(self.src), "--target", str(self.dst), "--restart-serve"])
+        self.assertEqual(cmd[cmd.index("selfupdate") - 1], str(self.src / "4ai.py"))  # 새 코드의 selfupdate 로
+        self.assertTrue(sp.calls[0]["start_new_session"])
+        self.assertEqual(sp.calls[0]["cwd"], str(self.dst))
+
+    def test_cooldown_then_retry_after_an_hour(self):
+        from datetime import datetime, timedelta, timezone
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        t0 = datetime(2026, 12, 7, 6, 45, tzinfo=timezone.utc)
+        self.assertEqual(self.spawn(now=t0)[0]["action"], "started")
+        out, sp = self.spawn(now=t0 + timedelta(minutes=10))
+        self.assertEqual(out["action"], "cooldown")  # 시험이 실패해도 10분마다 되풀이하지 않는다
+        self.assertEqual(sp.calls, [])
+        self.assertEqual(self.spawn(now=t0 + timedelta(minutes=61))[0]["action"], "started")
+        write(self.src, "four_ai_hub/pipeline.py", "pipeline v3\n")  # 새 병합이면 바로
+        self.assertEqual(self.spawn(now=t0 + timedelta(minutes=62))[0]["action"], "started")
+
+    def test_busy_while_selfupdate_runs(self):
+        import fcntl
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        (self.dst / ".selfupdate").mkdir()
+        with open(self.dst / ".selfupdate" / "lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            out, sp = self.spawn()
+        self.assertEqual(out["action"], "busy")
+        self.assertEqual(sp.calls, [])
+
+    def test_switches_and_guards(self):
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        self.assertEqual(self.spawn(environ={"FOURAI_SELFUPDATE": "0"})[0]["action"], "disabled")
+        (self.dst / "NO_SELFUPDATE").write_text("", encoding="utf-8")
+        self.assertEqual(self.spawn()[0]["action"], "disabled")
+        (self.dst / "NO_SELFUPDATE").unlink()
+        self.assertEqual(self.spawn(spawn=FakeSpawn(fail=True))[0]["action"], "spawn_failed")
+        (self.dst / "config.json").unlink()  # 저장소 사본에서 돌린 round 는 건드리지 않는다
+        self.assertEqual(self.spawn()[0]["action"], "not_installed")
+
+    def test_round_cli_reports_selfupdate_without_spawning_in_tests(self):
+        import subprocess
+        res = subprocess.run([sys.executable, "-B", str(HUB / "4ai.py"), "--root", str(Path(self.tmp.name) / "hubroot"),
+                              "mirror"], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "FOURAI_SELFUPDATE": "0"})
+        self.assertIn('"selfupdate"', res.stdout)
+
+
 class TestRestartServe(unittest.TestCase):
     """교체 뒤 상주 로컬 서버를 새 코드로 — ensure-serve.sh 가 있을 때만, STOPPED 면 손대지 않는다."""
 
