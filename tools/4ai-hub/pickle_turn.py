@@ -171,7 +171,8 @@ def queued_pickle(store: HubStore, p: dict) -> dict | None:
     used = {s.get("submission_id") for s in (p.get("submissions") or [])}
     used |= set(p.get("used") or [])
     rows = [sub for sub in store.latest_round_submissions(max_age_h=INBOX_MAX_AGE_H, limit=INBOX_LIMIT)
-            if sub.get("agent") == "pickle" and sub.get("submission_id") not in used]
+            if sub.get("agent") == "pickle" and sub.get("submission_id") not in used
+            and sub.get("mode") != "mock"]  # mock 은 합의·보상에 안 세지므로 사람 제출로 치지 않는다
     return rows[-1] if rows else None
 
 
