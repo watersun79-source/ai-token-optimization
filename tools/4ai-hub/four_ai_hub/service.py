@@ -18,8 +18,35 @@ from . import consensus as C
 from . import memory
 from . import pipeline as P
 from . import reward as R
-from .schema import AGENTS, now_iso, parse_iso, sha256_hex, validate_submission
+from .schema import AGENTS, KST, now_iso, parse_iso, sha256_hex, validate_submission
 from .store import HubStore
+
+# 차례 시한(분). 한 AI 가 이만큼 안 내면 그 차례만 skipped 로 닫고 다음 AI 가 잇는다.
+# 2026-12-06 17:34 이후 ChatGPT 차례에서 4시간 넘게 0/4 로 멈춘 실측이 근거다.
+# 0 이면 끈다(예전처럼 무한정 기다림). 키 파일 또는 환경변수 FOURAI_TURN_TIMEOUT_MIN.
+DEFAULT_TURN_TIMEOUT_MIN = 30.0
+
+
+def turn_timeout_s(keys_path=None) -> float:
+    raw = os.environ.get("FOURAI_TURN_TIMEOUT_MIN")
+    if raw is None:
+        hub_dir = Path(__file__).resolve().parents[1]
+        if str(hub_dir) not in sys.path:
+            sys.path.insert(0, str(hub_dir))
+        from adapters import base
+        raw = base.load_keys(keys_path).get("FOURAI_TURN_TIMEOUT_MIN")
+    try:
+        minutes = float(raw) if raw not in (None, "") else DEFAULT_TURN_TIMEOUT_MIN
+    except ValueError:
+        minutes = DEFAULT_TURN_TIMEOUT_MIN
+    return max(0.0, minutes) * 60.0
+
+
+def _now_pair(now: datetime | None) -> tuple[datetime, str]:
+    dt = now or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=KST)
+    return dt, dt.astimezone(KST).isoformat(timespec="seconds")
 
 DEFAULT_QUESTIONS = [
     "이번 회차 공용 기억에서 확정할 것과 미검증으로 남길 것은 무엇인가",
@@ -35,12 +62,17 @@ def _adapters(keys_path=None, root=None):
     if str(hub_dir) not in sys.path:
         sys.path.insert(0, str(hub_dir))
     from adapters import (anthropic_adapter, gemini_adapter, openai_adapter,
-                          pickle_adapter)
+                          pickle_adapter, relay_adapter)
+
+    def slot(native, name):
+        # 직접 API 키가 없으면 중계(FOURAI_RELAY_URL)로 같은 프롬프트를 보내 실제 답을 받는다.
+        return relay_adapter.Preferred(native, relay_adapter.RelayAdapter(name, keys_path))
+
     return {
         "pickle": pickle_adapter.PickleAdapter(root or hub_dir),
-        "chatgpt": openai_adapter.OpenAIAdapter(keys_path),
-        "gemini": gemini_adapter.GeminiAdapter(keys_path),
-        "claude": anthropic_adapter.AnthropicAdapter(keys_path),
+        "chatgpt": slot(openai_adapter.OpenAIAdapter(keys_path), "chatgpt"),
+        "gemini": slot(gemini_adapter.GeminiAdapter(keys_path), "gemini"),
+        "claude": slot(anthropic_adapter.AnthropicAdapter(keys_path), "claude"),
         "mocks": {
             "chatgpt": openai_adapter.mock_proposal,
             "gemini": gemini_adapter.mock_proposal,
@@ -352,6 +384,10 @@ def seed_used(store: HubStore, prev: dict | None, created_at: str) -> list[str]:
     used = carry_used(prev)
     made = parse_iso(created_at)
     prev_at = parse_iso(str((prev or {}).get("created_at") or ""))
+    # 앞 회차에서 시한을 넘겨 건너뛴 AI 가 그 회차가 끝나기 전에 늦게 낸 제출은 앞 회차 질문에 대한
+    # 답이다 — 새 회차(다른 질문)의 차례를 채우지 않게 이미 쓴 것으로 둔다.
+    skipped = set(P.skipped_agents(prev))
+    prev_done = parse_iso(str((prev or {}).get("completed_at") or ""))
     for sub in store.latest_round_submissions(max_age_h=24, limit=200):
         sid = sub.get("submission_id")
         if not sid or sid in used:
@@ -359,8 +395,10 @@ def seed_used(store: HubStore, prev: dict | None, created_at: str) -> list[str]:
         when = parse_iso(str(sub.get("created_at") or ""))
         older_than_prev = prev_at is not None and (when is None or when < prev_at)
         older_than_now = made is not None and (when is None or when < made)
+        late_for_skipped = (sub.get("agent") in skipped and prev_done is not None
+                            and (when is None or when <= prev_done))
         # 앞 회차가 있으면 '앞 회차 시작 전' 항목이 곧 더 오래된 회차 것이다.
-        if older_than_prev or (prev_at is None and not older_than_now):
+        if older_than_prev or late_for_skipped or (prev_at is None and not older_than_now):
             used.append(sid)
     return used
 
@@ -382,17 +420,29 @@ def carry_used(prev: dict | None) -> list[str]:
 
 
 def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
-                         question: str | None = None) -> dict:
-    """사람/AI 가 자기 차례에 한 번 제출한다. 차례가 아니면 거절한다."""
+                         question: str | None = None, now: datetime | None = None) -> dict:
+    """사람/AI 가 자기 차례에 한 번 제출한다. 차례가 아니면 거절한다.
+
+    단, 앞 차례가 시한을 넘겨 멈춰 있으면 그 차례를 skipped 로 닫고 뒤 AI 의 제출을 받는다 —
+    준비된 AI 가 다음 크론(최대 10분)을 기다리지 않고 바로 이어간다.
+    """
     ps = P.PipelineStore(store.root)
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
+    now_dt, now_s = _now_pair(now)
     if p is None or p.get("status") == "completed":
         fresh = P.new_pipeline(question or _next_question(store), canonical, now_iso())
         prev_used = seed_used(store, p, fresh["created_at"])
         p = fresh
         if prev_used:
             p["used"] = prev_used
+    want = P.expected_agent(p)
+    if (want != agent and agent in P.ORDER and want in P.ORDER
+            and P.ORDER.index(agent) > P.ORDER.index(want)):
+        timeout_s = turn_timeout_s(keys_path)
+        while want != agent and P.overdue(p, now_dt, timeout_s):
+            P.skip_turn(p, want, now_s, reason=f"overdue>{int(timeout_s // 60)}m;next_ready={agent}")
+            want = P.expected_agent(p)
     want = P.expected_agent(p)
     if want != agent:
         raise ValueError(f"turn_order: expected={want} got={agent}")
@@ -441,11 +491,17 @@ def pipeline_status(store: HubStore) -> dict:
 
 
 def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool = True,
-                 bridge_ok: bool | None = None, keys_path=None, source: str = "cli") -> dict:
-    """차례대로 생성·이어받기·기록. 실제 AI 제출이 큐에 있으면 그것을 먼저 쓴다."""
+                 bridge_ok: bool | None = None, keys_path=None, source: str = "cli",
+                 now: datetime | None = None) -> dict:
+    """차례대로 생성·이어받기·기록. 실제 AI 제출이 큐에 있으면 그것을 먼저 쓴다.
+
+    지금 차례 AI 가 없고(키·제출 없음) 시한을 넘겼으면 그 차례를 skipped 로 닫고 다음으로 간다.
+    """
     ps = P.PipelineStore(store.root)
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
+    now_dt, now_s = _now_pair(now)
+    timeout_s = turn_timeout_s(keys_path)
     if p is None or p.get("status") == "completed":
         fresh = P.new_pipeline(question or _next_question(store), canonical, now_iso())
         prev_used = seed_used(store, p, fresh["created_at"])
@@ -479,15 +535,23 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                                                    snippets, handoff, allow_mock)
             except Exception as exc:  # noqa: BLE001
                 proposal, mode = None, f"error:{type(exc).__name__}"
+            stalled = None
             if not proposal:
-                log.append({"agent": agent, "status": "waiting", "mode": mode})
-                break
-            if proposal.get("error"):
-                log.append({"agent": agent, "status": "error", "error": proposal["error"]})
-                break
-            sub, errors, _blocked = _submission_from(proposal, canonical)
-            if sub is None:
-                log.append({"agent": agent, "status": "invalid", "errors": errors})
+                stalled = {"agent": agent, "status": "waiting", "mode": mode}
+            elif proposal.get("error"):
+                stalled = {"agent": agent, "status": "error", "error": proposal["error"]}
+            else:
+                sub, errors, _blocked = _submission_from(proposal, canonical)
+                if sub is None:
+                    stalled = {"agent": agent, "status": "invalid", "errors": errors}
+            if stalled:
+                if P.overdue(p, now_dt, timeout_s):
+                    reason = f"overdue>{int(timeout_s // 60)}m;{stalled['status']}"
+                    P.skip_turn(p, agent, now_s, reason=reason)
+                    log.append({"agent": agent, "status": "skipped", "mode": "timeout",
+                                "reason": reason})
+                    continue
+                log.append(stalled)
                 break
         real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
         interim = C.build_consensus(real + ([sub] if sub.get("mode") in ("live", "local") else []))

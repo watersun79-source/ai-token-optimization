@@ -7,15 +7,24 @@
 
 상태 기계
   waiting → submitted(턴 기록) → handed_off
+  waiting → skipped(차례 시한 초과 — 제출 없이 다음 AI 로 넘김)
   · 차례가 아닌 AI 의 제출은 거절한다(순서 보장).
   · 중간에 끊기면 `pipeline.json` 이 남아 다음 회차에 그 차례부터 이어간다.
+  · 한 AI 가 시한 안에 내지 않으면 그 차례만 skipped 로 남기고 다음 AI 가 이어받는다.
+    skipped 는 제출이 아니므로 합의·보상·기억 승격에 세지 않는다(quorum 이 그만큼 줄어든다).
 """
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
+from .schema import parse_iso
 from .store import _atomic_write
+
+# 차례를 건너뛸 수 있는 슬롯. 피클은 공용 기억과 대조해 최종 합의를 확정하는 마지막 차례라
+# 건너뛰면 회차가 검증 없이 닫힌다 — 피클 차례는 시한이 지나도 기다린다.
+SKIPPABLE = ("chatgpt", "claude", "gemini")
 
 ORDER = ("chatgpt", "claude", "gemini", "pickle")
 ROLES = {
@@ -138,6 +147,51 @@ def record_turn(pipeline: dict, agent: str, submission: dict, mode: str,
         pipeline["status"] = "completed"
         pipeline["completed_at"] = submission.get("created_at")
     return pipeline
+
+
+def waiting_since(pipeline: dict) -> datetime | None:
+    """지금 차례가 기다리기 시작한 시각 — 앞 차례가 끝난 시각, 첫 차례면 파이프라인을 연 시각."""
+    since = parse_iso(str(pipeline.get("created_at") or ""))
+    for turn in pipeline.get("turns", []):
+        if turn["status"] == "waiting":
+            break
+        done = parse_iso(str(turn.get("completed_at") or ""))
+        if done is not None and (since is None or done > since):
+            since = done
+    return since
+
+
+def overdue(pipeline: dict, now: datetime, timeout_s: float) -> bool:
+    """지금 차례가 시한(timeout_s)을 넘겼고 건너뛸 수 있는 슬롯이면 True. timeout_s<=0 이면 끈다."""
+    agent = expected_agent(pipeline)
+    if timeout_s <= 0 or agent not in SKIPPABLE:
+        return False
+    since = waiting_since(pipeline)
+    return since is not None and (now - since).total_seconds() >= timeout_s
+
+
+def skip_turn(pipeline: dict, agent: str, at: str, reason: str) -> dict:
+    """시한을 넘긴 차례를 제출 없이 닫는다. 다음 AI 는 실제 제출만으로 만든 handoff 를 받는다."""
+    want = expected_agent(pipeline)
+    if want != agent:
+        raise ValueError(f"turn_order: expected={want} got={agent}")
+    if agent not in SKIPPABLE:
+        raise ValueError(f"not_skippable: {agent}")
+    turn = turn_for(pipeline, agent)
+    turn["status"] = "skipped"
+    turn["mode"] = "timeout"
+    turn["submission_id"] = None
+    turn["completed_at"] = at
+    turn["skip_reason"] = reason
+    turn["handoff_out"] = None
+    if expected_agent(pipeline) is None:
+        pipeline["status"] = "completed"
+        pipeline["completed_at"] = at
+    return pipeline
+
+
+def skipped_agents(pipeline: dict | None) -> list[str]:
+    return [t["agent"] for t in (pipeline or {}).get("turns", []) if t.get("status") == "skipped"]
 
 
 def summary(pipeline: dict | None) -> dict | None:

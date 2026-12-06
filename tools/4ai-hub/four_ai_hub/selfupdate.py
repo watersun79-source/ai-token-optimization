@@ -1,0 +1,192 @@
+# -*- coding: utf-8 -*-
+"""자동 업데이트 — 오라클이 동기화한 저장소 사본에서 허브 파일을 받아, 시험을 통과할 때만 바꾼다.
+
+  python3 ~/4ai-hub/4ai.py selfupdate            # 바뀐 파일이 있으면 시험 → 교체 → 확인 → 실패 시 되돌림
+  python3 ~/4ai-hub/4ai.py selfupdate --dry-run  # 무엇이 바뀔지만 본다
+
+흐름
+  1. 원본 = config.json 의 repo(오라클 크론이 main 으로 맞추는 저장소 사본) 아래 tools/4ai-hub
+  2. DEPLOY_FILES 중 sha256 이 다른 파일만 고른다. 없으면 끝(action=none).
+  3. 지금 파일 + 바뀐 파일로 임시 트리를 만들고 그 안에서 허브 단위 시험을 돌린다.
+     시험은 빈 키 파일로 돌린다 — 실제 모델·중계를 부르지 않는다.
+     실패하면 아무것도 바꾸지 않는다(action=rejected).
+  4. 바뀔 파일을 .selfupdate/backup 에 떠 두고 파일마다 원자적으로 바꾼다.
+  5. 바꾼 뒤 가져오기 확인(import)이 실패하면 백업으로 되돌린다(action=rolled_back).
+
+경계: 키 파일·config.json·크론·상태 파일(state·pipeline·inbox)은 건드리지 않는다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+# 오라클 ~/4ai-hub 에 놓이는 파일(설치 스크립트 deploy/install_oracle.py 도 이 목록을 쓴다).
+DEPLOY_FILES = [
+    "4ai.py", "README.md", "BRIDGE_SPEC.md",
+    "four_ai_hub/__init__.py", "four_ai_hub/schema.py", "four_ai_hub/consensus.py",
+    "four_ai_hub/reward.py", "four_ai_hub/store.py", "four_ai_hub/service.py",
+    "four_ai_hub/server.py", "four_ai_hub/bridge.py", "four_ai_hub/guide.py",
+    "four_ai_hub/memory.py", "four_ai_hub/pipeline.py", "four_ai_hub/selfupdate.py",
+    "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
+    "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
+    "adapters/relay_adapter.py",
+    "tests/helpers.py", "tests/test_schema.py", "tests/test_consensus.py", "tests/test_reward.py",
+    "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
+    "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
+    "tests/test_realtime.py", "tests/test_selfupdate.py",
+]
+
+SMOKE = "import four_ai_hub.service, four_ai_hub.pipeline, four_ai_hub.bridge, four_ai_hub.selfupdate"
+
+
+def _sha(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def plan(source: Path, target: Path, files=None) -> dict:
+    files = list(files or DEPLOY_FILES)
+    missing = [f for f in files if _sha(source / f) is None]
+    changed = [f for f in files if f not in missing and _sha(source / f) != _sha(target / f)]
+    return {"changed": changed, "missing_source": missing}
+
+
+def _copy_atomic(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".su-", dir=str(dst.parent))
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp)
+        shutil.copymode(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _hermetic_env(workdir: Path) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FOURAI_")}
+    empty = workdir / "empty-keys.env"
+    empty.write_text("", encoding="utf-8")
+    env["FOURAI_KEYS"] = str(empty)
+    env["FOURAI_RELAY_STATE"] = str(workdir / "relay-state.json")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _tail(text: str, n: int = 600) -> str:
+    return (text or "")[-n:]
+
+
+def _log(target: Path, record: dict) -> None:
+    record = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **record}
+    try:
+        with open(target / "selfupdate.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def apply(source: Path, target: Path, files=None, python: str = sys.executable,
+          test_timeout: int = 300, dry_run: bool = False, run=subprocess.run) -> dict:
+    source, target = Path(source), Path(target)
+    files = list(files or DEPLOY_FILES)
+    if not (source / "4ai.py").exists():
+        return {"ok": False, "action": "no_source", "source": str(source)}
+    work = target / ".selfupdate"
+    work.mkdir(parents=True, exist_ok=True)
+    lock = open(work / "lock", "w")
+    try:
+        try:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:  # pragma: no cover - 오라클은 리눅스
+            pass
+        except OSError:
+            return {"ok": True, "action": "busy"}
+
+        p = plan(source, target, files)
+        if p["missing_source"]:
+            out = {"ok": False, "action": "no_source", "missing": p["missing_source"][:5]}
+            _log(target, out)
+            return out
+        if not p["changed"]:
+            return {"ok": True, "action": "none"}
+        if dry_run:
+            return {"ok": True, "action": "would_update", "changed": p["changed"]}
+
+        # 3) 임시 트리에서 시험
+        staging = work / "staging"
+        shutil.rmtree(staging, ignore_errors=True)
+        for f in files:
+            src = source / f if f in p["changed"] else target / f
+            if src.exists():
+                (staging / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, staging / f)
+        env = _hermetic_env(work)
+        try:
+            res = run([python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+                      cwd=str(staging), env=env, capture_output=True, text=True, timeout=test_timeout)
+            passed, detail = res.returncode == 0, _tail(res.stderr)
+        except subprocess.TimeoutExpired:
+            passed, detail = False, "test_timeout"
+        if not passed:
+            out = {"ok": False, "action": "rejected", "changed": p["changed"], "tests": detail}
+            _log(target, out)
+            return out
+
+        # 4) 백업 후 교체
+        backup = work / "backup"
+        shutil.rmtree(backup, ignore_errors=True)
+        absent = []
+        for f in p["changed"]:
+            if (target / f).exists():
+                (backup / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target / f, backup / f)
+            else:
+                absent.append(f)
+        for f in p["changed"]:
+            _copy_atomic(source / f, target / f)
+
+        # 5) 확인 — 실패하면 되돌린다
+        try:
+            smoke = run([python, "-c", SMOKE], cwd=str(target), env=env,
+                        capture_output=True, text=True, timeout=60)
+            smoke_ok, smoke_detail = smoke.returncode == 0, _tail(smoke.stderr, 300)
+        except subprocess.TimeoutExpired:
+            smoke_ok, smoke_detail = False, "smoke_timeout"
+        if not smoke_ok:
+            for f in p["changed"]:
+                if f in absent:
+                    (target / f).unlink(missing_ok=True)
+                elif (backup / f).exists():
+                    _copy_atomic(backup / f, target / f)
+            out = {"ok": False, "action": "rolled_back", "changed": p["changed"], "smoke": smoke_detail}
+            _log(target, out)
+            return out
+        shutil.rmtree(staging, ignore_errors=True)
+        out = {"ok": True, "action": "updated", "changed": p["changed"]}
+        _log(target, out)
+        return out
+    finally:
+        lock.close()
+
+
+def source_dir(hub_root: Path) -> Path:
+    """config.json 의 repo(저장소 사본) 아래 tools/4ai-hub. 설정이 없으면 기본 경로."""
+    repo = ""
+    try:
+        repo = json.loads((hub_root / "config.json").read_text(encoding="utf-8")).get("repo") or ""
+    except (OSError, ValueError):
+        pass
+    repo = repo or os.environ.get("FOURAI_REPO") or "~/pickle-memory/repo"
+    return Path(repo).expanduser() / "tools" / "4ai-hub"
