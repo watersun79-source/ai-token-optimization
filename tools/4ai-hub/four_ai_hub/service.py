@@ -119,11 +119,13 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
             raw_submissions.append(sub)
 
         if extra_submissions:
+            seen = {s["submission_id"] for s in raw_submissions}
             for item in extra_submissions:
                 sub, errs, _blocked = _submission_from(item, canonical)
-                if sub:
+                if sub and sub["submission_id"] not in seen:
                     raw_submissions.append(sub)
-                else:
+                    seen.add(sub["submission_id"])
+                elif sub is None:
                     errors += 1
 
         real = [s for s in raw_submissions if s.get("mode") in ("live", "local")]

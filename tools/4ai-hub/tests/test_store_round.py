@@ -127,6 +127,22 @@ class TestRound(unittest.TestCase):
         self.assertTrue(view["round_id"])
         self.assertIn("how_to_submit", view)
 
+    def test_extra_submissions_deduped_against_inbox(self):
+        from four_ai_hub import memory
+        from four_ai_hub.schema import validate_submission
+        sha = memory.canonical_sha(self.store.repo())
+        subs = []
+        for agent in ("chatgpt", "gemini"):
+            raw = submission(agent, key="k.dup", canonical=sha)
+            raw["mode"] = "live"
+            sub, errors, _ = validate_submission(raw)
+            self.assertEqual(errors, [])
+            subs.append(sub)
+        self.store.add_submissions(subs)
+        result = service.run_round(self.store, extra_submissions=subs, collect_adapters=False)
+        self.assertEqual(result["state"]["quorum"], "2/4")
+        self.assertEqual(result["state"]["reward"]["components"]["consensus"], 0.875)
+
     def test_fleet_status_merge_preserves_other_sections(self):
         fleet_dir = Path(self.tmp.name) / "pickle-memory"
         fleet_dir.mkdir(parents=True, exist_ok=True)
