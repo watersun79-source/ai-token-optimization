@@ -242,6 +242,80 @@ def build_info(target: Path, source: Path | None = None) -> dict:
     }
 
 
+_OFF = ("0", "off", "no", "false")
+AUTO_COOLDOWN_S = 60 * 60  # 같은 원본 지문으로는 1시간에 한 번만 시도(시험 실패가 10분마다 되풀이되지 않게)
+
+
+def auto_spawn(target: Path, source: Path | None = None, spawn=None, environ=None,
+               now: datetime | None = None) -> dict:
+    """설치본이 저장소 사본과 다르면 `selfupdate --restart-serve` 를 분리된 백그라운드로 띄운다.
+
+    10분 크론(`round` · `mirror`)이 부른다. 2026-12-07 06:38 KST 실측: 저장소 사본은 `e45ab37`
+    (PR #40)인데 설치본은 그 전 빌드였다 — 동기화 스크립트는 selfupdate 를 부르지 않아 '동기화 ≠ 배포'.
+    교체는 여전히 `apply`(임시 트리 시험 → 원자적 교체 → import 확인 → 실패 시 되돌림)가 맡는다.
+    끄기: FOURAI_SELFUPDATE=0, 또는 설치본에 STOPPED · NO_SELFUPDATE 파일.
+    """
+    target = Path(target)
+    env = os.environ if environ is None else environ
+    if not ((target / "4ai.py").is_file() and (target / "config.json").is_file()):
+        return {"action": "not_installed"}
+    if (str(env.get("FOURAI_SELFUPDATE", "1")).strip().lower() in _OFF
+            or (target / "STOPPED").exists() or (target / "NO_SELFUPDATE").exists()):
+        return {"action": "disabled"}
+    source = Path(source) if source else source_dir(target)
+    if not (source / "4ai.py").is_file():
+        return {"action": "no_source"}
+    p = plan(source, target)
+    info = {"build": build_id(target), "source_build": build_id(source), "changed": len(p["changed"])}
+    if p["missing_source"]:
+        return {"action": "no_source", **info}
+    if not p["changed"]:
+        return {"action": "none", **info}
+
+    work = target / ".selfupdate"
+    work.mkdir(parents=True, exist_ok=True)
+    try:  # 이미 selfupdate 가 돌고 있으면 또 띄우지 않는다(apply 가 같은 잠금을 잡는다)
+        import fcntl
+        with open(work / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    except ImportError:  # pragma: no cover - 오라클은 리눅스
+        pass
+    except OSError:
+        return {"action": "busy", **info}
+
+    now = now or datetime.now(timezone.utc)
+    mark_path = work / "auto.json"
+    try:
+        mark = json.loads(mark_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        mark = {}
+    last = mark.get("at")
+    try:
+        age = (now - datetime.fromisoformat(last)).total_seconds() if last else None
+    except (TypeError, ValueError):
+        age = None
+    if mark.get("source_build") == info["source_build"] and age is not None and 0 <= age < AUTO_COOLDOWN_S:
+        return {"action": "cooldown", "retry_in_s": int(AUTO_COOLDOWN_S - age), **info}
+
+    cmd = [sys.executable, "-B", str(source / "4ai.py"), "selfupdate",
+           "--source", str(source), "--target", str(target), "--restart-serve"]
+    if shutil.which("timeout"):
+        cmd = ["timeout", "900"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    spawn = spawn or subprocess.Popen
+    try:
+        with open(target / "selfupdate.log", "a", encoding="utf-8") as log:
+            spawn(cmd, cwd=str(target), stdin=subprocess.DEVNULL, stdout=log,
+                  stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return {"action": "spawn_failed", "error": type(exc).__name__, **info}
+    mark_path.write_text(json.dumps({"source_build": info["source_build"],
+                                     "at": now.isoformat(timespec="seconds")}) + "\n", encoding="utf-8")
+    return {"action": "started", **info}
+
+
 def source_dir(hub_root: Path) -> Path:
     """config.json 의 repo(저장소 사본) 아래 tools/4ai-hub. 설정이 없으면 기본 경로."""
     repo = ""
