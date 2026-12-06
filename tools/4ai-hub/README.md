@@ -52,6 +52,12 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 
 중계 흐름 계약: 요청 `{agent, role, question, canonical_sha, instruction}` → 응답 `{"claims":[…], "next_actions":[…]}` 또는 `{"error": "…"}`.
 
+| 무엇 | 어떻게 | 설정 |
+|---|---|---|
+| 차례마다 저장 | 파이프라인은 차례 하나를 기록하거나 건너뛸 때마다 `pipeline.json` 을 바로 저장한다. 1호기 회차 크론 `timeout 300` 이 다음 차례의 느린 중계 호출 중에 회차를 끊어도 이미 받은 답은 남는다. | 없음 |
+| 배포 확인 | 게시 상태(`state.json` → Worker `/4ai/state`)의 `hub` 절 = `build`(설치본 지문 12자리) · `source_build`(저장소 사본 지문) · `in_sync` · `last_selfupdate`(`at` · `action` · `ok` · `changed` 개수). SSH 없이 `get_4ai_state(include_full_state=true)` 로 배포와 자동 업데이트를 확인한다. 경로 · 시험 출력은 싣지 않는다. | 없음 |
+| 중계 끄기 | 환경변수 `FOURAI_RELAY_OFF=1` 이면 중계를 부르지 않는다. 설치 검증 회차(`install_oracle.py` verify)가 이것으로 중계 비용 · 호출 간격을 쓰지 않는다. | 환경변수만 |
+
 ## 4/4 즉시 완주 (3/4 에서 10분 멈추지 않기)
 
 `gemini_worker.py` 가 gemini 턴을 기록한 직후 같은 자리에서 `pickle_turn.advance()` 를 부른다.

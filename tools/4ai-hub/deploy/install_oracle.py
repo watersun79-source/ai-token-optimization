@@ -207,11 +207,14 @@ def deploy_cron(c: paramiko.SSHClient, tag: str) -> str:
     cron = HOSTS[tag]["cron"]
     if tag == "1":
         work = "round --pipeline --no-mock --bridge --quiet"
+        # 중계 두 번(각 최대 60초) + Gemini + 마감 회차가 120초를 넘을 수 있다. 10분 간격이라 300초도 겹치지 않는다.
+        limit = 300
     else:
         work = "mirror"
+        limit = 120
     block = (
         "# 4ai-hub — 4-AI 통합 협업 허브(합의·강화학습). 기존 줄은 건드리지 않는다.\n"
-        f"{cron} nice -n 19 timeout 120 /usr/bin/python3 $HOME/4ai-hub/4ai.py {work} "
+        f"{cron} nice -n 19 timeout {limit} /usr/bin/python3 $HOME/4ai-hub/4ai.py {work} "
         ">> $HOME/4ai-hub/cron.log 2>&1\n"
         "*/5 * * * * $HOME/4ai-hub/ensure-serve.sh >/dev/null 2>&1\n"
         # 자동 업데이트 — 저장소 사본(:05·:35 동기화) 뒤에 허브 파일을 시험 통과 시에만 교체·실패 시 되돌림.
@@ -236,7 +239,7 @@ def verify(c: paramiko.SSHClient, tag: str) -> str:
     parts = []
     rc, out = run(c, "cd ~/4ai-hub && FOURAI_KEYS=/dev/null FOURAI_RELAY_STATE=/tmp/4ai-test-relay.json /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py' 2>&1 | tail -4", timeout=300)
     parts.append(("tests", out.strip()))
-    rc, out = run(c, "cd ~/4ai-hub && /usr/bin/python3 4ai.py init && /usr/bin/python3 4ai.py round --no-mock 2>&1 | tail -12", timeout=120)
+    rc, out = run(c, "cd ~/4ai-hub && /usr/bin/python3 4ai.py init && FOURAI_RELAY_OFF=1 /usr/bin/python3 4ai.py round --no-mock 2>&1 | tail -12", timeout=120)
     parts.append(("round", out.strip()))
     rc, out = run(c, "cd ~/4ai-hub && /usr/bin/python3 4ai.py verify", timeout=60)
     parts.append(("verify", out.strip()))

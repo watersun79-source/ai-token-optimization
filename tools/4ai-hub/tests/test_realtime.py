@@ -292,6 +292,61 @@ class TestRelayAdapter(unittest.TestCase):
 
 
 
+class Killed(BaseException):
+    """크론 timeout 의 SIGTERM 처럼 except Exception 으로 잡히지 않는 중단."""
+
+
+class TestPersistence(unittest.TestCase):
+    def setUp(self):
+        self.env = EnvGuard().__enter__()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = base.post_json
+
+    def tearDown(self):
+        base.post_json = self.saved
+        self.env.__exit__()
+        self.tmp.cleanup()
+
+    def test_turn_saved_before_a_later_call_is_cut(self):
+        calls = []
+
+        def fake(url, body, headers, timeout=None):
+            calls.append(body["agent"])
+            if body["agent"] == "claude":
+                raise Killed()
+            return 200, {"claims": [{"key": "relay.k", "text": "중계 주장", "status": "가설",
+                                     "confidence": 0.4}]}, ""
+        base.post_json = fake
+        store = make_store(Path(self.tmp.name) / "s")
+        keys = keyfile(self.tmp.name, FOURAI_ROOT=self.tmp.name,
+                       FOURAI_RELAY_URL="https://relay.example/hook")
+        with self.assertRaises(Killed):
+            service.run_pipeline(store, question="끊김 시험", allow_mock=False, keys_path=keys)
+        self.assertEqual(calls, ["chatgpt", "claude"])
+        saved = pipeline.PipelineStore(store.root).load()
+        self.assertEqual(pipeline.expected_agent(saved), "claude")
+        self.assertEqual(pipeline.turn_for(saved, "chatgpt")["mode"], "live")
+
+    def test_relay_off_switch(self):
+        keys = keyfile(self.tmp.name, FOURAI_ROOT=self.tmp.name,
+                       FOURAI_RELAY_URL="https://relay.example/hook")
+        relay = relay_adapter.RelayAdapter("chatgpt", keys)
+        self.assertTrue(relay.configured())
+        os.environ["FOURAI_RELAY_OFF"] = "1"
+        try:
+            self.assertFalse(relay.configured())
+            self.assertIsNone(relay.propose("q", "a" * 64, []))
+        finally:
+            os.environ.pop("FOURAI_RELAY_OFF", None)
+
+    def test_published_state_carries_hub_build(self):
+        store = make_store(Path(self.tmp.name) / "s")
+        keys = keyfile(self.tmp.name, FOURAI_ROOT=self.tmp.name)
+        service.run_pipeline(store, question="상태 시험", allow_mock=False, keys_path=keys)
+        hub = store.state()["hub"]
+        self.assertEqual(len(hub["build"]), 12)
+        self.assertIn("in_sync", hub)
+
 class TestHermetic(unittest.TestCase):
     """오라클처럼 키가 채워진 곳에서 시험을 돌려도 실제 키 파일·중계 기록을 건드리지 않는다."""
 

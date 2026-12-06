@@ -21,7 +21,7 @@ atexit.register(shutil.rmtree, SANDBOX, True)
 (SANDBOX / "keys.env").write_text("", encoding="utf-8")
 os.environ["FOURAI_KEYS"] = str(SANDBOX / "keys.env")
 os.environ["FOURAI_RELAY_STATE"] = str(SANDBOX / "relay-state.json")
-for _name in ("FOURAI_LIVE", "FOURAI_TURN_TIMEOUT_MIN", "GEMINI_API_KEY",
+for _name in ("FOURAI_LIVE", "FOURAI_TURN_TIMEOUT_MIN", "FOURAI_RELAY_OFF", "GEMINI_API_KEY",
               "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
     os.environ.pop(_name, None)
 

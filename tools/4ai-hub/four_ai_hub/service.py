@@ -18,8 +18,19 @@ from . import consensus as C
 from . import memory
 from . import pipeline as P
 from . import reward as R
+from . import selfupdate as SU
 from .schema import AGENTS, KST, now_iso, parse_iso, sha256_hex, validate_submission
 from .store import HubStore
+
+HUB_DIR = Path(__file__).resolve().parents[1]
+
+
+def hub_info() -> dict | None:
+    """설치본 지문 · 저장소 사본 지문 · 마지막 자동 업데이트 — 상태 게시를 막지 않게 실패는 None."""
+    try:
+        return SU.build_info(HUB_DIR)
+    except Exception:  # noqa: BLE001
+        return None
 
 # 차례 시한(분). 한 AI 가 이만큼 안 내면 그 차례만 skipped 로 닫고 다음 AI 가 잇는다.
 # 2026-12-06 17:34 이후 ChatGPT 차례에서 4시간 넘게 0/4 로 멈춘 실측이 근거다.
@@ -226,6 +237,7 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
         else:
             state["pipeline_handoff"] = None
         state["state_sha16"] = sha256_hex(json.dumps(state, ensure_ascii=False, sort_keys=True))[:16]
+        state["hub"] = hub_info()  # 지문 계산 뒤에 붙인다 — 배포 정보가 회차 내용 지문을 바꾸지 않게
         store.write_state(state)
         _merge_fleet(store, state)
 
@@ -369,6 +381,7 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
     else:
         st["pipeline_handoff"] = None
     st["pipeline_at"] = now_iso()
+    st["hub"] = hub_info()
     store.write_state(st)
     _merge_fleet(store, st)
     return st
@@ -550,6 +563,7 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                     P.skip_turn(p, agent, now_s, reason=reason)
                     log.append({"agent": agent, "status": "skipped", "mode": "timeout",
                                 "reason": reason})
+                    ps.save(p)
                     continue
                 log.append(stalled)
                 break
@@ -561,6 +575,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
         P.record_turn(p, agent, sub, sub.get("mode", "live"), handoff_out)
         log.append({"agent": agent, "status": "done", "mode": sub.get("mode"),
                     "submission_id": sub["submission_id"]})
+        # 차례마다 바로 저장한다 — 크론 timeout 이 다음 차례의 느린 중계 호출 중에 회차를 끊어도
+        # 이미 받은 실제 답(과 그 슬롯의 호출 간격 기록)이 버려지지 않게.
+        ps.save(p)
     ps.save(p)
 
     result = {"pipeline": P.summary(p), "log": log, "complete": p.get("status") == "completed"}

@@ -181,6 +181,50 @@ def apply(source: Path, target: Path, files=None, python: str = sys.executable,
         lock.close()
 
 
+def build_id(root: Path, files=None) -> str | None:
+    """배포 파일 묶음의 지문 12자리 — 설치본과 저장소 사본이 같은 코드인지 한눈에 비교한다."""
+    h = hashlib.sha256()
+    seen = 0
+    for f in sorted(files or DEPLOY_FILES):
+        digest = _sha(Path(root) / f)
+        seen += digest is not None
+        h.update(f"{f}\0{digest or '-'}\n".encode("utf-8"))
+    return h.hexdigest()[:12] if seen else None
+
+
+def last_event(target: Path) -> dict | None:
+    """selfupdate.jsonl 마지막 기록(updated · rejected · rolled_back · no_source)의 요약만."""
+    try:
+        with open(Path(target) / "selfupdate.jsonl", "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 8192))
+            lines = [ln for ln in fh.read().decode("utf-8", "replace").splitlines() if ln.strip()]
+        rec = json.loads(lines[-1]) if lines else None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict):
+        return None
+    return {"at": rec.get("at"), "action": rec.get("action"), "ok": rec.get("ok"),
+            "changed": len(rec.get("changed") or [])}
+
+
+def build_info(target: Path, source: Path | None = None) -> dict:
+    """state.json 의 `hub` 절 — 원격(get_4ai_state)에서 배포 · 자동 업데이트를 확인하는 근거.
+
+    경로 · 시험 출력은 싣지 않는다(공개 상태에 나가므로 지문과 결과만).
+    """
+    target = Path(target)
+    src = Path(source) if source else source_dir(target)
+    build = build_id(target)
+    source_build = build_id(src) if src.is_dir() else None
+    return {
+        "build": build,
+        "source_build": source_build,
+        "in_sync": (build == source_build) if (build and source_build) else None,
+        "last_selfupdate": last_event(target),
+    }
+
+
 def source_dir(hub_root: Path) -> Path:
     """config.json 의 repo(저장소 사본) 아래 tools/4ai-hub. 설정이 없으면 기본 경로."""
     repo = ""
