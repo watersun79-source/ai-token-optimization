@@ -163,6 +163,19 @@ class TestPipelineFlow(unittest.TestCase):
         self.assertEqual(result["log"][0]["agent"], "claude")
         self.assertEqual(result["pipeline"]["progress"], "4/4")
 
+    def test_completed_pipeline_submissions_are_not_reused(self):
+        """지난 회차 제출이 새 파이프라인 차례를 채우지 않는다(같은 제출 중복 계상 방지)."""
+        from four_ai_hub import memory
+        for agent in pipeline.ORDER:
+            raw = submission(agent, key=f"k-{agent}")
+            raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+            service.submit_pipeline_turn(self.store, agent, raw, question="중복 시험")
+        done = service.pipeline_status(self.store)["pipeline"]
+        self.assertEqual(done["status"], "completed")
+        again = service.run_pipeline(self.store, question="다음 회차", allow_mock=True)
+        self.assertEqual(again["log"][0]["agent"], "chatgpt")
+        self.assertEqual(again["log"][0]["mode"], "mock")  # 지난 live 제출을 재사용하지 않는다
+
 
 if __name__ == "__main__":
     unittest.main()

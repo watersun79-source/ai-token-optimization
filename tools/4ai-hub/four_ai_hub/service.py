@@ -403,7 +403,12 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
     if p is None or p.get("status") == "completed":
+        prev_used = list((p or {}).get("used") or [])
         p = P.new_pipeline(question or _next_question(store), canonical, now_iso())
+        if prev_used:
+            # 지난 회차에서 이미 쓴 제출은 새 파이프라인에 다시 넣지 않는다 — 한 제출이 여러 회차에
+            # 중복 계상돼 합의가 부풀던 문제를 막는다(새 차례는 새 제출·실제 AI 응답으로만 채운다).
+            p["used"] = prev_used
     if question:
         p["question"] = question
         p["canonical_sha"] = canonical
