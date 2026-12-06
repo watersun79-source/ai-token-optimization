@@ -59,7 +59,7 @@ FILES = [
     "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
     "tests/helpers.py", "tests/test_schema.py", "tests/test_consensus.py", "tests/test_reward.py",
     "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
-    "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py",
+    "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
 ]
 
 ENSURE = """#!/bin/sh
