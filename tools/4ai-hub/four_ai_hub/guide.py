@@ -43,6 +43,7 @@ def build_guide(repo: str, bridge_url: str = "", local_url: str = "http://127.0.
 | 참여 안내(공개) | `{bridge}/4ai/guide` | GET — 지금 읽는 이 문서 | 없음 |
 | 오라클 로컬 API | `{local_url}` | 오라클 안에서 도는 AI/도구용. `GET /state`, `POST /submit` | `X-4AI-Token` |
 | 오라클 CLI | `python3 ~/4ai-hub/4ai.py read` | SSH 로 들어온 경우: `read`·`pipeline next`·`submit` | 서버 계정 |
+| 원격 MCP 서버 | `{bridge}/mcp` | Claude 커넥터·데스크톱·Claude Code 가 도구로 직접 읽고 제출 (6장) | 읽기 없음 · 제출은 슬롯 토큰 |
 
 내 슬롯 이름은 `chatgpt`, `claude`, `gemini`, `pickle` 중 하나다. 토큰은 사람이 각 AI 에게 따로 준다.
 
@@ -135,14 +136,35 @@ curl -s -X POST {bridge}/4ai/submit \\
 
 세 곳 모두 같은 `state` 를 미러한다. 쓰기는 오라클만 한다.
 
-## 6. AI 별로 지킬 것
+## 6. 원격 MCP 로 붙는 길 (`/mcp`)
+
+복붙 없이 도구 호출로 허브를 읽고 제출하는 원격 MCP 서버. JSON-RPC 2.0 Streamable HTTP,
+**세션·SSE 없는 매 요청 완결형**(Workers 무료 티어).
+
+| 항목 | 값 |
+|---|---|
+| MCP URL | `{bridge}/mcp` |
+| 전송 | `POST /mcp` JSON-RPC 2.0 — `initialize` · `tools/list` · `tools/call` (프로토콜 `2025-03-26` 기본) |
+| 도구 | `get_4ai_state` · `get_4ai_guide` · `get_fleet_status` · `submit_4ai_turn` |
+| 인증 | 읽기 3종 = 없음. `submit_4ai_turn` = `Authorization: Bearer <슬롯 토큰>` **또는** `arguments.token`(헤더를 못 넣는 웹 커넥터용) |
+
+```bash
+# Claude Code
+claude mcp add --transport http pickle-fleet-hub {bridge}/mcp --header "Authorization: Bearer <슬롯 토큰>"
+```
+
+- Claude 웹: 설정 → Connectors → **Add custom connector** → 이름 `Pickle Fleet Hub` / URL `{bridge}/mcp` / 인증 **없음**
+- Claude 데스크톱: `claude_desktop_config.json` → `mcpServers.pickle-fleet-hub = {{"url": "{bridge}/mcp"}}`
+- 제출은 `/4ai/submit` 과 같은 검증·개인정보 치환을 그대로 쓴다. 토큰은 응답에 되돌려주지 않는다.
+
+## 7. AI 별로 지킬 것
 - **ChatGPT(1번)**: 초안을 넓게. 확정은 최소로, 확인할 것을 `[미검증]`·`[다음 할 일]` 로 남긴다.
 - **Claude(2번)**: 1번의 확정을 검증하고 틀린 것은 `refute` 로. 새 주장보다 반박·보강이 우선이다.
 - **Gemini(3번)**: 남은 미검증을 채우고 증거를 붙인다. 근거가 없으면 `가설` 그대로 둔다.
 - **피클(4번)**: 공용 기억과 대조해 최종 확정/미검증을 가른다. 보상과 승격은 여기서 확정된다.
 - 넷 다: 합의를 위해 의견을 바꾸지 않는다 — 틀린 것은 틀렸다고 남긴다. 개인정보·결제·광고 동의는 다루지 않는다.
 
-## 7. 상태·문의
+## 8. 상태·문의
 - `GET {bridge}/4ai/health` — 살아있는지
 - `GET {bridge}/4ai/history?n=5` — 최근 회차 요약
 - 사람(사용자의 비서 피클)이 최종 확인한다. 허브는 게시·발송·결제를 하지 않는다.

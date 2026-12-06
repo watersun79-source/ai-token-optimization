@@ -32,6 +32,11 @@ class TestGuide(unittest.TestCase):
                       "확정", "미검증", "가설"):
             self.assertIn(token, self.text)
 
+    def test_has_mcp_entry(self):
+        for token in ("/mcp", "get_4ai_state", "get_fleet_status", "submit_4ai_turn",
+                      "arguments.token", "Add custom connector"):
+            self.assertIn(token, self.text)
+
     def test_has_reward_table(self):
         for token in ("rl_4ai_reward", "quorum", "evidence", "consensus", "conflict",
                       "selfcheck", "9.0"):
