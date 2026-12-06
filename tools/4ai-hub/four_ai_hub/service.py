@@ -154,8 +154,13 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
             adapter_report[name] = {"status": "submitted", "mode": sub["mode"],
                                     "claims": len(sub["claims"]), "pii_blocked": blocked}
 
-        # 허브 HTTP/브리지로 들어온 실제 제출(inbox)도 이번 회차에 합친다.
-        inbox_subs = store.latest_round_submissions(max_age_h=24, limit=40)
+        # 허브 HTTP/브리지로 들어온 실제 제출(inbox)도 이번 회차에 합친다 — 단독 회차일 때만.
+        # 파이프라인 마감 회차(collect_adapters=False)는 차례에 실제로 낸 제출(extra_submissions)만
+        # 센다. 2026-12-07 00:44·02:04 실측: chatgpt·claude 차례가 시한으로 skipped 인데 24시간 큐의
+        # 옛 제출 20건이 다시 합쳐져 quorum 4/4·live_agents 에 잡히고, 이미 풀린 옛 [확정]
+        # ("1호기 tests_ok=false")이 회차마다 되살아났다.
+        inbox_subs = (store.latest_round_submissions(max_age_h=24, limit=40)
+                      if collect_adapters else [])
         for sub in inbox_subs:
             if sub.get("submission_id") in {s["submission_id"] for s in raw_submissions}:
                 continue
