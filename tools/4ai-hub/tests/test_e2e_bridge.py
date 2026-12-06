@@ -20,6 +20,8 @@ from helpers import make_store, submission  # noqa: E402
 class FakeWorker(BaseHTTPRequestHandler):
     queue: list = []
     published: dict = {}
+    fail_writes = False  # 2026-12-07 06:xx KST 실측처럼 쓰기 경로만 500(error code 1101)
+    writes = 0
 
     def log_message(self, *a):
         return
@@ -33,7 +35,13 @@ class FakeWorker(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/4ai/health":
+            return self._json(200, {"ok": True, "queued": len(FakeWorker.queue)})
         if self.path.startswith("/4ai/inbox"):
+            if "ack=1" in self.path:
+                if FakeWorker.fail_writes:
+                    return self._json(500, {"error": "error code: 1101"})
+                FakeWorker.writes += 1
             items = list(FakeWorker.queue)
             if "ack=1" in self.path:
                 FakeWorker.queue.clear()
@@ -45,7 +53,10 @@ class FakeWorker(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
         body = json.loads(self.rfile.read(length).decode() or "{}")
+        if FakeWorker.fail_writes:
+            return self._json(500, {"error": "error code: 1101"})
         if self.path == "/4ai/state":
+            FakeWorker.writes += 2  # state + history
             FakeWorker.published = body.get("state") or {}
             return self._json(200, {"ok": True})
         if self.path == "/4ai/guide":
@@ -75,6 +86,8 @@ class TestBridgeRoundTrip(unittest.TestCase):
             encoding="utf-8")
         FakeWorker.queue.clear()
         FakeWorker.published = {}
+        FakeWorker.fail_writes = False
+        FakeWorker.writes = 0
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -108,6 +121,42 @@ class TestBridgeRoundTrip(unittest.TestCase):
 
         # 한 번 ack 한 제출은 다시 오지 않는다
         self.assertEqual(br.pull()["added"], 0)
+
+    def test_worker_write_failure_does_not_stop_pipeline(self):
+        """Worker 쓰기가 죽어도(1101) 오라클 파이프라인은 제 시한대로 진행하고, 살아나면 최신 상태를 올린다."""
+        from datetime import timedelta
+        from four_ai_hub.schema import parse_iso
+        t0 = "2026-12-07T05:44:00+09:00"
+        stuck = pipeline.new_pipeline("쓰기 장애 시험", memory.canonical_sha(self.store.repo()), t0)
+        pipeline.PipelineStore(self.store.root).save(stuck)
+        br = B.Bridge(self.store, keys_path=self.keys)
+        FakeWorker.fail_writes = True
+        FakeWorker.queue.append({"key": "4ai:q:1", "received_ts": 1, "body": {"agent": "claude"}})
+
+        pulled = br.pull()
+        self.assertFalse(pulled["ok"])  # 꺼내기 실패는 기록만 한다
+        result = service.run_pipeline(self.store, allow_mock=False, bridge_ok=False,
+                                      now=parse_iso(t0) + timedelta(minutes=31))
+        self.assertEqual(result["pipeline"]["progress"], "1/4")  # chatgpt 시한 건너뛰기는 그대로
+        self.assertFalse(br.publish(self.store.state())["ok"])
+        self.assertEqual(FakeWorker.published, {})
+
+        FakeWorker.fail_writes = False  # 한도 초기화 · 장애 회복
+        FakeWorker.queue.clear()
+        self.assertTrue(br.publish(self.store.state())["ok"])
+        self.assertEqual(FakeWorker.published["pipeline"]["progress"], "1/4")
+
+    def test_quiet_cycle_writes_only_on_change(self):
+        """빈 큐 · 바뀐 것 없는 10분 크론 6번 → Worker KV 쓰기 0(옛 코드는 6×3=18)."""
+        br = B.Bridge(self.store, keys_path=self.keys)
+        service.run_pipeline(self.store, question="조용한 회차", allow_mock=False, bridge_ok=True)
+        self.assertTrue(br.publish(self.store.state())["ok"])
+        base = FakeWorker.writes
+        for _ in range(6):
+            self.assertTrue(br.pull()["ok"])
+            service.run_pipeline(self.store, allow_mock=False, bridge_ok=True)  # chatgpt 시한 안 — 대기
+            self.assertTrue(br.publish(self.store.state())["ok"])
+        self.assertEqual(FakeWorker.writes, base)
 
 
 if __name__ == "__main__":

@@ -245,7 +245,7 @@ def cmd_pull(args) -> int:
 
 def cmd_push(args) -> int:
     store = HubStore(root_dir(args))
-    _print(B.Bridge(store).publish())
+    _print(B.Bridge(store).publish(force=True))  # 손으로 부를 때는 바뀐 것이 없어도 올린다
     return 0
 
 

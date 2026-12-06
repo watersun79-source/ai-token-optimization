@@ -9,9 +9,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import urllib.error
+from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -19,10 +21,20 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from adapters.base import load_keys  # noqa: E402
-from .schema import now_iso, validate_submission
+from .schema import now_iso, parse_iso, validate_submission
 from .store import HubStore, _atomic_write
 
 TIMEOUT = 20
+# 바뀐 것이 없어도 이 간격마다 한 번은 올린다 — 보는 쪽이 허브가 살아 있는지 `pipeline_at` 으로 안다.
+HEARTBEAT_S = 30 * 60
+# 올릴 때마다 바뀌지만 내용은 아닌 필드 — 지문에서 뺀다.
+VOLATILE_FIELDS = ("pipeline_at",)
+
+
+def state_fingerprint(state: dict | None) -> str:
+    core = {k: v for k, v in (state or {}).items() if k not in VOLATILE_FIELDS}
+    raw = json.dumps(core, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def _config(keys_path=None) -> tuple[str, str]:
@@ -72,9 +84,30 @@ class Bridge:
         _atomic_write(self.state_path, json.dumps(row, ensure_ascii=False, indent=2) + "\n")
         return row
 
+    def _read_mark(self) -> dict:
+        try:
+            row = json.loads(self.state_path.read_text(encoding="utf-8"))
+            return row if isinstance(row, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def queued(self) -> int | None:
+        """Worker 큐에 쌓인 제출 수 — `/4ai/health` 읽기만 쓴다(KV 쓰기 0). 모르면 None."""
+        status, data, _err = _request("GET", f"{self.url}/4ai/health", self.token)
+        if status == 200 and isinstance(data, dict):
+            n = data.get("queued")
+            if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+                return n
+        return None
+
     def pull(self, limit: int = 50) -> dict:
         if not self.configured():
             return {"ok": False, "error": "not_configured"}
+        # Worker 의 `/4ai/inbox?ack=1` 은 꺼낼 것이 없어도 큐 키를 다시 쓴다(KV 쓰기 1건).
+        # 10분마다 부르면 하루 144건 — 무료 한도(1,000/일)의 14%. 큐가 비었으면 부르지 않는다.
+        if self.queued() == 0:
+            self._mark(ok=True, last_pull=now_iso(), pulled=0, pull_skipped="empty")
+            return {"ok": True, "added": 0, "rejected": [], "skipped": "empty"}
         status, data, err = _request(
             "GET", f"{self.url}/4ai/inbox?ack=1&limit={int(limit)}", self.token)
         if status != 200 or not isinstance(data, dict):
@@ -92,14 +125,34 @@ class Bridge:
                    duplicates=counts.get("duplicate", 0), rejected=len(rejected))
         return {"ok": True, "added": counts.get("added", 0), "rejected": rejected}
 
-    def publish(self, state: dict | None = None) -> dict:
+    def publish(self, state: dict | None = None, force: bool = False) -> dict:
+        """합의 상태를 Worker 에 올린다 — 내용이 바뀌었을 때만(+ HEARTBEAT_S 마다 한 번).
+
+        Worker 는 올릴 때마다 KV 를 2건 쓴다(state · history). 10분 크론이 매번 올리면 하루 288건인데,
+        차례가 30분 시한을 기다리는 동안은 `pipeline_at` 시각만 바뀐다. 그 시각만 다른 상태는 다시
+        올리지 않는다. 올리기에 실패하면 지문을 남기지 않아 다음 실행이 다시 올린다.
+        """
         if not self.configured():
             return {"ok": False, "error": "not_configured"}
         state = state or self.store.state()
+        fp = state_fingerprint(state)
+        mark = self._read_mark()
+        last_ok = parse_iso(str(mark.get("last_push_ok_at") or ""))
+        age = (None if last_ok is None else
+               (datetime.now(timezone.utc) - last_ok.astimezone(timezone.utc)).total_seconds())
+        fresh = age is not None and 0 <= age < HEARTBEAT_S  # 시계가 뒤로 가 있으면 새로 올린다
+        if not force and mark.get("published_fp") == fp and fresh:
+            self._mark(push_skipped="unchanged", last_push_skip=now_iso())
+            return {"ok": True, "status": None, "error": None, "skipped": "unchanged"}
         status, data, err = _request("POST", f"{self.url}/4ai/state", self.token, {"state": state})
         ok = status == 200
-        self._mark(ok=ok, last_push=now_iso(), error=None if ok else (err or f"http_{status}"),
-                   pushed_round=state.get("round_id"))
+        row = {"ok": ok, "last_push": now_iso(), "error": None if ok else (err or f"http_{status}"),
+               "pushed_round": state.get("round_id"), "push_skipped": None}
+        if ok:
+            row.update(published_fp=fp, last_push_ok_at=now_iso(), push_fail_streak=0)
+        else:
+            row["push_fail_streak"] = int(mark.get("push_fail_streak") or 0) + 1
+        self._mark(**row)
         return {"ok": ok, "status": status, "error": err}
 
     def push_guide(self, markdown: str) -> dict:
