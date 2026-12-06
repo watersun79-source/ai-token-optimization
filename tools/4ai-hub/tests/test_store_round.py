@@ -127,6 +127,20 @@ class TestRound(unittest.TestCase):
         self.assertTrue(view["round_id"])
         self.assertIn("how_to_submit", view)
 
+    def test_fleet_status_merge_preserves_other_sections(self):
+        fleet_dir = Path(self.tmp.name) / "pickle-memory"
+        fleet_dir.mkdir(parents=True, exist_ok=True)
+        fleet = fleet_dir / "fleet-status.json"
+        fleet.write_text(json.dumps({"clone": {"ok": True, "rounds": 7}, "sync": {"in_sync": True}}),
+                         encoding="utf-8")
+        service.run_round(self.store, allow_mock=True)
+        data = json.loads(fleet.read_text(encoding="utf-8"))
+        self.assertEqual(data["clone"]["rounds"], 7)
+        self.assertTrue(data["sync"]["in_sync"])
+        self.assertIn("4ai", data)
+        self.assertEqual(data["4ai"]["agents"], ["pickle"])
+        self.assertIn("turn", data["4ai"])
+
     def test_no_mock_round(self):
         result = service.run_round(self.store, allow_mock=False)
         self.assertIsNone(result["state"]["simulation"])

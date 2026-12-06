@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -192,6 +193,7 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
             state["pipeline_handoff"] = None
         state["state_sha16"] = sha256_hex(json.dumps(state, ensure_ascii=False, sort_keys=True))[:16]
         store.write_state(state)
+        _merge_fleet(store, state)
 
         bridge = render_bridge(state)
         store.write_bridge(bridge)
@@ -276,6 +278,49 @@ def _adapter_proposal(adapters: dict, agent: str, question: str, canonical: str,
 
 
 
+
+def _fleet_path(store: HubStore) -> Path:
+    cand = store.root.parent / "pickle-memory" / "fleet-status.json"
+    return cand
+
+
+def _merge_fleet(store: HubStore, state: dict) -> None:
+    """~/pickle-memory/fleet-status.json 의 `4ai` 절만 갈아 끼운다 — 분신·sync 상태는 건드리지 않는다."""
+    path = _fleet_path(store)
+    if not path.parent.exists():
+        return
+    import fcntl
+    lock_path = path.parent / ".4ai-fleet.lock"
+    try:
+        with open(lock_path, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = {}
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except (OSError, ValueError):
+                data = {}
+            rw = state.get("reward") or {}
+            pl = state.get("pipeline") or {}
+            data["4ai"] = {
+                "ok": bool(state.get("ok")),
+                "at": now_iso(),
+                "round": state.get("round_id"),
+                "turn": pl.get("current"),
+                "progress": pl.get("progress"),
+                "consensus": state.get("consensus_score"),
+                "reward": state.get("rl_4ai_reward"),
+                "agents": sorted(set((rw.get("live_agents") or []) + (rw.get("local_agents") or []))),
+                "mock": rw.get("mock_agents") or [],
+            }
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    except OSError:
+        return
+
 def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
     """파이프라인이 아직 진행 중이어도 현재 턴·핸드오프를 state 에 실어 브리지가 내보내게 한다."""
     st = store.state() or {"version": "1.0", "rounds": 0, "ok": True,
@@ -291,6 +336,7 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
         st["pipeline_handoff"] = None
     st["pipeline_at"] = now_iso()
     store.write_state(st)
+    _merge_fleet(store, st)
     return st
 
 def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,

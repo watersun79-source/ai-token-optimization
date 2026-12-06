@@ -288,6 +288,7 @@ def cmd_mirror(args) -> int:
         return 0
     before = store.state().get("state_sha16")
     store.write_state(state)
+    service._merge_fleet(store, state)
     text = G.build_guide(str(store.repo()), bridge_url=br.url)
     (store.root / "4ai-join-guide.md").write_text(text, encoding="utf-8")
     after = state.get("state_sha16")
