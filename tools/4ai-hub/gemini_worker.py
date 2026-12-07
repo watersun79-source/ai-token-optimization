@@ -41,7 +41,6 @@
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import os
 import shutil
@@ -59,6 +58,7 @@ if str(HERE) not in sys.path:
 
 from adapters import base  # noqa: E402
 from four_ai_hub import consensus as C  # noqa: E402
+from four_ai_hub import gemini_watch as W  # noqa: E402
 from four_ai_hub import ledger as L  # noqa: E402
 from four_ai_hub import memory  # noqa: E402
 from four_ai_hub import pipeline as P  # noqa: E402
@@ -79,7 +79,7 @@ MAX_LOG = 512 * 1024
 TIMEOUT = 60
 PICKLE_ON = str(os.environ.get("PICKLE_TURN_ON", "1")).strip().lower() not in ("0", "false", "no", "off")
 RELOAD_ON = str(os.environ.get("GEMINI_WORKER_RELOAD", "1")).strip().lower() not in ("0", "false", "no", "off")
-CODE_FILES = ("gemini_worker.py", "pickle_turn.py", "four_ai_hub/*.py", "adapters/*.py")
+CODE_FILES = W.CODE_FILES  # 지키미(four_ai_hub/gemini_watch.py)와 같은 지문을 본다
 RELOAD_SETTLE_S = 60
 RELOAD_EVERY_S = 30
 
@@ -88,14 +88,7 @@ RELOAD_EVERY_S = 30
 
 def code_fingerprint(here: Path = HERE) -> str:
     """이 워커가 import 하는 코드의 내용 지문(16자)."""
-    h = hashlib.sha256()
-    for pattern in CODE_FILES:
-        for path in sorted(here.glob(pattern)):
-            try:
-                h.update(str(path.relative_to(here)).encode() + b"\0" + path.read_bytes() + b"\0")
-            except OSError:
-                continue
-    return h.hexdigest()[:16]
+    return W.code_fingerprint(here)
 
 
 def selfupdate_busy(here: Path = HERE) -> bool:
