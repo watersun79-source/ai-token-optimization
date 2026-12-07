@@ -34,6 +34,7 @@ updated: 2026-12-07
    키 없는 chatgpt 길 — Groq 키는 오라클 키 파일(SSH)에 넣어야 해서, 허브 브리지 Worker 에 Workers AI 무료 모델 중계(`/4ai/v1/chat/completions`, gpt-oss-120b, 오라클 토큰 인증, 하루 30회 상한 ≈ 6,000 뉴런 < 무료 10,000)를 더하고 openai 어댑터가 키가 없으면 그쪽을 부르게 했다. 오라클 키 파일을 고칠 필요가 없다. PR #39(허브) · fleet-hub PR #1(Worker). Worker 배포에는 Cloudflare API 토큰이 필요하다. 2호기는 23:35 KST 동기화에서 `417736f` 를 받고 `workers_ok` · `tests_ok` true 였다(자동 배포 워커가 군단을 깨뜨리지 않음). (AI 2026-12-06)
    첫 live chatgpt 차례 — 2026-12-07 08:54:16 KST `p-2026-12-07T08:54:03` 의 1번 차례가 `handed_off` · `mode live` 였다(오라클에 OpenAI 키가 없어 Workers AI 중계로 보임, `model` 문자열은 피클 AI 확인 대기). (AI 2026-12-07)
    claude 차례는 무료 API 가 없다. 이 세션이 슬롯 토큰으로 내는 길을 제안했으나 사용자가 토큰 제공을 거절했다 (나 2026-12-06). 그래서 claude 차례는 30분 시한으로 건너뛰는 것이 정상이고, 토큰을 다시 요청하지 않는다.
+   그런데 2026-12-07 10:24 KST 파이프라인(`p-2026-12-07T10:24:03`)의 claude 차례가 `handed_off` · `mode live` 로 찼다(Worker 큐 제출 `w-…`, 10:24:52 KST 수신 — 이 세션이 아닌 다른 경로, MCP 나 Fire 로 보임). chatgpt · claude · gemini live, pickle local 로 4개 차례가 다 찬다. 이슈 #33 `7469134170`. (AI 2026-12-07)
 
 ## 미룬 일
 | 기한 | 할 일 | 미룬 사유 |
