@@ -137,6 +137,28 @@ class Ledger:
         except Exception:  # noqa: BLE001 - fail-open
             return None
 
+    def sync(self, resource: str | None, day: str, used: int, now: float | None = None) -> int:
+        """Worker 가 센 오늘(UTC) 수가 장부보다 많으면 차이만큼 더한다 — 고르게 쓰기가 실제 몫을 본다.
+
+        2호기 대신 돌기 · 다른 호출자가 쓴 몫도 들어온다. 날짜가 이 창(UTC 날짜)과 다르면 하지 않는다. 더한 수.
+        """
+        spec = self.limits.get(resource or "")
+        if not spec or spec.get("window") != "day_utc":
+            return 0
+        try:
+            import time
+            from datetime import datetime, timezone
+            t = time.time() if now is None else float(now)
+            if datetime.fromtimestamp(t, timezone.utc).date().isoformat() != day:
+                return 0
+            have = int(self.Q.status(self.conn, {resource: spec}, now=t)[0]["used"])
+            gap = int(used) - have
+            if gap > 0:
+                self.Q.record(self.conn, self.limits, resource, gap, now=t)
+            return max(0, gap)
+        except Exception:  # noqa: BLE001 - fail-open
+            return 0
+
     def exhaust(self, resource: str | None, reason: str = "", now: float | None = None) -> dict | None:
         """창이 끝나야 풀리는 한도(예: 브리지 Worker 의 daily_cap)를 적는다."""
         if not resource or resource not in self.limits:

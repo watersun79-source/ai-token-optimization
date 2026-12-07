@@ -167,7 +167,7 @@ def _adapters(keys_path=None, root=None):
 
 
 def _submission_from(raw: dict, canonical: str) -> tuple[dict | None, list[str], int]:
-    raw = dict(raw or {})
+    raw = {k: v for k, v in (raw or {}).items() if not str(k).startswith("_")}  # 어댑터 내부 표시는 싣지 않는다
     raw.setdefault("canonical_sha", canonical)
     raw.setdefault("created_at", now_iso())
     return validate_submission(raw)
@@ -667,16 +667,19 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                                                        snippets, handoff, allow_mock)
                 except Exception as exc:  # noqa: BLE001
                     proposal, mode = None, f"error:{type(exc).__name__}"
+                worker = proposal.pop("_bridge_used", None) if isinstance(proposal, dict) else None
                 if ledger and agent == "chatgpt" and res and mode == "live" and proposal:
                     err = proposal.get("error")
                     if err == "daily_cap":
                         ledger.exhaust(res[0], reason="daily_cap", now=t_now)
                     elif not err:
                         ledger.note(res[0], 200, now=t_now)
-                    elif err not in L.BRIDGE_UNCOUNTED:
+                    elif str(err).split(":")[0] not in L.BRIDGE_UNCOUNTED:
                         # Worker 가 이미 센 실패 — 장부에도 적고, 같은 차례를 10분마다 다시 불러 몫을 태우지 않는다.
                         ledger.spend(res[0], now=t_now)
                         proposal = {**proposal, "error": f"{BRIDGE_ERROR}:{err}"[:60]}
+                    if worker:
+                        ledger.sync(res[0], worker[0], worker[1], now=t_now)
             stalled = None
             if not proposal:
                 stalled = {"agent": agent, "status": "waiting", "mode": mode}

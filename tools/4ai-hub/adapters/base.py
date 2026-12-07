@@ -51,7 +51,9 @@ def live_enabled(path: str | Path | None = None) -> bool:
     return str(keys.get("FOURAI_LIVE", "0")).strip() in ("1", "true", "yes", "on")
 
 
-def post_json(url: str, body: dict, headers: dict[str, str], timeout: int = TIMEOUT) -> tuple[int, dict | None, str]:
+def post_json(url: str, body: dict, headers: dict[str, str], timeout: int = TIMEOUT,
+              error_kind: bool = False) -> tuple[int, dict | None, str]:
+    """error_kind: HTTP 오류 본문이 {"error": "<낱말>"} 이면 오류를 http_<코드>:<낱말> 로 — 낱말만(설명 · 본문은 버린다)."""
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"content-type": "application/json", **headers})
@@ -63,7 +65,15 @@ def post_json(url: str, body: dict, headers: dict[str, str], timeout: int = TIME
             except ValueError:
                 return resp.status, None, "non_json_response"
     except urllib.error.HTTPError as exc:
-        return exc.code, None, f"http_{exc.code}"
+        err = f"http_{exc.code}"
+        if error_kind:
+            try:
+                kind = json.loads(exc.read(2000).decode("utf-8", "replace")).get("error")
+                if isinstance(kind, str) and re.fullmatch(r"[a-z_]{1,30}", kind):
+                    err += ":" + kind
+            except Exception:  # noqa: BLE001 - 종류를 못 읽어도 코드는 남긴다
+                pass
+        return exc.code, None, err
     except Exception as exc:  # noqa: BLE001 - 종류만 남긴다
         return 0, None, type(exc).__name__
 

@@ -449,21 +449,21 @@ def cmd_mirror(args) -> int:
         print(json.dumps({"ok": True, "standby": standby, "selfupdate": auto.get("action")},
                          ensure_ascii=False))
         return 0
-    doc = _doctor(store, br, "h2", state=state if isinstance(state, dict) else None, status=status)
-    if error:
-        print(json.dumps({"ok": False, "error": error, "lease": standby.get("why"),
+    if error or not isinstance(state, dict) or not state.get("round_id"):
+        doc = _doctor(store, br, "h2", state=state if isinstance(state, dict) else None, status=status)
+        print(json.dumps({"ok": False, "error": error or "no_state", "lease": standby.get("why"),
                           "doctor": doc.get("level") or doc.get("action"),
                           "selfupdate": auto.get("action")}))
         return 0
-    if not isinstance(state, dict) or not state.get("round_id"):
-        print(json.dumps({"ok": False, "error": "no_state", "selfupdate": auto.get("action")}))
-        return 0
+    # 베끼기가 먼저 — 의사(git ls-remote · 공개 끝점 몇 건)가 느려 크론 시한(120초)에 잘려도 사본은 이미 새것이다.
+    # 2026-12-08: 2호기 state.json 이 30~40분씩 한 회차 뒤처졌다(1/8 OCPU, CPU 100% 순간).
     before = store.state().get("state_sha16")
     store.write_state(state)
     service._merge_fleet(store, state)
     text = G.build_guide(str(store.repo()), bridge_url=br.url)
     (store.root / "4ai-join-guide.md").write_text(text, encoding="utf-8")
     after = state.get("state_sha16")
+    doc = _doctor(store, br, "h2", state=state, status=status)
     print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
                       "reward": state.get("rl_4ai_reward"), "changed": before != after,
                       "lease": standby.get("why"), "doctor": doc.get("level") or doc.get("action"),
