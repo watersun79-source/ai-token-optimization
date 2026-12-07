@@ -51,6 +51,13 @@ def hub_info(store: HubStore | None = None) -> dict | None:
                 info["quota"] = view
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import lease as LS
+        held = LS.public(store)
+        if held:
+            info["lease"] = held  # 누가 지휘 임대를 쥐었나(h1 · h2, neon · solo) — 바뀔 때만 바뀐다
+    except Exception:  # noqa: BLE001
+        pass
     return info
 
 

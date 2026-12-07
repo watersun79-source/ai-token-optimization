@@ -60,6 +60,7 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 |---|---|---|
 | 차례마다 저장 | 파이프라인은 차례 하나를 기록하거나 건너뛸 때마다 `pipeline.json` 을 바로 저장한다. 1호기 회차 크론 `timeout 300` 이 다음 차례의 느린 중계 호출 중에 회차를 끊어도 이미 받은 답은 남는다. | 없음 |
 | 배포 확인 | 게시 상태(`state.json` → Worker `/4ai/state`)의 `hub` 절 = `build`(설치본 지문 12자리) · `source_build`(저장소 사본 지문) · `in_sync` · `last_selfupdate`(`at` · `action` · `ok` · `changed` 개수). SSH 없이 `get_4ai_state(include_full_state=true)` 로 배포와 자동 업데이트를 확인한다. 경로 · 시험 출력은 싣지 않는다. | 없음 |
+| 1호기 장애 대신 돌기 | `four_ai_hub/lease.py`. 회차는 한 번에 한 호기만 돈다 — Neon 지휘봉 `hub-master`(만료 60분 · 남은 30분 미만일 때만 갱신 → 연산 노드를 30분에 한 번만 깨운다). 1호기(round 크론)는 임대를 잡고 돌며, 2호기가 쥐고 있으면 그 회차를 쉰다(`{"standby": true, "lease": "other_holds"}`). 2호기(mirror 크론)는 Worker `/status` 에서 1호기가 20분 넘게 조용할 때만 Neon 을 부르고, 임대를 받으면 베끼는 대신 회차를 백그라운드로 돌린다(`round --standby`, `timeout 300`, 잠금으로 하나만, 로그 `standby.log`). 1호기 소식이 10분 안으로 들어오면 임대를 돌려준다. Neon 이 없거나 죽었으면 1호기가 20분 넘게 조용하고 Worker 상태도 50분 넘게 묵었을 때만 혼자(solo) 돌고, 1호기 소식이 오면 바로 멈춘다. 2호기가 게시하려면 2호기 키 파일에도 `FOURAI_ORACLE_TOKEN` 이 있어야 한다(없으면 `bridge_unconfigured`). 누가 쥐었는지는 공개 상태 `hub.lease`(`holder` · `mode` · `term`). 끄기: `FOURAI_LEASE=0`. | `NEON_DATABASE_URL` (비밀값 — 키 파일에만), `FOURAI_LEASE_TTL_S=3600` |
 | 중계 끄기 | 환경변수 `FOURAI_RELAY_OFF=1` 이면 중계를 부르지 않는다. 설치 검증 회차(`install_oracle.py` verify)가 이것으로 중계 비용 · 호출 간격을 쓰지 않는다. | 환경변수만 |
 
 ## 무료 플랜 연결 (2026-12 조사)
@@ -100,6 +101,7 @@ ANTHROPIC_API_KEY=
 FOURAI_BRIDGE_URL=https://pickle-fleet-hub.watersun79.workers.dev
 FOURAI_ORACLE_TOKEN=
 FOURAI_LOCAL_TOKEN=
+NEON_DATABASE_URL=
 ```
 
 키를 채우고 `FOURAI_LIVE=1` 로 바꾸면 다음 회차부터 해당 어댑터가 실제 모델을 부른다.

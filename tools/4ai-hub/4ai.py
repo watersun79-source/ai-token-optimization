@@ -149,11 +149,47 @@ def _auto_selfupdate() -> dict:
         return {"action": "error", "error": type(exc).__name__}
 
 
+def _lease_primary(store) -> dict:
+    """1호기 크론 회차 — Neon 임대를 2호기가 쥐고 있으면 이번 회차는 쉰다(두 곳이 함께 게시하지 않게)."""
+    try:
+        from four_ai_hub import lease as LS
+        return LS.primary_turn(store)
+    except Exception as exc:  # noqa: BLE001 - 임대 확인 실패는 1호기를 막지 않는다
+        return {"run": True, "why": f"lease_error:{type(exc).__name__}"}
+
+
+def _standby_lock(store):
+    """2호기 대신 회차는 하나만 — 잠금을 못 잡으면 None(이미 도는 중)."""
+    import fcntl
+    fh = open(store.root / "standby.lock", "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
 def cmd_round(args) -> int:
     root = root_dir(args)
     store = HubStore(root)
     bridge = B.Bridge(store)
     pulled = None
+    lease = None
+    standby_lock = None
+    if getattr(args, "standby", False):
+        standby_lock = _standby_lock(store)
+        if standby_lock is None:
+            print(json.dumps({"standby": True, "skipped": "already_running"}))
+            return 0
+        lease = {"run": True, "why": "standby"}
+    elif args.bridge and args.quiet and getattr(args, "pipeline", False):
+        lease = _lease_primary(store)
+        if not lease.get("run"):
+            auto = _auto_selfupdate()
+            print(json.dumps({"standby": True, "lease": lease.get("why"),
+                              "selfupdate": auto.get("action")}, ensure_ascii=False))
+            return 0
     if args.bridge and bridge.configured():
         pulled = bridge.pull()
     bridge_ok = (True if (pulled or {}).get("ok") else
@@ -177,6 +213,7 @@ def cmd_round(args) -> int:
                           "pulled": (pulled or {}).get("added"),
                           "pushed": (pushed or {}).get("ok"),
                           "push_skipped": (pushed or {}).get("skipped"),
+                          "lease": (lease or {}).get("why"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
@@ -283,22 +320,85 @@ def cmd_export(args) -> int:
     return 0
 
 
-def cmd_mirror(args) -> int:
-    """2호기용 — 마스터(1호기)가 Worker 에 게시한 합의 상태를 그대로 받아 적는다."""
+def _get_public(url: str):
     import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "pickle-4ai-hub/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _age_s(iso) -> float | None:
+    from datetime import datetime, timezone
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return max(0.0, (datetime.now(timezone.utc) - t).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def _standby_decision(store, br, state) -> dict:
+    """1호기가 조용하면 2호기가 회차를 대신 돌릴지(four_ai_hub.lease.standby_turn)."""
+    try:
+        from four_ai_hub import lease as LS
+        try:
+            h1 = ((_get_public(f"{br.url}/status") or {}).get("nodes") or {}).get("h1") or {}
+            h1_age = float(h1["age_s"]) if "age_s" in h1 else None
+        except Exception:  # noqa: BLE001
+            h1_age = None
+        state_age = _age_s((state or {}).get("pipeline_at")) if isinstance(state, dict) else None
+        out = LS.standby_turn(store, h1_age_s=h1_age, state_age_s=state_age, bridge_ok=br.configured())
+        out["h1_age_s"] = None if h1_age is None else int(h1_age)
+        return out
+    except Exception as exc:  # noqa: BLE001 - 판단 실패면 예전처럼 베끼기만
+        return {"run": False, "why": f"lease_error:{type(exc).__name__}"}
+
+
+def _spawn_standby_round(store) -> str:
+    """대신 회차를 백그라운드로 — 2호기 mirror 크론의 120초 시한과 무관하게 300초까지 돈다."""
+    import shutil
+    import subprocess
+    cmd = [sys.executable, "-B", str(HERE / "4ai.py"), "--root", str(store.root), "round",
+           "--pipeline", "--no-mock", "--bridge", "--quiet", "--standby"]
+    if shutil.which("timeout"):
+        cmd = ["timeout", "300"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    try:
+        with open(store.root / "standby.log", "a", encoding="utf-8") as log:
+            subprocess.Popen(cmd, cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return f"spawn_failed:{type(exc).__name__}"
+    return "started"
+
+
+def cmd_mirror(args) -> int:
+    """2호기용 — 마스터(1호기)가 Worker 에 게시한 합의 상태를 그대로 받아 적는다.
+
+    1호기가 조용하면(four_ai_hub.lease) 베끼는 대신 회차를 대신 돌리고, 돌아오면 돌려준다.
+    """
     store = HubStore(root_dir(args))
     br = B.Bridge(store)
     auto = _auto_selfupdate()  # Worker 읽기가 실패해도 설치본 갱신은 한다
     if not br.url:
         print(json.dumps({"ok": False, "error": "no_bridge_url", "selfupdate": auto.get("action")}))
         return 1
+    state, error = None, None
     try:
-        req = urllib.request.Request(f"{br.url}/4ai/state",
-                                     headers={"User-Agent": "pickle-4ai-hub/1.0"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            state = json.loads(resp.read().decode("utf-8", "replace"))
+        state = _get_public(f"{br.url}/4ai/state")
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": type(exc).__name__, "selfupdate": auto.get("action")}))
+        error = type(exc).__name__
+    standby = _standby_decision(store, br, state)
+    if standby.get("run"):
+        standby["spawn"] = _spawn_standby_round(store)
+        print(json.dumps({"ok": True, "standby": standby, "selfupdate": auto.get("action")},
+                         ensure_ascii=False))
+        return 0
+    if error:
+        print(json.dumps({"ok": False, "error": error, "lease": standby.get("why"),
+                          "selfupdate": auto.get("action")}))
         return 0
     if not isinstance(state, dict) or not state.get("round_id"):
         print(json.dumps({"ok": False, "error": "no_state", "selfupdate": auto.get("action")}))
@@ -311,7 +411,7 @@ def cmd_mirror(args) -> int:
     after = state.get("state_sha16")
     print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
                       "reward": state.get("rl_4ai_reward"), "changed": before != after,
-                      "selfupdate": auto.get("action")}, ensure_ascii=False))
+                      "lease": standby.get("why"), "selfupdate": auto.get("action")}, ensure_ascii=False))
     return 0
 
 
@@ -407,7 +507,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("read"); s.add_argument("--topic", default=""); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_read)
     s = sub.add_parser("status"); s.set_defaults(fn=cmd_status)
     s = sub.add_parser("round"); s.add_argument("--question", default=None); s.add_argument("--no-mock", action="store_true")
-    s.add_argument("--bridge", action="store_true"); s.add_argument("--quiet", action="store_true"); s.add_argument("--pipeline", action="store_true"); s.set_defaults(fn=cmd_round)
+    s.add_argument("--bridge", action="store_true"); s.add_argument("--quiet", action="store_true"); s.add_argument("--pipeline", action="store_true")
+    s.add_argument("--standby", action="store_true", help="2호기가 1호기 대신 도는 회차(mirror 가 띄운다)"); s.set_defaults(fn=cmd_round)
     s = sub.add_parser("pipeline"); s.add_argument("action", choices=["start", "status", "next", "submit", "run"])
     s.add_argument("--question", default=None); s.add_argument("--agent", choices=AGENTS, default="chatgpt")
     s.add_argument("--file", default=""); s.add_argument("--no-mock", action="store_true"); s.set_defaults(fn=cmd_pipeline)
