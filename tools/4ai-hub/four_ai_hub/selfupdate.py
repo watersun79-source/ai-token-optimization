@@ -14,6 +14,17 @@
   5. 바꾼 뒤 가져오기 확인(import)이 실패하면 백업으로 되돌린다(action=rolled_back).
 
 경계: 키 파일·config.json·크론·상태 파일(state·pipeline·inbox)은 건드리지 않는다.
+
+멈춤 진단 · 자가 복구(2026-12-08)
+  2026-12-06 21:44Z 뒤로 오라클 설치본이 한 번도 바뀌지 않았다 — 10분 크론과 매시 동기화가 selfupdate 를
+  띄우는데도 selfupdate.jsonl 에 기록이 하나도 없었다(rejected 조차). 기록 없이 끝나는 길은 잠금이 잡혀
+  있을 때(busy)와 프로세스가 기록 전에 죽을 때뿐이다. 그래서
+  · 시험을 시작할 때 `testing` 을 먼저 적는다 — 그 뒤 죽으면 공개 상태(hub.last_selfupdate)에 남는다.
+  · 잠금이 잡혀 있으면 잡은 프로세스(pid · 나이 · selfupdate 여부)를 `busy` 로 적는다.
+  · 잡은 것이 STALE_LOCK_S 보다 오래된 selfupdate 프로세스면(정상 실행은 timeout 900 안에 끝난다)
+    그 프로세스 묶음만 멈추고 이어 간다(`stale_lock_cleared`). 다른 프로세스는 건드리지 않는다.
+  · 시험은 자기 프로세스 묶음에서 돌리고, 시한이 지나면 묶음째 끝낸다 — 남은 자식이 출력 관을 쥐고
+    있어도 기다림이 끝나지 않는 일이 없게.
 """
 from __future__ import annotations
 
@@ -48,6 +59,8 @@ DEPLOY_FILES = [
     "tests/test_realtime.py", "tests/test_selfupdate.py",
     "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py",
 ]
+
+STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게
 
 SMOKE = "import four_ai_hub.service, four_ai_hub.pipeline, four_ai_hub.bridge, four_ai_hub.selfupdate"
 
@@ -102,6 +115,107 @@ def _log(target: Path, record: dict) -> None:
         pass
 
 
+def _proc_age_s(pid: int) -> float | None:
+    """리눅스 /proc 으로 프로세스 나이(초). 모르면 None."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        start_ticks = int(stat.rsplit(")", 1)[1].split()[19])
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+        return max(0.0, uptime - start_ticks / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def lock_holder(lock_path: Path, proc_locks: str = "/proc/locks") -> dict | None:
+    """flock 을 쥔 프로세스 — {pid, age_s, selfupdate}. 리눅스가 아니거나 못 찾으면 None."""
+    try:
+        st = os.stat(lock_path)
+        lines = Path(proc_locks).read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split()
+        if "->" in parts or len(parts) < 6 or parts[1] != "FLOCK":
+            continue  # '->' 는 기다리는 쪽
+        try:
+            pid = int(parts[4])
+            ino = int(parts[5].rsplit(":", 1)[1])
+        except (ValueError, IndexError):
+            continue
+        if ino != st.st_ino or pid <= 0:
+            continue
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            argv = []
+        names = [Path(a.decode("utf-8", "replace")).name for a in argv if a]
+        age = _proc_age_s(pid)
+        return {"pid": pid, "age_s": int(age) if age is not None else None,
+                "selfupdate": "4ai.py" in names and "selfupdate" in names}
+    return None
+
+
+def _stale(holder: dict | None) -> bool:
+    return bool(holder and holder.get("selfupdate") and holder.get("pid") != os.getpid()
+                and (holder.get("age_s") or 0) >= STALE_LOCK_S)
+
+
+def clear_stale(holder: dict, kill=os.killpg, getpgid=os.getpgid, sleep=None) -> bool:
+    """오래 멈춘 selfupdate 프로세스 묶음만 끝낸다(TERM → 5초 → KILL)."""
+    import signal
+    import time
+    sleep = sleep or time.sleep
+    if not _stale(holder):
+        return False
+    try:
+        pgid = getpgid(holder["pid"])
+        kill(pgid, signal.SIGTERM)
+    except (OSError, ProcessLookupError):
+        return True  # 이미 없다
+    for _ in range(10):
+        sleep(0.5)
+        try:
+            kill(pgid, 0)
+        except (OSError, ProcessLookupError):
+            return True
+    try:
+        kill(pgid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        pass
+    return True
+
+
+def _run_bounded(cmd, cwd: str, env: dict, timeout: int) -> subprocess.CompletedProcess:
+    """자기 프로세스 묶음에서 돌리고, 시한이 지나면 묶음째 끝낸다(남은 자식이 관을 쥐어도 기다리지 않는다)."""
+    import signal
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _take_lock(lock) -> bool:
+    try:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except ImportError:  # pragma: no cover - 오라클은 리눅스
+        return True
+    except OSError:
+        return False
+
+
 def apply(source: Path, target: Path, files=None, python: str = sys.executable,
           test_timeout: int = 300, dry_run: bool = False, run=subprocess.run) -> dict:
     source, target = Path(source), Path(target)
@@ -112,13 +226,23 @@ def apply(source: Path, target: Path, files=None, python: str = sys.executable,
     work.mkdir(parents=True, exist_ok=True)
     lock = open(work / "lock", "w")
     try:
-        try:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except ImportError:  # pragma: no cover - 오라클은 리눅스
-            pass
-        except OSError:
-            return {"ok": True, "action": "busy"}
+        if not _take_lock(lock):
+            holder = lock_holder(work / "lock")
+            if _stale(holder) and not dry_run:
+                cleared = clear_stale(holder)
+                _log(target, {"ok": False, "action": "stale_lock_cleared" if cleared else "stale_lock",
+                              "holder": holder})
+                import time
+                for _ in range(20):
+                    if _take_lock(lock):
+                        break
+                    time.sleep(0.5)
+                else:
+                    return {"ok": False, "action": "busy", "holder": holder}
+            else:
+                if not dry_run:
+                    _log(target, {"ok": True, "action": "busy", "holder": holder})
+                return {"ok": True, "action": "busy", "holder": holder}
 
         p = plan(source, target, files)
         if p["missing_source"]:
@@ -139,9 +263,15 @@ def apply(source: Path, target: Path, files=None, python: str = sys.executable,
                 (staging / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, staging / f)
         env = _hermetic_env(work)
+        # 여기서 죽으면(시한 · 메모리 부족 · 강제 종료) 이 기록이 마지막으로 남아 원격에서 보인다.
+        _log(target, {"ok": None, "action": "testing", "changed": p["changed"], "pid": os.getpid()})
+        test_cmd = [python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]
         try:
-            res = run([python, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
-                      cwd=str(staging), env=env, capture_output=True, text=True, timeout=test_timeout)
+            if run is subprocess.run:
+                res = _run_bounded(test_cmd, str(staging), env, test_timeout)
+            else:
+                res = run(test_cmd, cwd=str(staging), env=env, capture_output=True, text=True,
+                          timeout=test_timeout)
             passed, detail = res.returncode == 0, _tail(res.stderr)
         except subprocess.TimeoutExpired:
             passed, detail = False, "test_timeout"
@@ -288,7 +418,10 @@ def auto_spawn(target: Path, source: Path | None = None, spawn=None, environ=Non
     except ImportError:  # pragma: no cover - 오라클은 리눅스
         pass
     except OSError:
-        return {"action": "busy", **info}
+        holder = lock_holder(work / "lock")
+        if not _stale(holder):
+            return {"action": "busy", "holder": holder, **info}
+        # 오래 멈춘 selfupdate 가 잠금을 쥐고 있다 — 새로 띄운 apply 가 그것을 끝내고 이어 간다.
 
     now = now or datetime.now(timezone.utc)
     mark_path = work / "auto.json"

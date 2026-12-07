@@ -184,6 +184,29 @@ class TestAutoSpawn(unittest.TestCase):
         sp = kw.pop("spawn", None) or FakeSpawn()
         return SU.auto_spawn(self.dst, spawn=sp, environ=kw.pop("environ", self.env), **kw), sp
 
+    def test_busy_by_healthy_run_does_not_spawn(self):
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        held = _hold(self.dst / ".selfupdate" / "lock")
+        try:
+            out, sp = self.spawn()
+        finally:
+            held.close()
+        self.assertEqual(out["action"], "busy")
+        self.assertEqual(sp.calls, [])
+
+    def test_stale_lock_still_spawns_fresh_apply(self):
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        held = _hold(self.dst / ".selfupdate" / "lock")
+        saved = SU.lock_holder
+        SU.lock_holder = lambda _path: dict(STALE)
+        try:
+            out, sp = self.spawn()
+        finally:
+            SU.lock_holder = saved
+            held.close()
+        self.assertEqual(out["action"], "started")
+        self.assertEqual(len(sp.calls), 1)
+
     def test_none_when_in_sync(self):
         out, sp = self.spawn()
         self.assertEqual(out["action"], "none")
@@ -240,6 +263,154 @@ class TestAutoSpawn(unittest.TestCase):
                               "mirror"], capture_output=True, text=True, timeout=60,
                              env={**os.environ, "FOURAI_SELFUPDATE": "0"})
         self.assertIn('"selfupdate"', res.stdout)
+
+
+def _records(dst: Path) -> list[dict]:
+    import json
+    path = dst / "selfupdate.jsonl"
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def _hold(lock_path: Path):
+    import fcntl
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "w")
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fh
+
+
+STALE = {"pid": 999999, "age_s": SU.STALE_LOCK_S + 60, "selfupdate": True}
+
+
+class TestStuckSelfUpdate(unittest.TestCase):
+    """2026-12-06 21:44Z 뒤로 오라클 설치본이 바뀌지 않았는데 selfupdate.jsonl 에 기록이 하나도 없었다.
+
+    기록 없이 끝나는 길(잠금 · 기록 전 죽음)을 원격에서 보이게 하고, 오래 멈춘 selfupdate 만 치운다.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.src, self.dst = base / "repo" / "tools" / "4ai-hub", base / "4ai-hub"
+        for root in (self.src, self.dst):
+            write(root, "4ai.py", "cli v1\n")
+            write(root, "four_ai_hub/service.py", "service v1\n")
+        write(self.src, "four_ai_hub/service.py", "service v2\n")
+        self.files = ["4ai.py", "four_ai_hub/service.py"]
+        self.saved = (SU.lock_holder, SU.clear_stale)
+
+    def tearDown(self):
+        SU.lock_holder, SU.clear_stale = self.saved
+        self.tmp.cleanup()
+
+    def test_testing_is_written_before_tests_run(self):
+        seen = []
+
+        class Peek(FakeRun):
+            def __call__(inner, cmd, **kw):
+                seen.append(_records(self.dst)[-1]["action"])
+                return FakeRun.__call__(inner, cmd, **kw)
+        out = SU.apply(self.src, self.dst, self.files, run=Peek())
+        self.assertEqual(out["action"], "updated")
+        self.assertEqual(seen[0], "testing")  # 시험 중 죽으면 이것이 마지막 기록으로 남는다
+        self.assertEqual([r["action"] for r in _records(self.dst)], ["testing", "updated"])
+        self.assertEqual(SU.last_event(self.dst)["action"], "updated")
+
+    def test_busy_is_recorded_with_holder(self):
+        held = _hold(self.dst / ".selfupdate" / "lock")
+        try:
+            out = SU.apply(self.src, self.dst, self.files, run=FakeRun())
+        finally:
+            held.close()
+        self.assertEqual(out["action"], "busy")
+        rec = _records(self.dst)[-1]
+        self.assertEqual(rec["action"], "busy")
+        if Path("/proc/locks").exists():
+            self.assertEqual(rec["holder"]["pid"], os.getpid())
+            self.assertFalse(rec["holder"]["selfupdate"])  # 시험 프로세스 — 치우지 않는다
+        self.assertEqual(self.read_service(), "service v1\n")
+
+    def test_dry_run_busy_writes_nothing(self):
+        held = _hold(self.dst / ".selfupdate" / "lock")
+        try:
+            self.assertEqual(SU.apply(self.src, self.dst, self.files, dry_run=True, run=FakeRun())["action"], "busy")
+        finally:
+            held.close()
+        self.assertEqual(_records(self.dst), [])
+
+    def test_stale_selfupdate_lock_is_cleared_then_update_goes_on(self):
+        held = _hold(self.dst / ".selfupdate" / "lock")
+        cleared = []
+        SU.lock_holder = lambda _path: dict(STALE)
+
+        def fake_clear(holder):
+            cleared.append(holder["pid"])
+            held.close()  # 멈춘 프로세스가 끝나면 잠금이 풀린다
+            return True
+        SU.clear_stale = fake_clear
+        out = SU.apply(self.src, self.dst, self.files, run=FakeRun())
+        self.assertEqual(out["action"], "updated")
+        self.assertEqual(cleared, [999999])
+        self.assertEqual([r["action"] for r in _records(self.dst)], ["stale_lock_cleared", "testing", "updated"])
+        self.assertEqual(self.read_service(), "service v2\n")
+
+    def read_service(self):
+        return (self.dst / "four_ai_hub/service.py").read_text(encoding="utf-8")
+
+
+class TestLockHolder(unittest.TestCase):
+    def test_finds_real_holder_on_linux(self):
+        if not Path("/proc/locks").exists():
+            self.skipTest("리눅스 아님")
+        with tempfile.TemporaryDirectory() as tmp:
+            held = _hold(Path(tmp) / "lock")
+            try:
+                holder = SU.lock_holder(Path(tmp) / "lock")
+            finally:
+                held.close()
+            self.assertEqual(holder["pid"], os.getpid())
+            self.assertIsInstance(holder["age_s"], int)
+            self.assertIsNone(SU.lock_holder(Path(tmp) / "lock"))  # 놓으면 없다
+
+    def test_parses_proc_locks_and_skips_waiters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "lock"
+            lock.write_text("")
+            ino = os.stat(lock).st_ino
+            fake = Path(tmp) / "locks"
+            fake.write_text(f"1: POSIX  ADVISORY  WRITE 11 fd:01:{ino} 0 EOF\n"
+                            f"2: FLOCK  ADVISORY  WRITE 22 fd:01:999 0 EOF\n"
+                            f"3: -> FLOCK  ADVISORY  WRITE 33 fd:01:{ino} 0 EOF\n"
+                            f"3: FLOCK  ADVISORY  WRITE {os.getpid()} fd:01:{ino} 0 EOF\n")
+            self.assertEqual(SU.lock_holder(lock, proc_locks=str(fake))["pid"], os.getpid())
+            self.assertIsNone(SU.lock_holder(lock, proc_locks=str(Path(tmp) / "none")))
+
+    def test_only_old_selfupdate_processes_are_cleared(self):
+        import signal
+        calls = []
+
+        def kill(pgid, sig):
+            calls.append((pgid, sig))
+            if sig == 0:
+                raise ProcessLookupError
+        args = dict(kill=kill, getpgid=lambda pid: pid + 1, sleep=lambda _s: None)
+        self.assertFalse(SU.clear_stale({**STALE, "selfupdate": False}, **args))
+        self.assertFalse(SU.clear_stale({**STALE, "age_s": 60}, **args))
+        self.assertFalse(SU.clear_stale({**STALE, "pid": os.getpid()}, **args))
+        self.assertFalse(SU.clear_stale(None, **args))
+        self.assertEqual(calls, [])
+        self.assertTrue(SU.clear_stale(dict(STALE), **args))
+        self.assertEqual(calls, [(1000000, signal.SIGTERM), (1000000, 0)])
+
+    def test_bounded_run_ends_even_if_a_grandchild_keeps_the_pipe(self):
+        import subprocess
+        import time
+        code = ("import subprocess, sys, time; "
+                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)")
+        started = time.time()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            SU._run_bounded([sys.executable, "-c", code], ".", dict(os.environ), timeout=1)
+        self.assertLess(time.time() - started, 15)
 
 
 class TestRestartServe(unittest.TestCase):
