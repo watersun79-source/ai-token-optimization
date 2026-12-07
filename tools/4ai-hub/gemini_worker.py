@@ -15,6 +15,9 @@
 경계
   · 키는 `~/.gemini_api_key`(600) 한 곳에서만 읽고 로그·상태에 남기지 않는다.
   · 유료 모델·결제 경로를 쓰지 않는다. 실패하면 그 턴을 mock 으로 채우지 않고 다음 폴링에 다시 시도한다.
+  · 한도 장부(four_ai_hub/ledger.py): 429 를 받은 모델은 쉬게 하고 부르지 않는다. 모든 모델이 쉬면
+    API 를 부르지 않고 idle(quota_cooldown) — 예전에는 한도가 바닥나도 60초마다 두 모델을 다시 불렀다.
+    쓴 양 · 쉼은 상태 파일 `quota` 에 보인다.
   · 기존 worker.py·pickle-clone·허브 크론에는 손대지 않는다(자기 프로세스·자기 로그만).
   · 표준 라이브러리만 쓴다.
 
@@ -56,6 +59,7 @@ if str(HERE) not in sys.path:
 
 from adapters import base  # noqa: E402
 from four_ai_hub import consensus as C  # noqa: E402
+from four_ai_hub import ledger as L  # noqa: E402
 from four_ai_hub import memory  # noqa: E402
 from four_ai_hub import pipeline as P  # noqa: E402
 from four_ai_hub import service  # noqa: E402
@@ -253,16 +257,22 @@ def post(url: str, body: dict) -> tuple[int, dict | None, str]:
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
-            detail = exc.read(400).decode("utf-8", "replace")
+            # 429 의 한도 종류(PerDay · PerMinute)와 대기 초는 본문 뒤쪽에 있다 — 더 읽고 꼬리표로 남긴다.
+            detail = exc.read(6000 if exc.code == 429 else 400).decode("utf-8", "replace")
         except Exception:  # noqa: BLE001
             pass
-        return exc.code, None, f"http_{exc.code}:{detail[:180]}"
+        tag = L.tag_429(detail) if exc.code == 429 else ""
+        return exc.code, None, f"http_{exc.code}:{tag}{detail[:180]}"
     except Exception as exc:  # noqa: BLE001 - 종류만 남긴다
         return 0, None, type(exc).__name__
 
 
-def call_gemini(key: str, prompt: str, models: list[str]) -> tuple[str | None, str, dict, list[dict]]:
-    """성공하면 (model, text, usage, attempts) — 실패하면 (None, err, {}, attempts)."""
+def call_gemini(key: str, prompt: str, models: list[str],
+                ledger: "L.Ledger | None" = None) -> tuple[str | None, str, dict, list[dict]]:
+    """성공하면 (model, text, usage, attempts) — 실패하면 (None, err, {}, attempts).
+
+    ledger 가 있으면 호출마다 결과를 적는다(200 은 +1 · 쉼 풀기, 429 는 그 모델을 쉬게).
+    """
     attempts: list[dict] = []
     for model in models:
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
@@ -273,6 +283,8 @@ def call_gemini(key: str, prompt: str, models: list[str]) -> tuple[str | None, s
                                  "maxOutputTokens": 1600},
         }
         status, data, err = post(url, body)
+        if ledger is not None:
+            ledger.note(L.resource_for_model(model), status, err)
         if status == 200 and data:
             try:
                 cand = data["candidates"][0]
@@ -317,6 +329,24 @@ def advance_pickle(store: HubStore, reason: str = "") -> dict | None:
     return out
 
 
+# ---------------------------------------------------------------- 한도(쉼) 기록 — 바뀔 때만 한 줄
+
+_QUOTA = {"waiting": False}
+
+
+def quota_transition(waiting: bool, wait_s: float = 0.0, view: dict | None = None) -> None:
+    """모든 모델이 쉬기 시작할 때와 다시 부를 때만 로그에 남긴다(10초 폴링마다 쌓이지 않게)."""
+    if waiting and not _QUOTA["waiting"]:
+        log({"event": "quota_wait", "retry_in_s": int(wait_s), "quota": view or {}})
+    elif not waiting and _QUOTA["waiting"]:
+        log({"event": "quota_resume"})
+    _QUOTA["waiting"] = waiting
+
+
+def gemini_resources(models=None) -> list[str]:
+    return [r for r in (L.resource_for_model(m) for m in (models or MODELS)) if r]
+
+
 # ---------------------------------------------------------------- 한 턴
 
 def handle_turn(store: HubStore, key: str) -> dict:
@@ -333,6 +363,15 @@ def handle_turn(store: HubStore, key: str) -> dict:
     if not turn or turn.get("status") != "waiting":
         return {"action": "idle", "why": f"gemini_status={turn and turn.get('status')}"}
 
+    ledger = L.open_ledger(store.root, store.repo())
+    models = ledger.usable(MODELS) if ledger else list(MODELS)
+    if not models:
+        # 모든 모델이 한도로 쉬는 중 — API 를 부르지 않는다. 오래 쉬면 run_pipeline 이 이 차례를 건너뛴다.
+        wait = ledger.blocked_all(gemini_resources())
+        quota_transition(True, wait, ledger.view(gemini_resources()))
+        return {"action": "idle", "why": "quota_cooldown", "retry_in_s": int(wait)}
+    quota_transition(False)
+
     canonical = memory.canonical_sha(store.repo())
     real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
     prev = p["submissions"][-1]["agent"] if p["submissions"] else "claude"
@@ -341,7 +380,7 @@ def handle_turn(store: HubStore, key: str) -> dict:
     snippets = memory.search(store.repo(), p.get("question", ""), limit=5)
     prompt = build_prompt(p.get("question", ""), p.get("canonical_sha") or canonical, snippets, handoff)
     started = time.time()
-    model, text, usage, attempts = call_gemini(key, prompt, MODELS)
+    model, text, usage, attempts = call_gemini(key, prompt, models, ledger)
     if not model:
         log({"event": "api_failed", "attempts": attempts, "sec": round(time.time() - started, 1)})
         return {"action": "failed", "attempts": attempts}
@@ -350,7 +389,9 @@ def handle_turn(store: HubStore, key: str) -> dict:
         log({"event": "no_json", "model": model, "chars": len(text),
              "head": text[:180], "sec": round(time.time() - started, 1)})
         # 깨진/잘린 JSON 은 재호출로 대개 바로 낫는다 — 3/4 에서 60초 멈추지 않게 한 번만 더 부른다.
-        model2, text2, usage2, attempts2 = call_gemini(key, prompt, MODELS)
+        retry_models = ledger.usable(models) if ledger else models
+        model2, text2, usage2, attempts2 = (call_gemini(key, prompt, retry_models, ledger) if retry_models
+                                            else (None, "quota_cooldown", {}, []))
         attempts = attempts + [dict(a, retry=1) for a in attempts2]
         obj = base.extract_json(text2 or "")
         if obj and model2:
@@ -467,6 +508,9 @@ def main() -> int:
                     state["last_turn_at"] = now_iso()
                 if adv and adv.get("action") == "completed":
                     state["last_4of4_at"] = now_iso()
+                ledger = L.open_ledger(store.root, store.repo())
+                if ledger is not None:
+                    state["quota"] = ledger.view(gemini_resources())
                 save_state(state)
                 if out.get("action") == "failed":
                     wait_until = time.time() + max(60, POLL * 3)  # 실패는 천천히 다시

@@ -1,0 +1,178 @@
+# -*- coding: utf-8 -*-
+"""한도 장부 연결 — 허브(gemini_worker · run_pipeline)가 무료 AI 를 부르기 전에 한도 장부를 본다.
+
+왜
+  2026-12-07 실측: Gemini 무료 한도가 바닥나 429 가 나도 gemini_worker 는 실패 뒤 60초마다 모델 두 개를
+  다시 불렀다(하루 최대 약 2,880번 헛호출). 그동안 gemini 차례는 30분 시한까지 서 있었다.
+
+어떻게
+  · 제공자의 429 가 진실이다. 429 를 받으면 그 모델의 자원을 장부에서 쉬게 한다(resilience.quota.mark_limited):
+    하루 한도(PerDay)면 그 창(태평양 시각 자정)까지, 분당 한도면 알려 준 초만큼, 모르면 2·4·8…분.
+  · 쉬는 모델은 부르지 않는다. 모든 모델이 쉬면 워커는 API 를 부르지 않고 idle(quota_cooldown).
+  · 오래(SKIP_AFTER_S 이상) 쉬어야 하면 run_pipeline 이 그 차례를 시한까지 기다리지 않고 바로 건너뛴다
+    (service.SKIP_NOW_ERRORS 의 quota_exhausted).
+  · 성공(200)은 장부에 1을 더하고 쉼을 푼다 — 상태(used/limit/state)로 사용량을 본다.
+
+실패에 열려 있다(fail-open)
+  장부(저장소의 tools/resilience)가 없거나 깨져도 허브는 예전처럼 돈다 — 모든 함수가 예외를 삼키고
+  '막지 않음' 쪽 값을 돌려준다. 장부 파일은 <허브 루트>/ledger.db(SQLite WAL) 하나다.
+  끄기: FOURAI_LEDGER=0.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+SKIP_AFTER_S = 900  # 이만큼 넘게 쉬어야 하면 그 차례를 바로 건너뛴다(짧은 분당 제한은 기다린다)
+DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
+CHATGPT_BRIDGE = "workers_ai_gpt_oss"
+_OFF = ("0", "false", "no", "off")
+_CACHE: dict[tuple[str, str], "Ledger"] = {}
+
+
+def gemini_models(environ=None) -> list[str]:
+    env = os.environ if environ is None else environ
+    raw = env.get("FOURAI_GEMINI_MODELS") or DEFAULT_GEMINI_MODELS
+    return [m.strip() for m in raw.split(",") if m.strip()]
+
+
+def resource_for_model(model: str | None) -> str | None:
+    """Gemini 모델 이름 → 장부 자원. 모르는 모델은 None(장부가 막지 않는다)."""
+    m = (model or "").lower()
+    if "gemini" not in m:
+        return None
+    if "flash-lite" in m:
+        return "gemini_flash_lite"
+    if "flash" in m:
+        return "gemini_flash"
+    return None
+
+
+_RETRY = re.compile(r"(?:retry[ _-]?in|retry=|retryDelay\"?\s*:\s*\"?)\s*([0-9]+(?:\.[0-9]+)?)\s*s?", re.I)
+
+
+def classify_429(text: str) -> tuple[str, float | None]:
+    """429 본문에서 한도 종류와 대기 초를 읽는다 → ("day"|"minute"|"", 초 또는 None)."""
+    t = text or ""
+    m = _RETRY.search(t)
+    retry = float(m.group(1)) if m else None
+    if "quota=day" in t or "PerDay" in t:
+        return "day", retry
+    if "quota=minute" in t or "PerMinute" in t:
+        return "minute", retry
+    return "", retry
+
+
+def tag_429(detail: str) -> str:
+    """로그용 짧은 꼬리표 — 본문 앞부분이 잘려도 한도 종류는 남긴다."""
+    kind, retry = classify_429(detail)
+    bits = []
+    if kind:
+        bits.append(f"quota={kind}")
+    if retry is not None:
+        bits.append(f"retry={int(retry)}")
+    return (";".join(bits) + ";") if bits else ""
+
+
+class Ledger:
+    def __init__(self, conn, limits: dict, quota_mod, path: Path):
+        self.conn, self.limits, self.Q, self.path = conn, limits, quota_mod, path
+
+    def blocked_s(self, resource: str | None, now: float | None = None) -> float:
+        """쉼이 남은 초. 장부에 없는 자원 · 오류는 0(막지 않음)."""
+        if not resource or resource not in self.limits:
+            return 0.0
+        try:
+            return float(self.Q.cooling(self.conn, self.limits, resource, now=now))
+        except Exception:  # noqa: BLE001 - fail-open
+            return 0.0
+
+    def blocked_all(self, resources, now: float | None = None) -> float:
+        """모든 자원이 쉴 때만 그 중 가장 짧은 쉼(초). 하나라도 쓸 수 있으면 0."""
+        waits = [self.blocked_s(r, now) for r in resources]
+        return min(waits) if waits else 0.0
+
+    def usable(self, models, now: float | None = None) -> list[str]:
+        return [m for m in models if self.blocked_s(resource_for_model(m), now) <= 0]
+
+    def note(self, resource: str | None, status: int, detail: str = "", now: float | None = None) -> dict | None:
+        """호출 결과를 적는다 — 200 은 +1 · 쉼 풀기, 429 는 쉼. 그 밖은 적지 않는다."""
+        if not resource or resource not in self.limits:
+            return None
+        try:
+            if status == 200:
+                self.Q.clear_limited(self.conn, resource)
+                return self.Q.record(self.conn, self.limits, resource, 1, now=now)
+            if status == 429:
+                kind, retry = classify_429(detail)
+                return self.Q.mark_limited(self.conn, self.limits, resource, whole_window=(kind == "day"),
+                                           seconds=None if kind == "day" else retry,
+                                           reason=f"429:{kind or '?'}", now=now)
+        except Exception:  # noqa: BLE001 - fail-open
+            return None
+        return None
+
+    def exhaust(self, resource: str | None, reason: str = "", now: float | None = None) -> dict | None:
+        """창이 끝나야 풀리는 한도(예: 브리지 Worker 의 daily_cap)를 적는다."""
+        if not resource or resource not in self.limits:
+            return None
+        try:
+            return self.Q.mark_limited(self.conn, self.limits, resource, whole_window=True,
+                                       reason=reason, now=now)
+        except Exception:  # noqa: BLE001 - fail-open
+            return None
+
+    def view(self, resources=None, now: float | None = None) -> dict:
+        """상태 파일용 요약 {자원: {used, limit, state, cooling_s?}}."""
+        try:
+            rows = self.Q.status(self.conn, self.limits, now=now)
+        except Exception:  # noqa: BLE001 - fail-open
+            return {}
+        want = set(resources) if resources else None
+        out = {}
+        for r in rows:
+            if want is not None and r["resource"] not in want:
+                continue
+            item = {"used": r["used"], "limit": r["limit"], "state": r["state"]}
+            if r.get("cooling_s"):
+                item["cooling_s"] = r["cooling_s"]
+            out[r["resource"]] = item
+        return out
+
+
+def _find_tools(repo) -> Path | None:
+    """기준본 저장소(store.repo())의 tools — 거기 장부 코드가 없으면 None."""
+    if not repo:
+        return None
+    tools = Path(repo).expanduser() / "tools"
+    if (tools / "resilience" / "quota.py").is_file() and (tools / "resilience" / "quotas.json").is_file():
+        return tools
+    return None
+
+
+def open_ledger(root, repo=None) -> Ledger | None:
+    """<root>/ledger.db 장부를 연다. 쓸 수 없으면 None — 부르는 쪽은 예전처럼 돈다."""
+    if str(os.environ.get("FOURAI_LEDGER", "1")).strip().lower() in _OFF:
+        return None
+    try:
+        tools = _find_tools(repo)
+        if tools is None:
+            return None
+        root = Path(root).expanduser().resolve()
+        key = (str(root), str(tools))
+        if key in _CACHE:
+            return _CACHE[key]
+        if str(tools) not in sys.path:
+            sys.path.append(str(tools))  # 뒤에 붙인다 — 허브 · 표준 모듈을 가리지 않는다
+        from resilience import quota as Q
+        from resilience import store as S
+        limits = Q.load_limits(tools / "resilience" / "quotas.json")
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "ledger.db"
+        ledger = Ledger(S.connect(path), limits, Q, path)
+        _CACHE[key] = ledger
+        return ledger
+    except Exception:  # noqa: BLE001 - fail-open
+        return None

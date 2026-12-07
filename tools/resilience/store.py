@@ -45,6 +45,14 @@ CREATE TABLE IF NOT EXISTS quota (
   used REAL NOT NULL,
   PRIMARY KEY (resource, window_key)
 );
+CREATE TABLE IF NOT EXISTS cooldown (
+  resource TEXT PRIMARY KEY,
+  window_key TEXT NOT NULL,
+  until REAL NOT NULL,
+  strikes INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT '',
+  updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS playbook (
   signature TEXT PRIMARY KEY,
   fix TEXT NOT NULL,

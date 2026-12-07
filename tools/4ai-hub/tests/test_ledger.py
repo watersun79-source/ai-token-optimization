@@ -1,0 +1,333 @@
+# -*- coding: utf-8 -*-
+"""한도 장부 연결(four_ai_hub/ledger.py) — 429 를 받은 무료 모델은 쉬게 하고, 모두 쉬면 부르지 않는다.
+
+2026-12-07 실측: Gemini 무료 한도가 바닥나도 gemini_worker 는 실패 뒤 60초마다 모델 두 개를 다시 불렀고
+gemini 차례는 30분 시한까지 서 있었다. 장부(저장소 tools/resilience)가 없으면 예전처럼 돈다(fail-open).
+"""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from datetime import timedelta
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HUB))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if "gemini_worker" not in sys.modules:
+    os.environ["FOURAI_ROOT"] = tempfile.mkdtemp(prefix="ledger-gw-root-")
+import gemini_worker as GW  # noqa: E402
+from adapters import base as adapter_base  # noqa: E402
+from four_ai_hub import ledger as L  # noqa: E402
+from four_ai_hub import memory, pipeline, schema, service  # noqa: E402
+from four_ai_hub import selfupdate as SU  # noqa: E402
+from helpers import make_store  # noqa: E402
+
+DAY_429 = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                "message": "You exceeded your current quota. " + "x" * 300,
+                                "details": [{"violations": [{"quotaId":
+                                             "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+                                            {"retryDelay": "41s"}]}})
+MINUTE_429 = ('{"error":{"code":429,"message":"Quota exceeded. Please retry in 41.6s.",'
+              '"details":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}}')
+
+
+def _find_resilience() -> Path | None:
+    env = [Path(os.environ["FOURAI_REPO"])] if os.environ.get("FOURAI_REPO") else []
+    for repo in [*HUB.parents, *env, Path.home() / "pickle-memory" / "repo"]:
+        res = repo / "tools" / "resilience"
+        if (res / "quota.py").is_file() and (res / "quotas.json").is_file():
+            return res
+    return None
+
+
+RES = _find_resilience()
+needs_res = unittest.skipUnless(RES, "tools/resilience 없음(설치본 임시 트리)")
+
+
+def store_with_ledger(tmp: Path):
+    store = make_store(tmp)
+    (store.repo() / "tools").mkdir()
+    os.symlink(RES, store.repo() / "tools" / "resilience")
+    return store
+
+
+class TestClassify429(unittest.TestCase):
+    def test_daily_and_minute_limits_are_told_apart(self):
+        self.assertEqual(L.classify_429(DAY_429), ("day", 41.0))
+        self.assertEqual(L.classify_429(MINUTE_429), ("minute", 41.6))
+        self.assertEqual(L.classify_429("http_429:"), ("", None))
+
+    def test_tag_survives_truncated_log_text(self):
+        tag = L.tag_429(DAY_429)
+        self.assertEqual(tag, "quota=day;retry=41;")
+        err = f"http_429:{tag}{DAY_429[:180]}"  # 본문 앞 180자에는 quotaId 가 없다
+        self.assertNotIn("PerDay", DAY_429[:180])
+        self.assertEqual(L.classify_429(err)[0], "day")
+        self.assertEqual(L.tag_429("{}"), "")
+
+    def test_model_to_resource(self):
+        self.assertEqual(L.resource_for_model("gemini-3.5-flash-lite"), "gemini_flash_lite")
+        self.assertEqual(L.resource_for_model("models/gemini-2.5-flash"), "gemini_flash")
+        self.assertIsNone(L.resource_for_model("gemini-3-pro"))
+        self.assertIsNone(L.resource_for_model(None))
+        self.assertEqual(L.gemini_models({"FOURAI_GEMINI_MODELS": " a , b ,"}), ["a", "b"])
+        self.assertEqual(L.gemini_models({}), ["gemini-3.5-flash-lite", "gemini-3.5-flash"])
+
+
+class TestOpenLedger(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = os.environ.pop("FOURAI_LEDGER", None)
+
+    def tearDown(self):
+        os.environ.pop("FOURAI_LEDGER", None)
+        if self.saved is not None:
+            os.environ["FOURAI_LEDGER"] = self.saved
+        self.tmp.cleanup()
+
+    def test_repo_without_ledger_code_is_none(self):
+        store = make_store(Path(self.tmp.name))
+        self.assertIsNone(L.open_ledger(store.root, store.repo()))
+        self.assertIsNone(L.open_ledger(store.root, None))
+
+    @needs_res
+    def test_opens_once_and_can_be_turned_off(self):
+        store = store_with_ledger(Path(self.tmp.name))
+        led = L.open_ledger(store.root, store.repo())
+        self.assertIsNotNone(led)
+        self.assertEqual(led.path, store.root.resolve() / "ledger.db")
+        self.assertIs(L.open_ledger(store.root, store.repo()), led)
+        os.environ["FOURAI_LEDGER"] = "0"
+        self.assertIsNone(L.open_ledger(store.root, store.repo()))
+
+    def test_broken_ledger_never_blocks(self):
+        class Boom:
+            def __getattr__(self, _name):
+                def fail(*_a, **_k):
+                    raise RuntimeError("db gone")
+                return fail
+        led = L.Ledger(None, {"gemini_flash_lite": {"limit": 1, "window": "day_pt"}}, Boom(), Path("x"))
+        self.assertEqual(led.blocked_s("gemini_flash_lite"), 0)
+        self.assertEqual(led.usable(["gemini-3.5-flash-lite"]), ["gemini-3.5-flash-lite"])
+        self.assertIsNone(led.note("gemini_flash_lite", 429, DAY_429))
+        self.assertEqual(led.view(), {})
+
+
+@needs_res
+class TestLedgerNotes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_daily_429_rests_the_model_until_reset_and_success_clears(self):
+        self.led.note("gemini_flash_lite", 429, "http_429:" + L.tag_429(DAY_429))
+        self.assertGreater(self.led.blocked_s("gemini_flash_lite"), 60)
+        models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        self.assertEqual(self.led.usable(models), ["gemini-3.5-flash"])
+        self.assertEqual(self.led.blocked_all(["gemini_flash_lite", "gemini_flash"]), 0)
+        self.led.note("gemini_flash_lite", 200)
+        self.assertEqual(self.led.blocked_s("gemini_flash_lite"), 0)
+        self.assertEqual(self.led.view(["gemini_flash_lite"])["gemini_flash_lite"]["used"], 1)
+
+    def test_minute_429_waits_only_the_hinted_seconds(self):
+        out = self.led.note("gemini_flash", 429, MINUTE_429, now=1_796_600_000.0)
+        self.assertEqual(out["cooling_s"], 41)
+        self.assertLess(self.led.blocked_s("gemini_flash", now=1_796_600_000.0), L.SKIP_AFTER_S)
+
+    def test_unknown_resources_and_other_statuses_are_not_written(self):
+        self.assertIsNone(self.led.note(None, 429))
+        self.assertIsNone(self.led.note("no_such", 200))
+        self.assertIsNone(self.led.note("gemini_flash", 500))
+        self.assertEqual(self.led.view(["gemini_flash"])["gemini_flash"]["used"], 0)
+
+
+@needs_res
+class TestWorkerUsesLedger(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        self.store = store_with_ledger(tmp)
+        self.led = L.open_ledger(self.store.root, self.store.repo())
+        self.saved = (GW.LOG_PATH, GW.STATE_PATH, GW.post)
+        GW.LOG_PATH = tmp / "gw.log"
+        GW.STATE_PATH = tmp / "gw-state.json"
+        GW._QUOTA["waiting"] = False
+        self.urls = []
+        p = pipeline.new_pipeline("한도 시험", memory.canonical_sha(self.store.repo()), schema.now_iso())
+        for agent in ("chatgpt", "claude"):
+            pipeline.skip_turn(p, agent, schema.now_iso(), reason="test")
+        pipeline.PipelineStore(self.store.root).save(p)
+
+    def tearDown(self):
+        GW.LOG_PATH, GW.STATE_PATH, GW.post = self.saved
+        GW._QUOTA["waiting"] = False
+        self.tmp.cleanup()
+
+    def events(self):
+        if not GW.LOG_PATH.exists():
+            return []
+        return [json.loads(x) for x in GW.LOG_PATH.read_text(encoding="utf-8").splitlines()]
+
+    def test_429_day_rests_first_model_and_falls_through(self):
+        ok = {"candidates": [{"content": {"parts": [{"text": '{"claims":[]}'}]}}],
+              "usageMetadata": {"totalTokenCount": 5}}
+
+        def fake(url, body):
+            self.urls.append(url.split(":generateContent")[0].rsplit("/", 1)[-1])
+            if "flash-lite" in url:
+                return 429, None, "http_429:" + L.tag_429(DAY_429)
+            return 200, ok, ""
+        GW.post = fake
+        models = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        model, _text, _usage, _att = GW.call_gemini("k", "p", models, self.led)
+        self.assertEqual(model, "gemini-3.5-flash")
+        self.assertEqual(self.led.usable(models), ["gemini-3.5-flash"])
+        view = self.led.view(["gemini_flash", "gemini_flash_lite"])
+        self.assertEqual(view["gemini_flash"]["used"], 1)
+        self.assertEqual(view["gemini_flash_lite"]["state"], "red")
+
+    def test_all_models_resting_means_no_api_call_and_one_log_line(self):
+        for r in GW.gemini_resources():
+            self.led.exhaust(r, reason="test")
+        GW.post = lambda *a, **k: self.fail("쉬는 모델을 불렀다")
+        for _ in range(3):
+            out = GW.handle_turn(self.store, "k")
+            self.assertEqual((out["action"], out["why"]), ("idle", "quota_cooldown"))
+            self.assertGreater(out["retry_in_s"], 0)
+        waits = [e for e in self.events() if e["event"] == "quota_wait"]
+        self.assertEqual(len(waits), 1)  # 폴링마다 쌓이지 않는다
+        self.assertEqual(waits[0]["quota"][GW.gemini_resources()[0]]["state"], "red")
+
+    def test_only_resting_model_is_skipped(self):
+        first, rest = GW.MODELS[0], GW.MODELS[1:]
+        if not rest or not L.resource_for_model(first):
+            self.skipTest("모델이 하나뿐")
+        self.led.exhaust(L.resource_for_model(first), reason="test")
+
+        def fake(url, body):
+            self.urls.append(url.split(":generateContent")[0].rsplit("/", 1)[-1])
+            return 500, None, "http_500"
+        GW.post = fake
+        out = GW.handle_turn(self.store, "k")
+        self.assertEqual(out["action"], "failed")
+        self.assertNotIn(first, self.urls)
+        self.assertEqual(self.urls, rest)
+
+    def test_post_tags_429_with_quota_kind(self):
+        GW.post = self.saved[2]
+        saved = GW.urllib.request.urlopen
+
+        def raise_429(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {},
+                                         io.BytesIO(DAY_429.encode()))
+        GW.urllib.request.urlopen = raise_429
+        try:
+            status, data, err = GW.post("https://example.invalid/m:generateContent?key=k", {})
+        finally:
+            GW.urllib.request.urlopen = saved
+        self.assertEqual((status, data), (429, None))
+        self.assertTrue(err.startswith("http_429:quota=day;retry=41;"), err)
+        self.assertNotIn("key=k", err)
+
+
+@needs_res
+class TestPipelineSkipsOnQuota(unittest.TestCase):
+    T0 = "2026-12-07T21:00:00+09:00"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        self.store = store_with_ledger(tmp)
+        self.led = L.open_ledger(self.store.root, self.store.repo())
+        self.keys = tmp / "keys.env"
+        self.keys.write_text("", encoding="utf-8")
+        self.saved_env = os.environ.pop("FOURAI_TURN_TIMEOUT_MIN", None)
+        self.orig_post = adapter_base.post_json
+        self.calls = 0
+
+    def tearDown(self):
+        adapter_base.post_json = self.orig_post
+        os.environ.pop("FOURAI_TURN_TIMEOUT_MIN", None)
+        if self.saved_env is not None:
+            os.environ["FOURAI_TURN_TIMEOUT_MIN"] = self.saved_env
+        self.tmp.cleanup()
+
+    def at(self, minutes):
+        return schema.parse_iso(self.T0) + timedelta(minutes=minutes)
+
+    def fresh_pipeline(self, skip=()):
+        p = pipeline.new_pipeline("한도 시험", memory.canonical_sha(self.store.repo()), self.T0)
+        for agent in skip:
+            pipeline.skip_turn(p, agent, self.T0, reason="test")
+        pipeline.PipelineStore(self.store.root).save(p)
+
+    def run_at(self, minutes):
+        return service.run_pipeline(self.store, allow_mock=False, keys_path=self.keys, now=self.at(minutes))
+
+    def test_gemini_resting_all_day_is_skipped_at_once(self):
+        self.fresh_pipeline(skip=("chatgpt", "claude"))
+        for r in ("gemini_flash_lite", "gemini_flash"):
+            self.led.exhaust(r, reason="test", now=self.at(1).timestamp())
+        result = self.run_at(1)
+        self.assertEqual(result["log"][0], {"agent": "gemini", "status": "skipped", "mode": "timeout",
+                                            "reason": "quota_exhausted;skip_now"})
+
+    def test_short_rest_still_waits_for_the_worker(self):
+        self.fresh_pipeline(skip=("chatgpt", "claude"))
+        for r in ("gemini_flash_lite", "gemini_flash"):
+            self.led.note(r, 429, MINUTE_429, now=self.at(1).timestamp())
+        result = self.run_at(1)
+        self.assertEqual(result["log"][0]["agent"], "gemini")
+        self.assertEqual(result["log"][0]["status"], "waiting")
+
+    def bridge(self, status, content=None):
+        self.keys.write_text("FOURAI_BRIDGE_URL=https://hub.example\nFOURAI_ORACLE_TOKEN=oracle-tok\n",
+                             encoding="utf-8")
+
+        def fake(*a, **k):
+            self.calls += 1
+            if status == 200:
+                return 200, {"choices": [{"message": {"content": content}}]}, ""
+            return status, None, f"http_{status}"
+        adapter_base.post_json = fake
+
+    def test_daily_cap_is_remembered_so_next_pipeline_does_not_call(self):
+        self.bridge(429)
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "daily_cap;skip_now")
+        self.assertEqual(self.calls, 1)
+        self.assertGreater(self.led.blocked_s(L.CHATGPT_BRIDGE, now=self.at(2).timestamp()), L.SKIP_AFTER_S)
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(2)["log"][0]["reason"], "quota_exhausted;skip_now")
+        self.assertEqual(self.calls, 1)  # 두 번째 파이프라인은 Worker 를 부르지 않았다
+
+    def test_bridge_success_is_counted(self):
+        self.bridge(200, '{"claims":[],"next_actions":[]}')
+        self.fresh_pipeline()
+        self.run_at(1)
+        used = self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"]
+        self.assertEqual(used, 1)
+
+    def test_direct_openai_key_is_outside_the_ledger(self):
+        self.led.exhaust(L.CHATGPT_BRIDGE, reason="test", now=self.at(1).timestamp())
+        self.keys.write_text("FOURAI_LIVE=1\nOPENAI_API_KEY=sk-test\n", encoding="utf-8")
+        adapters = service._adapters(self.keys, root=self.store.repo())
+        self.assertEqual(service._slot_resources(adapters, "chatgpt", self.keys), [])
+
+
+class TestShippedBySelfupdate(unittest.TestCase):
+    def test_ledger_is_deployed(self):
+        for f in ("four_ai_hub/ledger.py", "tests/test_ledger.py"):
+            self.assertIn(f, SU.DEPLOY_FILES)
+
+
+if __name__ == "__main__":
+    unittest.main()

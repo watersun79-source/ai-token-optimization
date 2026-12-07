@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import consensus as C
+from . import ledger as L
 from . import memory
 from . import pipeline as P
 from . import reward as R
@@ -41,7 +42,9 @@ DEFAULT_TURN_TIMEOUT_MIN = 30.0
 # daily_cap: 브리지 Worker 의 Workers AI 하루 상한(LLM_DAILY_CAP) 소진, 00:00 UTC(09:00 KST)에 풀린다.
 # 2026-12-07 실측: 파이프라인이 시간당 약 3번 chatgpt 를 불러(09:00~12:41 KST 10번) 상한 30 이
 # 저녁 7~8시 KST 에 닿는다. 그 뒤 매 파이프라인이 chatgpt 차례에서 30분씩 서 있지 않게 한다.
-SKIP_NOW_ERRORS = ("daily_cap",)
+# quota_exhausted: 한도 장부(four_ai_hub/ledger.py)가 그 차례의 무료 모델이 모두 오래(L.SKIP_AFTER_S 이상)
+# 쉬어야 한다고 적었다(제공자 429 · 브리지 daily_cap). 부르지도 기다리지도 않고 바로 넘긴다.
+SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted")
 
 
 def turn_timeout_s(keys_path=None) -> float:
@@ -320,6 +323,27 @@ def _next_question(store: HubStore) -> str:
     return questions[len(store.rounds()) % len(questions)]
 
 
+def _slot_resources(adapters: dict, agent: str, keys_path=None) -> list[str]:
+    """그 차례가 쓰는 무료 한도 자원(장부 이름). 모르면 [] — 장부가 막지 않는다.
+
+    · chatgpt: 브리지 Worker(Workers AI gpt-oss)로 갈 때만. 직접 키 · Groq 등은 장부 밖이다.
+    · gemini: 허브 안에 Gemini 경로(키 · 중계)가 없고 gemini_worker 만 부를 때 — 그 워커의 모델들.
+    """
+    try:
+        hub_dir = Path(__file__).resolve().parents[1]
+        if str(hub_dir) not in sys.path:
+            sys.path.insert(0, str(hub_dir))
+        from adapters import base, openai_adapter
+        if agent == "chatgpt":
+            picked = openai_adapter.route(base.load_keys(keys_path))
+            return [L.CHATGPT_BRIDGE] if picked and picked[0].get("host") == "workers-ai" else []
+        if agent == "gemini" and not adapters["gemini"].available():
+            return [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r]
+    except Exception:  # noqa: BLE001 - fail-open
+        return []
+    return []
+
+
 def _adapter_proposal(adapters: dict, agent: str, question: str, canonical: str,
                       snippets: list[dict], handoff: dict, allow_mock: bool):
     adapter = adapters[agent]
@@ -539,6 +563,8 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
         p["canonical_sha"] = canonical
     adapters = _adapters(keys_path, root=store.repo())
     inbox = store.latest_round_submissions(max_age_h=24, limit=60)
+    ledger = L.open_ledger(store.root, store.repo())
+    t_now = now_dt.timestamp()
     log = []
     while True:
         agent = P.expected_agent(p)
@@ -554,11 +580,21 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
             handoff = P.build_handoff(C.build_consensus(real), p["submissions"], prev,
                                       canonical, p["question"])
             snippets = memory.search(store.repo(), p["question"], limit=3)
-            try:
-                proposal, mode = _adapter_proposal(adapters, agent, p["question"], canonical,
-                                                   snippets, handoff, allow_mock)
-            except Exception as exc:  # noqa: BLE001
-                proposal, mode = None, f"error:{type(exc).__name__}"
+            res = _slot_resources(adapters, agent, keys_path) if ledger else []
+            if res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
+                # 장부가 '오늘(이 창)은 안 풀린다'고 한다 — 부르지 않는다(토큰 · 요청 0).
+                proposal, mode = {"agent": agent, "mode": "live", "error": "quota_exhausted"}, "live"
+            else:
+                try:
+                    proposal, mode = _adapter_proposal(adapters, agent, p["question"], canonical,
+                                                       snippets, handoff, allow_mock)
+                except Exception as exc:  # noqa: BLE001
+                    proposal, mode = None, f"error:{type(exc).__name__}"
+                if ledger and agent == "chatgpt" and res and mode == "live" and proposal:
+                    if proposal.get("error") == "daily_cap":
+                        ledger.exhaust(res[0], reason="daily_cap", now=t_now)
+                    elif not proposal.get("error"):
+                        ledger.note(res[0], 200, now=t_now)
             stalled = None
             if not proposal:
                 stalled = {"agent": agent, "status": "waiting", "mode": mode}

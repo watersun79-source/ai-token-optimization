@@ -266,6 +266,52 @@ class TestResilienceQuota(_DB):
             self.assertIn(name, limits)  # 해결 사다리의 AI 칸은 모두 장부에 있어야 한다
 
 
+class TestResilienceCooldown(_DB):
+    """제공자 429 — 장부 숫자보다 429 가 진실이다. 쉬는 동안 고르지 않고, 성공하면 바로 푼다."""
+
+    def test_unknown_429_backs_off_2_4_8_minutes(self):
+        waits = [Q.mark_limited(self.conn, LIMITS, "mid", now=T0)["cooling_s"] for _ in range(3)]
+        self.assertEqual(waits, [120, 240, 480])
+        self.assertEqual(Q.cooling(self.conn, LIMITS, "mid", now=T0 + 100), 380)
+
+    def test_cooling_resource_is_not_picked_or_used_then_frees(self):
+        Q.mark_limited(self.conn, LIMITS, "mid", now=T0)
+        self.assertFalse(Q.room(self.conn, LIMITS, "mid", now=T0 + 60))
+        self.assertEqual(Q.pick(self.conn, LIMITS, ["mid", "cheap"], now=T0 + 60), "cheap")
+        ok, info = Q.use(self.conn, LIMITS, "mid", now=T0 + 60)
+        self.assertFalse(ok)
+        self.assertEqual((info["used"], info["state"], info["cooling_s"]), (0, "red", 60))
+        self.assertTrue(Q.room(self.conn, LIMITS, "mid", now=T0 + 121))
+
+    def test_daily_limit_rests_until_the_window_resets(self):
+        out = Q.mark_limited(self.conn, LIMITS, "mid", whole_window=True, now=T0)
+        self.assertEqual(out["until"], Q.reset_at("day_utc", T0))
+        self.assertFalse(Q.room(self.conn, LIMITS, "mid", now=Q.reset_at("day_utc", T0) - 1))
+        self.assertTrue(Q.room(self.conn, LIMITS, "mid", now=Q.reset_at("day_utc", T0) + 1))
+
+    def test_provider_hint_and_cap_at_window_end(self):
+        self.assertEqual(Q.mark_limited(self.conn, LIMITS, "mid", seconds=41.6, now=T0)["cooling_s"], 41)
+        end = Q.reset_at("day_utc", T0)
+        out = Q.mark_limited(self.conn, LIMITS, "mid", seconds=10 * 86400, now=end - 30)
+        self.assertEqual(out["until"], end)  # 초기화 뒤에는 곧바로 다시 시도한다
+
+    def test_success_clears_strikes_and_new_window_restarts_them(self):
+        for _ in range(3):
+            Q.mark_limited(self.conn, LIMITS, "mid", now=T0)
+        Q.clear_limited(self.conn, "mid")
+        self.assertEqual(Q.cooling(self.conn, LIMITS, "mid", now=T0), 0)
+        self.assertEqual(Q.mark_limited(self.conn, LIMITS, "mid", now=T0)["strikes"], 1)
+        nxt = Q.reset_at("day_utc", T0) + 5
+        self.assertEqual(Q.mark_limited(self.conn, LIMITS, "mid", now=nxt)["strikes"], 1)
+
+    def test_status_shows_cooling_and_unknown_resource_is_free(self):
+        Q.mark_limited(self.conn, LIMITS, "cheap", now=T0)
+        st = {s["resource"]: s for s in Q.status(self.conn, LIMITS, now=T0 + 20)}
+        self.assertEqual((st["cheap"]["state"], st["cheap"]["cooling_s"]), ("red", 100))
+        self.assertNotIn("cooling_s", st["mid"])
+        self.assertEqual(Q.cooling(self.conn, LIMITS, "unknown", now=T0), 0)
+
+
 class TestResilienceFailover(unittest.TestCase):
     def test_all_up_is_normal(self):
         p = F.plan({n: True for n in F.NODES})
