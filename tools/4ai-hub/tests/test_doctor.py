@@ -72,6 +72,15 @@ class TestDiagnose(unittest.TestCase):
         self.assertEqual(codes(D.diagnose(state=st, status=healthy_status(), now=T0)),
                          ["warn:deploy_stuck:hub"])
 
+    def test_render_sleeping_between_pings_is_normal(self):
+        ss = healthy_status()
+        ss["render"] = {"url": "https://view.example", "last_ok_age_s": 1295}  # 30분 간격 · 15분 잠
+        self.assertEqual(D.diagnose(state=healthy_state(), status=ss, now=T0), [])
+        ss["render"]["last_ok_age_s"] = 4 * 3600
+        self.assertEqual(codes(D.diagnose(state=healthy_state(), status=ss, now=T0)), ["warn:render_stale:render"])
+        ss["render"] = None  # RENDER_URL 이 없으면 보지 않는다
+        self.assertEqual(D.diagnose(state=healthy_state(), status=ss, now=T0), [])
+
     def test_worker_unreachable(self):
         self.assertEqual(codes(D.diagnose(state=None, status=None, now=T0)), ["critical:worker_down:worker"])
 

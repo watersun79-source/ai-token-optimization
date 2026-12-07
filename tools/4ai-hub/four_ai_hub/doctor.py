@@ -19,6 +19,7 @@
   quota_resting     무료 한도가 쉬는 중(정보)                             → 장부가 다음 창에 푼다
   failover_active   2호기가 회차를 돌리는 중                              → 1호기가 돌아오면 돌려준다
   worker_down       Worker 끝점에 닿지 못했다
+  render_stale      사람용 상태판(Render) 깨우기가 3시간 넘게 성공하지 못했다(30분 간격 · 15분 잠은 정상)
 
 알림
   SLACK_WEBHOOK_URL(키 파일, https://hooks.slack.com/ 만) 이 있으면 경고 · 위급 목록이 바뀔 때 한 번,
@@ -44,6 +45,7 @@ STATE_STALE_S = 3000
 TURN_GRACE_S = 1200
 LAG_S = 2 * 3600
 DISK_WARN = 85.0
+RENDER_STALE_S = 3 * 3600  # Render 는 30분마다 깨우고 15분이면 잔다 — 깨우기가 여섯 번 연달아 실패해야 경고
 MARK = "doctor.json"
 LEVELS = ("info", "warn", "critical")
 _OFF = ("0", "false", "no", "off")
@@ -62,6 +64,7 @@ FIX = {
     "quota_resting": "장부가 다음 창에 푼다",
     "failover_active": "1호기가 돌아오면 2호기가 돌려준다",
     "worker_down": "Cloudflare Worker 상태 확인",
+    "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
 }
 
 
@@ -118,6 +121,10 @@ def diagnose(*, state, status, now: float, local: dict | None = None,
             disk = n.get("disk_pct")
             if isinstance(disk, (int, float)) and disk >= DISK_WARN:
                 out.append(_f("disk_high", "warn", nid, f"disk_pct={disk}"))
+        render = status.get("render") or {}
+        r_age = render.get("last_ok_age_s")
+        if render.get("url") and (r_age is None or (isinstance(r_age, (int, float)) and r_age > RENDER_STALE_S)):
+            out.append(_f("render_stale", "warn", "render", f"last_ok_age_s={r_age}"))
     if state is None:
         if status is not None:
             out.append(_f("worker_down", "critical", "worker", "4ai/state"))

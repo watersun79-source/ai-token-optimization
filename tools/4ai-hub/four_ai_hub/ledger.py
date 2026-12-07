@@ -29,13 +29,18 @@ SKIP_AFTER_S = 900  # 이만큼 넘게 쉬어야 하면 그 차례를 바로 건
 PACE_BURST = 3  # 하루 창이 막 시작했어도 이만큼은 바로 쓴다
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
 CHATGPT_BRIDGE = "workers_ai_gpt_oss"
+# claude 차례는 오라클 claude_fire_watcher 가 Claude 예약 작업을 Fire 로 깨워 채운다. Fire 한 번이 Claude 세션
+# 하나(구독 사용량)이고 감시의 하루 상한(24, 00:00 KST)이 오후에 바닥나 밤새 차례가 30분씩 섰다(2026-12-07).
+CLAUDE_ROUTINE = "claude_routine_runs"
+PACED_AGENTS = ("chatgpt", "claude")
 _OFF = ("0", "false", "no", "off")
 _CACHE: dict[tuple[str, str], "Ledger"] = {}
 
 
-def pace_on(environ=None) -> bool:
+def pace_on(environ=None, agent: str = "chatgpt") -> bool:
+    """차례별 고르게 쓰기 스위치 — FOURAI_CHATGPT_PACE · FOURAI_CLAUDE_PACE (기본 켜짐)."""
     env = os.environ if environ is None else environ
-    return str(env.get("FOURAI_CHATGPT_PACE", "1")).strip().lower() not in _OFF
+    return str(env.get(f"FOURAI_{agent.upper()}_PACE", "1")).strip().lower() not in _OFF
 
 
 def gemini_models(environ=None) -> list[str]:

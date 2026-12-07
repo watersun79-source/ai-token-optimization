@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,6 +236,12 @@ class TestResilienceQuota(_DB):
         self.assertEqual(Q.pick(self.conn, LIMITS, ["mid", "cheap"], now=T0), "cheap")
         Q.use(self.conn, LIMITS, "cheap", 3, now=T0)
         self.assertIsNone(Q.pick(self.conn, LIMITS, ["mid", "cheap", "unknown"], now=T0))
+
+    def test_kst_day_turns_over_at_kst_midnight(self):
+        midnight = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc).timestamp()  # 12-08 00:00 KST
+        self.assertEqual(Q.window_key("day_kst", midnight - 1), "2026-12-07")
+        self.assertEqual(Q.window_key("day_kst", midnight), "2026-12-08")
+        self.assertEqual(Q.reset_at("day_kst", midnight - 1), midnight)
 
     def test_window_keys_and_resets_are_ordered(self):
         for window in Q.WINDOWS:

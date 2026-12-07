@@ -27,18 +27,20 @@ try:  # 서버에 시간대 자료가 없으면 태평양 표준시로 근사한
 except Exception:  # pragma: no cover - 환경에 따라
     _PACIFIC = timezone(timedelta(hours=-8))
 
-WINDOWS = ("day_utc", "day_pt", "week_utc", "month_utc")
+WINDOWS = ("day_utc", "day_pt", "day_kst", "week_utc", "month_utc")
+_KST = timezone(timedelta(hours=9))  # 한국은 서머타임이 없다
 DEFAULT_WARN = 0.8
 COOLDOWN_BASE_S = 120  # 이유를 모르는 429 의 첫 쉼. 연속이면 두 배씩(창 끝을 넘지 않는다).
 
 
 def _dt(window: str, t: float) -> datetime:
-    return datetime.fromtimestamp(t, _PACIFIC if window == "day_pt" else timezone.utc)
+    tz = {"day_pt": _PACIFIC, "day_kst": _KST}.get(window, timezone.utc)
+    return datetime.fromtimestamp(t, tz)
 
 
 def window_key(window: str, t: float) -> str:
     d = _dt(window, t)
-    if window in ("day_utc", "day_pt"):
+    if window in ("day_utc", "day_pt", "day_kst"):
         return d.strftime("%Y-%m-%d")
     if window == "week_utc":
         year, week, _ = d.isocalendar()
@@ -52,7 +54,7 @@ def reset_at(window: str, t: float) -> float:
     """다음 초기화 시각(epoch 초)."""
     d = _dt(window, t)
     start = d.replace(hour=0, minute=0, second=0, microsecond=0)
-    if window in ("day_utc", "day_pt"):
+    if window in ("day_utc", "day_pt", "day_kst"):
         nxt = start + timedelta(days=1)
     elif window == "week_utc":
         nxt = start - timedelta(days=start.weekday()) + timedelta(days=7)
