@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from adapters import base, relay_adapter  # noqa: E402
 from four_ai_hub import memory, pipeline, schema, service  # noqa: E402
 import helpers  # noqa: E402
-from helpers import make_store, submission  # noqa: E402
+from helpers import make_store, recent, submission  # noqa: E402
 
-T0 = "2026-12-06T17:44:00+09:00"
+T0 = recent(-240)  # 실행 시각 4시간 전 — 큐(24시간) 안에서 시한 · 건너뛰기를 잰다
 
 
 def at(minutes: float):
