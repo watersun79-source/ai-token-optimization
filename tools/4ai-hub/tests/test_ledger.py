@@ -323,6 +323,108 @@ class TestPipelineSkipsOnQuota(unittest.TestCase):
         self.assertEqual(service._slot_resources(adapters, "chatgpt", self.keys), [])
 
 
+@needs_res
+class TestPacing(unittest.TestCase):
+    """브리지 하루 상한(30)을 하루에 고르게 — 저녁에 바닥나 밤새 chatgpt 차례가 비지 않게."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+        self.day = self.led.Q.reset_at("day_utc", 1_796_600_000.0)  # 어느 UTC 자정
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def use(self, n, at):
+        for _ in range(n):
+            self.led.note(L.CHATGPT_BRIDGE, 200, now=at)
+
+    def test_burst_at_day_start_then_share_of_elapsed_time(self):
+        start = self.day + 60
+        self.use(3, start)
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=start))      # 3 < 3 + 30 × (60/86400)
+        self.use(1, start)
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=start))       # 버스트를 넘었다
+        noon = self.day + 43200                                            # 30 × 0.5 + 3 = 18
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=noon))
+        self.use(15, noon)
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=noon))
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날
+
+    def test_only_daily_windows_and_known_resources(self):
+        self.assertFalse(self.led.paced("copilot_claude"))  # 월 창은 고르게 하지 않는다
+        self.assertFalse(self.led.paced("no_such"))
+        self.assertFalse(self.led.paced(None))
+        self.assertTrue(L.pace_on({}))
+        self.assertFalse(L.pace_on({"FOURAI_CHATGPT_PACE": "0"}))
+
+    def test_public_view_is_stable_while_resting(self):
+        t = self.day + 3600
+        self.led.note("gemini_flash", 429, MINUTE_429, now=t)
+        res = ["gemini_flash", "gemini_flash_lite"]
+        a = self.led.public_view(res, now=t + 1)
+        b = self.led.public_view(res, now=t + 30)
+        self.assertEqual(a, b)  # 남은 초를 싣지 않는다 — 실행마다 Worker 로 다시 올리지 않게
+        self.assertEqual(a["gemini_flash"]["state"], "resting")
+        self.assertIn("rest_until", a["gemini_flash"])
+        self.assertEqual(a["gemini_flash_lite"], {"used": 0, "limit": 450, "state": "green"})
+
+
+@needs_res
+class TestPipelinePacing(TestPipelineSkipsOnQuota):
+    def test_paced_chatgpt_is_skipped_without_calling_the_worker(self):
+        self.bridge(200, '{"claims":[],"next_actions":[]}')
+        for _ in range(30):
+            self.led.note(L.CHATGPT_BRIDGE, 200, now=self.at(0).timestamp())
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "quota_paced;skip_now")
+        self.assertEqual(self.calls, 0)
+
+    def test_pacing_can_be_turned_off(self):
+        self.bridge(200, '{"claims":[],"next_actions":[]}')
+        for _ in range(30):
+            self.led.note(L.CHATGPT_BRIDGE, 200, now=self.at(0).timestamp())
+        self.fresh_pipeline()
+        os.environ["FOURAI_CHATGPT_PACE"] = "0"
+        try:
+            self.run_at(1)
+        finally:
+            os.environ.pop("FOURAI_CHATGPT_PACE", None)
+        self.assertEqual(self.calls, 1)
+
+
+class TestHubInfoRepoTests(unittest.TestCase):
+    """1호기만 tests_ok=false — 어느 시험인지 공개 상태에서 보이게(짧게 · 개인정보 치환)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = make_store(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_summary_is_short_and_scrubbed(self):
+        fleet = self.store.root.parent / "pickle-memory" / "fleet-status.json"
+        fleet.parent.mkdir(parents=True)
+        mail = "owner" + chr(64) + "example.com"  # 저장소 개인정보 검사에 걸리지 않게 실행 때 만든다
+        fleet.write_text(json.dumps({"tests": {
+            "ok": False, "ran": 365, "failed": [f"test_{i} (mod.Case) {mail}" for i in range(9)],
+            "tail": "x" * 1000 + " FAILED (failures=1)", "nested": {"a": 1}}}), encoding="utf-8")
+        info = service.hub_info(self.store)
+        rt = info["repo_tests"]
+        self.assertEqual((rt["ok"], rt["ran"]), (False, 365))
+        self.assertEqual(len(rt["failed"]), 5)
+        self.assertNotIn(mail, json.dumps(rt))
+        self.assertTrue(rt["tail"].endswith("FAILED (failures=1)"))
+        self.assertLessEqual(len(rt["tail"]), 240)
+        self.assertNotIn("nested", rt)
+
+    def test_absent_file_adds_nothing(self):
+        info = service.hub_info(self.store)
+        self.assertNotIn("repo_tests", info or {})
+
+
 class TestShippedBySelfupdate(unittest.TestCase):
     def test_ledger_is_deployed(self):
         for f in ("four_ai_hub/ledger.py", "tests/test_ledger.py"):
