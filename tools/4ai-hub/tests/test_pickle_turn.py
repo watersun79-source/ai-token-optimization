@@ -11,7 +11,7 @@ import pickle_turn  # noqa: E402
 from four_ai_hub import memory, pipeline, schema, service  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import make_store, submission  # noqa: E402
+from helpers import make_store, recent, submission  # noqa: E402
 
 
 def canonical(store):
@@ -111,7 +111,7 @@ class TestPickleTurn(unittest.TestCase):
     def test_stale_inbox_pickle_from_previous_round_is_ignored(self):
         # 앞 회차(다른 파이프라인)에서 남은 pickle 제출은 다시 세지 않는다.
         raw = submission("pickle", key="old.k", text="지난 회차 제출", status="확정")
-        raw["created_at"] = "2026-12-01T09:00:00+09:00"
+        raw["created_at"] = recent(-60 * 30)  # 30시간 전 — 큐(24시간) 밖, 제출 유효기간(7일) 안
         raw["canonical_sha"] = canonical(self.store)
         sub, errors, _ = schema.validate_submission(raw)
         self.assertEqual(errors, [])

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from four_ai_hub import consensus, pipeline, schema, service  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import make_store, submission  # noqa: E402
+from helpers import make_store, recent, submission  # noqa: E402
 
 
 def norm(**kw):
@@ -196,7 +196,7 @@ class TestPipelineFlow(unittest.TestCase):
         self.assertEqual(set(carried) & ids, ids)  # 앞 회차 제출이 전부 '이미 씀'으로 넘어온다
 
         started = PL.new_pipeline("새 과제", memory.canonical_sha(self.store.repo()),
-                                  "2026-12-06T17:07:34+09:00")
+                                  recent(0))
         started["used"] = carried
         PL.PipelineStore(self.store.root).save(started)
         result = service.run_pipeline(self.store, question=None, allow_mock=True)
@@ -224,14 +224,14 @@ class TestPipelineFlow(unittest.TestCase):
         from four_ai_hub.schema import validate_submission
 
         prev = PL.new_pipeline("앞 회차", memory.canonical_sha(self.store.repo()),
-                               "2026-12-06T15:00:00+09:00")
+                               recent(-60))
         prev["status"] = "completed"
         PL.PipelineStore(self.store.root).save(prev)
 
         for seq, agent in enumerate(("gemini", "pickle")):
             raw = submission(agent, key=f"old-{agent}")
             raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
-            raw["created_at"] = f"2026-12-06T14:5{seq}:00+09:00"  # 앞 회차 시작 전
+            raw["created_at"] = recent(-70 + seq)  # 앞 회차 시작 전
             sub, errors, _ = validate_submission(raw)
             self.assertEqual(errors, [])
             self.store.add_submissions([sub])

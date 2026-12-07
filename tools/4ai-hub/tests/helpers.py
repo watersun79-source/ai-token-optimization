@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[1]
@@ -18,6 +19,18 @@ if str(HUB) not in sys.path:
 # 시험을 돌려도 Gemini·중계를 실제로 부르지 않고, 중계 호출 간격 기록(relay-state.json)도 건드리지 않는다.
 SANDBOX = Path(tempfile.mkdtemp(prefix="4ai-test-"))
 atexit.register(shutil.rmtree, SANDBOX, True)
+
+# 시험 시각 기준 — 실행 시각(분 단위로 내림). 제출 시각을 날짜로 박아 두면 허브 큐(24시간)와 제출
+# 유효기간(7일)이 지나며 시험이 저절로 깨진다. 2026-12-07 14:00 KST 실측: created_at
+# 2026-12-06T14:00 고정 제출이 큐에서 빠져 7개가 실패했고, 오라클 1·2호기 tests_ok 가 false 가 되며
+# selfupdate 시험 관문도 막혔다. 날짜가 필요한 시험은 recent(분) 으로 이 기준에서 잰다.
+KST = timezone(timedelta(hours=9))
+NOW = datetime.now(KST).replace(second=0, microsecond=0)
+
+
+def recent(minutes: float = -1) -> str:
+    """NOW 에서 minutes 분 떨어진 KST ISO 시각(음수는 과거)."""
+    return (NOW + timedelta(minutes=minutes)).isoformat(timespec="seconds")
 (SANDBOX / "keys.env").write_text("", encoding="utf-8")
 os.environ["FOURAI_KEYS"] = str(SANDBOX / "keys.env")
 os.environ["FOURAI_RELAY_STATE"] = str(SANDBOX / "relay-state.json")
@@ -69,12 +82,12 @@ def make_store(tmp: Path) -> HubStore:
 def submission(agent: str, key: str = "k.one", text: str = "HOT 은 2048바이트 이하를 유지한다",
                status: str = "확정", confidence: float = 0.9, stance: str = "support",
                mode: str = "live", canonical: str = "", evidence: bool = True,
-               refutes: str = "", actions=None) -> dict:
+               refutes: str = "", actions=None, created_at: str = "") -> dict:
     ev = [{"kind": "doc", "ref": "HOT.md:4", "sha256": "a" * 16}] if evidence else []
     return {
         "agent": agent,
         "mode": mode,
-        "created_at": "2026-12-06T14:00:00+09:00",
+        "created_at": created_at or recent(-1),
         "canonical_sha": canonical or ("c" * 64),
         "claims": [{"claim_id": f"{agent}-1", "key": key, "text": text, "status": status,
                     "confidence": confidence, "stance": stance, "refutes": refutes,

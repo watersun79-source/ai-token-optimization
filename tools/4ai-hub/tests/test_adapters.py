@@ -12,6 +12,7 @@ from four_ai_hub import schema  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import helpers  # noqa: E402,F401 — 실제 키 파일을 읽지 않게 격리
+from helpers import recent  # noqa: E402
 
 SNIPPETS = [{"src": "HOT.md:4", "text": "HOT 은 2048바이트 이하", "doc": "HOT.md"}]
 
@@ -146,7 +147,7 @@ class TestOpenAICompatible(unittest.TestCase):
                          ("openai/gpt-oss-120b", "low", 2000))
         self.assertEqual(call["headers"]["Authorization"], "Bearer k")
         self.assertEqual(out["model"], "openai/gpt-oss-120b via api.groq.com")
-        sub, errors, _ = schema.validate_submission(dict(out, created_at="2026-12-06T23:00:00+09:00"))
+        sub, errors, _ = schema.validate_submission(dict(out, created_at=recent(-1)))
         self.assertEqual(errors, [])
         self.assertEqual(sub["model"], "openai/gpt-oss-120b via api.groq.com")
 
@@ -170,7 +171,7 @@ class TestOpenAICompatible(unittest.TestCase):
 
     def test_submission_without_model_has_no_model_key(self):
         sub, errors, _ = schema.validate_submission({
-            "agent": "gemini", "created_at": "2026-12-06T23:00:00+09:00", "canonical_sha": "a" * 64,
+            "agent": "gemini", "created_at": recent(-1), "canonical_sha": "a" * 64,
             "claims": [{"key": "k", "text": "HOT 은 2048바이트 이하를 유지한다", "status": "가설", "confidence": 0.4}]})
         self.assertEqual(errors, [])
         self.assertNotIn("model", sub)
@@ -210,7 +211,7 @@ class TestOpenAIBridgeWorkersAI(unittest.TestCase):
         self.assertEqual(call["body"]["response_format"], {"type": "json_object"})
         self.assertEqual(call["body"]["max_tokens"], 2048)
         self.assertEqual((out["mode"], out["model"]), ("live", "openai/gpt-oss-120b via workers-ai"))
-        sub, errors, _ = schema.validate_submission(dict(out, created_at="2026-12-06T23:30:00+09:00"))
+        sub, errors, _ = schema.validate_submission(dict(out, created_at=recent(-1)))
         self.assertEqual(errors, [])
         self.assertEqual(sub["model"], "openai/gpt-oss-120b via workers-ai")
 

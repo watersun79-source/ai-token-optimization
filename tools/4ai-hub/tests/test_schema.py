@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from four_ai_hub import schema  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import submission  # noqa: E402
+from helpers import recent, submission  # noqa: E402
 
 
 class TestSchema(unittest.TestCase):
@@ -65,7 +65,7 @@ class TestSchema(unittest.TestCase):
 
     def test_future_submission_rejected(self):
         raw = submission("gemini")
-        raw["created_at"] = "2027-01-01T00:00:00+09:00"
+        raw["created_at"] = recent(60 * 24 * 30)  # 실행 시각 30일 뒤
         sub, errors, _ = schema.validate_submission(raw)
         self.assertIn("submission_future", errors)
 
