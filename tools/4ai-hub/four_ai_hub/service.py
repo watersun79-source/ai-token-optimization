@@ -58,6 +58,13 @@ def hub_info(store: HubStore | None = None) -> dict | None:
             info["lease"] = held  # 누가 지휘 임대를 쥐었나(h1 · h2, neon · solo) — 바뀔 때만 바뀐다
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import doctor as D
+        seen = D.public(store)
+        if seen:
+            info["doctor"] = seen  # 허브 의사의 마지막 진단(수준 · 코드) — 다른 AI 가 차례에 읽고 돕는다
+    except Exception:  # noqa: BLE001
+        pass
     return info
 
 

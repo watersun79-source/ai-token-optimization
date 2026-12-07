@@ -201,6 +201,10 @@ def cmd_round(args) -> int:
     if args.bridge and bridge.configured():
         pushed = bridge.publish(result.get("state"))
     auto = _auto_selfupdate()
+    doc = {}
+    if args.bridge and args.quiet and getattr(args, "pipeline", False):
+        doc = _doctor(store, bridge, "h2" if getattr(args, "standby", False) else "h1",
+                      state=result.get("state"))
     if args.quiet:
         rec = result.get("record") or {}
         pl = result.get("pipeline") or {}
@@ -214,6 +218,7 @@ def cmd_round(args) -> int:
                           "pushed": (pushed or {}).get("ok"),
                           "push_skipped": (pushed or {}).get("skipped"),
                           "lease": (lease or {}).get("why"),
+                          "doctor": doc.get("level") or doc.get("action"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
@@ -338,15 +343,37 @@ def _age_s(iso) -> float | None:
         return None
 
 
-def _standby_decision(store, br, state) -> dict:
+def _get_status(br):
+    try:
+        out = _get_public(f"{br.url}/status")
+        return out if isinstance(out, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _doctor(store, br, node: str, state=None, status=None) -> dict:
+    """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다."""
+    try:
+        import time
+        from four_ai_hub import doctor as D
+        if not D.enabled():
+            return {"action": "disabled"}
+        if 0 <= time.time() - float(D.read_mark(store.root).get("at") or 0) < D.CHECK_EVERY_S:
+            return {"action": "recent"}
+        if status is None and br.url:
+            status = _get_status(br)
+        return D.run(store, node=node, state=state, status=status,
+                     turn_timeout_s=service.turn_timeout_s() or 1800.0)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
+
+
+def _standby_decision(store, br, state, status=None) -> dict:
     """1호기가 조용하면 2호기가 회차를 대신 돌릴지(four_ai_hub.lease.standby_turn)."""
     try:
         from four_ai_hub import lease as LS
-        try:
-            h1 = ((_get_public(f"{br.url}/status") or {}).get("nodes") or {}).get("h1") or {}
-            h1_age = float(h1["age_s"]) if "age_s" in h1 else None
-        except Exception:  # noqa: BLE001
-            h1_age = None
+        h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
+        h1_age = float(h1["age_s"]) if "age_s" in h1 else None
         state_age = _age_s((state or {}).get("pipeline_at")) if isinstance(state, dict) else None
         out = LS.standby_turn(store, h1_age_s=h1_age, state_age_s=state_age, bridge_ok=br.configured())
         out["h1_age_s"] = None if h1_age is None else int(h1_age)
@@ -390,14 +417,17 @@ def cmd_mirror(args) -> int:
         state = _get_public(f"{br.url}/4ai/state")
     except Exception as exc:  # noqa: BLE001
         error = type(exc).__name__
-    standby = _standby_decision(store, br, state)
+    status = _get_status(br)
+    standby = _standby_decision(store, br, state, status)
     if standby.get("run"):
         standby["spawn"] = _spawn_standby_round(store)
         print(json.dumps({"ok": True, "standby": standby, "selfupdate": auto.get("action")},
                          ensure_ascii=False))
         return 0
+    doc = _doctor(store, br, "h2", state=state if isinstance(state, dict) else None, status=status)
     if error:
         print(json.dumps({"ok": False, "error": error, "lease": standby.get("why"),
+                          "doctor": doc.get("level") or doc.get("action"),
                           "selfupdate": auto.get("action")}))
         return 0
     if not isinstance(state, dict) or not state.get("round_id"):
@@ -411,7 +441,27 @@ def cmd_mirror(args) -> int:
     after = state.get("state_sha16")
     print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
                       "reward": state.get("rl_4ai_reward"), "changed": before != after,
-                      "lease": standby.get("why"), "selfupdate": auto.get("action")}, ensure_ascii=False))
+                      "lease": standby.get("why"), "doctor": doc.get("level") or doc.get("action"),
+                      "selfupdate": auto.get("action")}, ensure_ascii=False))
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    """허브 의사를 지금 한 번(30분 간격 무시) — 발견 목록을 JSON 으로."""
+    from four_ai_hub import doctor as D
+    store = HubStore(root_dir(args))
+    br = B.Bridge(store)
+    state = None
+    if br.url:
+        try:
+            state = _get_public(f"{br.url}/4ai/state")
+        except Exception:  # noqa: BLE001
+            state = None
+    out = D.run(store, node=args.node, state=state if isinstance(state, dict) else None,
+                status=_get_status(br) if br.url else None, force=True,
+                turn_timeout_s=service.turn_timeout_s() or 1800.0)
+    out["findings"] = D.read_mark(store.root).get("codes", [])
+    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 
@@ -522,6 +572,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("bridge-health"); s.set_defaults(fn=cmd_bridge_health)
     s = sub.add_parser("export"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("verify"); s.set_defaults(fn=cmd_verify)
+    s = sub.add_parser("doctor"); s.add_argument("--node", default="h1", choices=["h1", "h2", "other"]); s.set_defaults(fn=cmd_doctor)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")
     s.set_defaults(fn=cmd_selfupdate)

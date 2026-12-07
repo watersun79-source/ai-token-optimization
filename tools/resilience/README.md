@@ -96,7 +96,8 @@ python3 tools/resilience/res.py quota use gemini_flash_lite
    (월 약 30 CU-시간 추정, 장부 `neon_cu_hours` 에 적는다). 나머지 표(작업 · 기록)의 Neon 이전은 아직.
 3. 1분 생존 점검 → `failover.plan` → 모드 전환을 크론에 연결(서버 쪽)
 4. 해결 사다리의 AI 칸 호출과 Slack 승인 연결
-5. 기억 사본(GitHub·오라클·Drive 등) 대조를 `backup.verify_all` 로 매일 돌리기
+5. 기억 사본 대조 — GitHub main · 1호기 · 2호기 사본은 허브 의사(`tools/4ai-hub/four_ai_hub/doctor.py`)가
+   30분마다 대조한다(HEAD · 기억 지문 · 커밋 안 된 수정). Drive 사본은 아직.
 
 ## 시험
 
