@@ -20,18 +20,59 @@ from . import memory
 from . import pipeline as P
 from . import reward as R
 from . import selfupdate as SU
-from .schema import AGENTS, KST, now_iso, parse_iso, sha256_hex, validate_submission
+from .schema import AGENTS, KST, now_iso, parse_iso, scrub, sha256_hex, validate_submission
 from .store import HubStore
 
 HUB_DIR = Path(__file__).resolve().parents[1]
 
 
-def hub_info() -> dict | None:
-    """설치본 지문 · 저장소 사본 지문 · 마지막 자동 업데이트 — 상태 게시를 막지 않게 실패는 None."""
+def hub_info(store: HubStore | None = None) -> dict | None:
+    """설치본 지문 · 저장소 사본 지문 · 마지막 자동 업데이트 — 상태 게시를 막지 않게 실패는 None.
+
+    store 가 있으면 무료 한도 장부(quota)와 이 호기의 저장소 시험 요약(repo_tests)도 싣는다.
+    repo_tests: 2026-12-08 1호기만 tests_ok=false(2호기는 같은 커밋에서 true)인데 원격에서는 어느
+    시험인지 볼 길이 없었다 — 동기화가 남긴 fleet-status.json 의 tests 절을 짧게 · 개인정보를 지워 싣는다.
+    """
     try:
-        return SU.build_info(HUB_DIR)
+        info = SU.build_info(HUB_DIR)
     except Exception:  # noqa: BLE001
         return None
+    if store is None:
+        return info
+    tests = _repo_tests(store)
+    if tests is not None:
+        info["repo_tests"] = tests
+    try:
+        ledger = L.open_ledger(store.root, store.repo())
+        if ledger is not None:
+            res = [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r] + [L.CHATGPT_BRIDGE]
+            view = ledger.public_view(res)
+            if view:
+                info["quota"] = view
+    except Exception:  # noqa: BLE001
+        pass
+    return info
+
+
+def _repo_tests(store: HubStore) -> dict | None:
+    """fleet-status.json 의 tests 절 — 짧은 값만, 목록은 5개 · 120자까지, 개인정보 치환."""
+    try:
+        data = json.loads(_fleet_path(store).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tests = data.get("tests") if isinstance(data, dict) else None
+    if not isinstance(tests, dict):
+        return None
+    out: dict = {}
+    for key, val in list(tests.items())[:16]:
+        if isinstance(val, (bool, int, float)) or val is None:
+            out[key] = val
+        elif isinstance(val, str):
+            out[key] = val[-240:]
+        elif isinstance(val, list):
+            out[key] = [str(x)[:120] for x in val[:5]]
+    cleaned, _hits = scrub(out)
+    return cleaned
 
 # 차례 시한(분). 한 AI 가 이만큼 안 내면 그 차례만 skipped 로 닫고 다음 AI 가 잇는다.
 # 2026-12-06 17:34 이후 ChatGPT 차례에서 4시간 넘게 0/4 로 멈춘 실측이 근거다.
@@ -44,7 +85,8 @@ DEFAULT_TURN_TIMEOUT_MIN = 30.0
 # 저녁 7~8시 KST 에 닿는다. 그 뒤 매 파이프라인이 chatgpt 차례에서 30분씩 서 있지 않게 한다.
 # quota_exhausted: 한도 장부(four_ai_hub/ledger.py)가 그 차례의 무료 모델이 모두 오래(L.SKIP_AFTER_S 이상)
 # 쉬어야 한다고 적었다(제공자 429 · 브리지 daily_cap). 부르지도 기다리지도 않고 바로 넘긴다.
-SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted")
+# quota_paced: 브리지 하루 상한(30)을 하루에 고르게 쓴다(L.paced) — 몫을 넘으면 부르지 않고 바로 넘긴다.
+SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced")
 
 
 def turn_timeout_s(keys_path=None) -> float:
@@ -251,7 +293,7 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
         else:
             state["pipeline_handoff"] = None
         state["state_sha16"] = sha256_hex(json.dumps(state, ensure_ascii=False, sort_keys=True))[:16]
-        state["hub"] = hub_info()  # 지문 계산 뒤에 붙인다 — 배포 정보가 회차 내용 지문을 바꾸지 않게
+        state["hub"] = hub_info(store)  # 지문 계산 뒤에 붙인다 — 배포 정보가 회차 내용 지문을 바꾸지 않게
         store.write_state(state)
         _merge_fleet(store, state)
 
@@ -416,7 +458,7 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
     else:
         st["pipeline_handoff"] = None
     st["pipeline_at"] = now_iso()
-    st["hub"] = hub_info()
+    st["hub"] = hub_info(store)
     store.write_state(st)
     _merge_fleet(store, st)
     return st
@@ -584,6 +626,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
             if res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
                 # 장부가 '오늘(이 창)은 안 풀린다'고 한다 — 부르지 않는다(토큰 · 요청 0).
                 proposal, mode = {"agent": agent, "mode": "live", "error": "quota_exhausted"}, "live"
+            elif agent == "chatgpt" and res and L.pace_on() and ledger.paced(res[0], now=t_now):
+                # 오늘 몫을 이미 썼다 — 남은 상한은 밤 회차를 위해 아껴 둔다.
+                proposal, mode = {"agent": agent, "mode": "live", "error": "quota_paced"}, "live"
             else:
                 try:
                     proposal, mode = _adapter_proposal(adapters, agent, p["question"], canonical,

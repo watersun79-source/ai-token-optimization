@@ -26,10 +26,16 @@ import sys
 from pathlib import Path
 
 SKIP_AFTER_S = 900  # 이만큼 넘게 쉬어야 하면 그 차례를 바로 건너뛴다(짧은 분당 제한은 기다린다)
+PACE_BURST = 3  # 하루 창이 막 시작했어도 이만큼은 바로 쓴다
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
 CHATGPT_BRIDGE = "workers_ai_gpt_oss"
 _OFF = ("0", "false", "no", "off")
 _CACHE: dict[tuple[str, str], "Ledger"] = {}
+
+
+def pace_on(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return str(env.get("FOURAI_CHATGPT_PACE", "1")).strip().lower() not in _OFF
 
 
 def gemini_models(environ=None) -> list[str]:
@@ -123,6 +129,52 @@ class Ledger:
                                        reason=reason, now=now)
         except Exception:  # noqa: BLE001 - fail-open
             return None
+
+    def paced(self, resource: str | None, now: float | None = None) -> bool:
+        """하루 한도를 하루 전체에 고르게 쓴다 — 쓴 양이 '지난 시간 몫 + PACE_BURST' 이상이면 True.
+
+        2026-12-07 실측: 브리지 하루 상한 30 이 저녁 7~8시 KST 에 닿아 밤새 chatgpt 차례가 비었다.
+        하루 창(day_*)만 고르게 한다. 장부 오류는 False(막지 않음).
+        """
+        spec = self.limits.get(resource or "")
+        if not spec or not str(spec.get("window", "")).startswith("day"):
+            return False
+        try:
+            import time
+            t = time.time() if now is None else float(now)
+            row = self.Q.status(self.conn, {resource: spec}, now=t)[0]
+            left = self.Q.reset_at(spec["window"], t) - t
+            elapsed = max(0.0, min(1.0, 1.0 - left / 86400.0))
+            return float(row["used"]) >= float(spec["limit"]) * elapsed + PACE_BURST
+        except Exception:  # noqa: BLE001 - fail-open
+            return False
+
+    def public_view(self, resources, now: float | None = None) -> dict:
+        """공개 상태용 — 쉼은 남은 초가 아니라 끝나는 시각(분 단위)으로 싣는다.
+
+        상태 지문(bridge.state_fingerprint)에 들어가므로 실행마다 바뀌는 값을 넣지 않는다
+        (바뀌면 Worker 에 다시 올리고 KV 를 2건 쓴다).
+        """
+        out = {}
+        try:
+            import time
+            from datetime import datetime, timezone
+            t = time.time() if now is None else float(now)
+            for row in self.Q.status(self.conn, self.limits, now=t):
+                if row["resource"] not in resources:
+                    continue
+                item = {"used": int(row["used"]), "limit": int(row["limit"]), "state": row["state"]}
+                if row.get("cooling_s"):
+                    rec = self.conn.execute("SELECT until FROM cooldown WHERE resource=?",
+                                            (row["resource"],)).fetchone()
+                    if rec:
+                        item["state"] = "resting"
+                        item["rest_until"] = datetime.fromtimestamp(float(rec["until"]), timezone.utc) \
+                            .isoformat(timespec="minutes")
+                out[row["resource"]] = item
+        except Exception:  # noqa: BLE001 - fail-open
+            return {}
+        return out
 
     def view(self, resources=None, now: float | None = None) -> dict:
         """상태 파일용 요약 {자원: {used, limit, state, cooling_s?}}."""
