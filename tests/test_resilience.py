@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from resilience import backup as K  # noqa: E402
+from resilience import cache as C  # noqa: E402
 from resilience import baton as B  # noqa: E402
 from resilience import failover as F  # noqa: E402
 from resilience import outbox as O  # noqa: E402
@@ -160,6 +161,49 @@ class TestResilienceTasks(_DB):
         for t in threads:
             t.join()
         self.assertEqual(sorted(claimed), [f"t{i:02d}" for i in range(30)])
+
+
+class TestResilienceMutualHelp(_DB):
+    def test_help_goes_to_another_ai_and_same_symptom_makes_one_request(self):
+        r1 = T.ask_help(self.conn, "gemini", "quota exceeded 429 at 2026-12-07T05:54:00Z", area="api", now=T0)
+        r2 = T.ask_help(self.conn, "chatgpt", "quota exceeded 429 at 2026-12-08T01:00:00Z", area="api", now=T0 + 5)
+        self.assertTrue(r1["created"])
+        self.assertFalse(r2["created"])  # 같은 증상 → 도움 요청은 하나
+        self.assertEqual(r1["task_id"], r2["task_id"])
+        self.assertIsNone(T.claim(self.conn, "gemini", now=T0 + 10))  # 올린 AI 는 못 가져감
+        got = T.claim(self.conn, "claude", now=T0 + 10)
+        self.assertEqual((got["id"], got["kind"]), (r1["task_id"], "help"))
+
+    def test_solved_help_becomes_shared_fix_with_zero_tokens(self):
+        r = T.ask_help(self.conn, "gemini", "worker stuck", area="hub", now=T0)
+        T.claim(self.conn, "chatgpt", now=T0 + 1)
+        T.complete(self.conn, r["task_id"], "chatgpt", "restart_service:gemini_worker", now=T0 + 2)
+        P.record(self.conn, r["signature"], "restart_service:gemini_worker", True, now=T0 + 3)
+        again = T.ask_help(self.conn, "pickle", "worker stuck", area="hub", now=T0 + 4)
+        self.assertEqual(again["known_fix"], "restart_service:gemini_worker")
+        self.assertIsNone(again["task_id"])
+
+    def test_producer_cannot_verify_own_work(self):
+        T.enqueue(self.conn, "w1", "summary", origin="pickle", now=T0)
+        self.assertEqual(T.claim(self.conn, "gemini", now=T0 + 1)["id"], "w1")  # 일반 일은 누구나
+        T.complete(self.conn, "w1", "gemini", "done", now=T0 + 2)
+        vid = T.ask_verify(self.conn, "w1", "gemini", "digest", now=T0 + 3)
+        self.assertIsNone(T.claim(self.conn, "gemini", now=T0 + 4))
+        self.assertEqual(T.claim(self.conn, "claude", now=T0 + 4)["id"], vid)
+
+
+class TestResilienceAnswerCache(_DB):
+    def test_same_question_is_not_asked_twice_and_saving_is_counted(self):
+        self.assertIsNone(C.get(self.conn, "gemini-flash-lite", "요약해줘:  A", now=T0))
+        C.put(self.conn, "gemini-flash-lite", "요약해줘: A", "A 요약", ttl_s=60, now=T0)
+        self.assertEqual(C.get(self.conn, "gemini-flash-lite", "요약해줘:   A\n", now=T0 + 1), "A 요약")
+        self.assertIsNone(C.get(self.conn, "gpt-oss", "요약해줘: A", now=T0 + 1))  # 모델이 다르면 따로
+        self.assertEqual(C.saved_calls(self.conn), {"gemini-flash-lite": 1})
+
+    def test_expired_answers_are_not_used_and_pruned(self):
+        C.put(self.conn, "m", "q", "old", ttl_s=10, now=T0)
+        self.assertIsNone(C.get(self.conn, "m", "q", now=T0 + 11))
+        self.assertEqual(C.prune(self.conn, now=T0 + 11), 1)
 
 
 class TestResilienceQuota(_DB):

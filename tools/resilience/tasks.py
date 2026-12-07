@@ -7,23 +7,54 @@
   · complete·fail 은 '지금 주인'만 할 수 있다. 잠금이 만료돼 다른 AI 가 가져간 뒤
     늦게 끝난 옛 주인의 결과는 거절된다(결과 덮어쓰기 방지).
   · max_attempts 를 넘기면 dead 로 빼 둔다 — 같은 실패를 끝없이 반복하지 않는다.
+
+서로 돕기(상호 보완)
+  · 막힌 AI 는 ask_help() 로 도움 요청을 올린다. 같은 증상이면 요청은 하나만 생긴다
+    (여러 AI 가 같은 문제에 부딪혀도 도움 요청이 겹치지 않는다).
+  · 이미 기록된 해결책이 있으면 요청을 올리지 않고 그 해결책을 바로 돌려준다(토큰 0).
+  · help·verify 일은 올린 AI 가 직접 가져갈 수 없다 — 다른 AI 가 돕고, 다른 AI 가 검증한다.
 """
 from __future__ import annotations
 
+import json
+
+from . import playbook as P
 from .store import clock, tx
 
 STATES = ("queued", "running", "done", "dead")
+CROSS_KINDS = ("help", "verify")  # 올린 AI 말고 다른 AI 만 가져갈 수 있는 일
 
 
-def enqueue(conn, task_id: str, kind: str, payload: str = "", *, max_attempts: int = 3,
+def enqueue(conn, task_id: str, kind: str, payload: str = "", *, max_attempts: int = 3, origin: str = "",
             now: float | None = None) -> bool:
     """새 일을 넣는다. 이미 있는 id 면 아무것도 안 하고 False."""
     t = clock(now)
     with tx(conn):
         cur = conn.execute(
-            "INSERT OR IGNORE INTO tasks (id, kind, payload, state, max_attempts, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?)", (task_id, kind, payload, "queued", int(max_attempts), t, t))
+            "INSERT OR IGNORE INTO tasks (id, kind, payload, state, max_attempts, origin, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)", (task_id, kind, payload, "queued", int(max_attempts), origin, t, t))
         return cur.rowcount == 1
+
+
+def ask_help(conn, from_agent: str, problem: str, *, area: str = "", now: float | None = None) -> dict:
+    """도움 요청. 기록된 해결책이 있으면 그것을, 없으면 증상당 하나뿐인 help 일을 만든다."""
+    sig = P.signature(problem, area)
+    known = P.lookup(conn, sig)
+    if known:
+        return {"signature": sig, "known_fix": known, "task_id": None, "created": False}
+    task_id = f"help-{sig}"
+    body = json.dumps({"from": from_agent, "area": area, "signature": sig, "excerpt": problem[:500]},
+                      ensure_ascii=False, sort_keys=True)
+    created = enqueue(conn, task_id, "help", body, origin=from_agent, now=now)
+    return {"signature": sig, "known_fix": None, "task_id": task_id, "created": created}
+
+
+def ask_verify(conn, task_id: str, producer: str, digest: str, *, now: float | None = None) -> str:
+    """끝낸 일의 검증 요청. 만든 AI 는 가져갈 수 없다."""
+    verify_id = f"verify-{task_id}"
+    enqueue(conn, verify_id, "verify", json.dumps({"task": task_id, "producer": producer, "digest": digest[:500]},
+                                                   ensure_ascii=False, sort_keys=True), origin=producer, now=now)
+    return verify_id
 
 
 def claim(conn, agent: str, *, lock_s: float = 600, kinds: list[str] | None = None, term: int = 0,
@@ -35,8 +66,8 @@ def claim(conn, agent: str, *, lock_s: float = 600, kinds: list[str] | None = No
         conn.execute("UPDATE tasks SET state='dead', error=COALESCE(error, 'lock_expired'), updated_at=? "
                      "WHERE state='running' AND lock_until<=? AND attempts>=max_attempts", (t, t))
         sql = ("SELECT id FROM tasks WHERE (state='queued' OR (state='running' AND lock_until<=?)) "
-               "AND attempts<max_attempts")
-        args: list = [t]
+               "AND attempts<max_attempts AND NOT (kind IN (%s) AND origin=?)" % ",".join("?" * len(CROSS_KINDS)))
+        args: list = [t, *CROSS_KINDS, agent]
         if kinds:
             sql += " AND kind IN (%s)" % ",".join("?" * len(kinds))
             args.extend(kinds)
