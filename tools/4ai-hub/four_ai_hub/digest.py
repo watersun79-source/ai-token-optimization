@@ -11,7 +11,8 @@
   · claude · chatgpt 차례의 시간대별(0~23시) 제출 수와 시한 초과 수 — Fire 분배를 사람이 손으로 세지 않게
   · 회차 수와 평균 보상(rounds.jsonl)
   · 그날 허브 의사가 본 경고 · 위급 코드
-  · (있으면) 오라클 claude_fire_watcher 가 남긴 fire-stats.json: {"day", "fired", "blocked", "by_hour"}
+  · (있으면) 오라클 claude_fire_watcher 가 남긴 fire-stats.json: {"day", "fired", "blocked", "by_hour", "prev"}
+    — "prev" 는 날이 바뀔 때 옮겨 둔 어제 것(같은 모양). 요약은 day 또는 prev.day 가 어제인 쪽을 읽는다.
 
 기록
   파이프라인이 끝날 때마다 pipelines.jsonl 에 짧은 한 줄(PipelineStore.save 가 남긴다).
@@ -103,10 +104,13 @@ def build(root, day: date) -> dict:
            "rounds": len(rewards), "reward_avg": round(sum(rewards) / len(rewards), 2) if rewards else None}
     try:
         fire = json.loads((root / FIRE_STATS).read_text(encoding="utf-8"))
-        if isinstance(fire, dict) and fire.get("day") == out["day"]:
-            out["fire"] = {k: fire[k] for k in ("fired", "blocked", "by_hour") if k in fire}
     except (OSError, ValueError):
-        pass
+        fire = None
+    # 감시는 00:00 KST 에 새 날로 넘기며 어제 것을 "prev" 에 남긴다(요약은 01:30 뒤에 만들어지므로).
+    for f in (fire, (fire or {}).get("prev") if isinstance(fire, dict) else None):
+        if isinstance(f, dict) and f.get("day") == out["day"]:
+            out["fire"] = {k: f[k] for k in ("fired", "blocked", "by_hour") if k in f}
+            break
     return out
 
 

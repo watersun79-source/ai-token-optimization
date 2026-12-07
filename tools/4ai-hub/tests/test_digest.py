@@ -68,6 +68,13 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(DG.build(self.root, DAY)["fire"]["fired"], 22)
         self.assertNotIn("fire", DG.build(self.root, date(2026, 12, 9)))
 
+    def test_fire_stats_from_yesterday_survive_midnight_rollover_in_prev(self):
+        self.write(DG.PIPELINES, [line("p1", 3)])
+        (self.root / DG.FIRE_STATS).write_text(json.dumps(
+            {"day": "2026-12-09", "fired": 1, "blocked": 0, "by_hour": [1] + [0] * 23,
+             "prev": {"day": "2026-12-08", "fired": 21, "blocked": 2, "by_hour": [0] * 24}}), encoding="utf-8")
+        self.assertEqual(DG.build(self.root, DAY)["fire"], {"fired": 21, "blocked": 2, "by_hour": [0] * 24})
+
     def test_due_after_0130_kst_once_per_day(self):
         t = datetime(2026, 12, 9, 1, 29, tzinfo=DG.KST).timestamp()
         self.assertIsNone(DG.due(t, None))
