@@ -359,6 +359,17 @@ def _get_state(br):
         return None
 
 
+def _get_llm(br):
+    """브리지 Worker 의 오늘 LLM 수(/4ai/health 공개 · KV 읽기 1건) — 허브 장부와 대조한다."""
+    if not br.url:
+        return None
+    try:
+        out = _get_public(f"{br.url}/4ai/health")
+        return out.get("llm") if isinstance(out, dict) and isinstance(out.get("llm"), dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _doctor(store, br, node: str, state=None, status=None) -> dict:
     """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다.
 
@@ -377,7 +388,7 @@ def _doctor(store, br, node: str, state=None, status=None) -> dict:
         if state is None and br.url:
             state = _get_state(br)
         return D.run(store, node=node, state=state, status=status,
-                     turn_timeout_s=service.turn_timeout_s() or 1800.0)
+                     turn_timeout_s=service.turn_timeout_s() or 1800.0, llm=_get_llm(br))
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
 

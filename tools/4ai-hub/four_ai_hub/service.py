@@ -109,6 +109,7 @@ DEFAULT_TURN_TIMEOUT_MIN = 30.0
 # 쉬어야 한다고 적었다(제공자 429 · 브리지 daily_cap). 부르지도 기다리지도 않고 바로 넘긴다.
 # quota_paced: 브리지 하루 상한(30)을 하루에 고르게 쓴다(L.paced) — 몫을 넘으면 부르지 않고 바로 넘긴다.
 SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced")
+BRIDGE_ERROR = "bridge_error"  # 브리지가 몫을 센 실패 — 바로 건너뛴다(이유에 오류 종류를 남긴다)
 
 
 def turn_timeout_s(keys_path=None) -> float:
@@ -667,10 +668,15 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                 except Exception as exc:  # noqa: BLE001
                     proposal, mode = None, f"error:{type(exc).__name__}"
                 if ledger and agent == "chatgpt" and res and mode == "live" and proposal:
-                    if proposal.get("error") == "daily_cap":
+                    err = proposal.get("error")
+                    if err == "daily_cap":
                         ledger.exhaust(res[0], reason="daily_cap", now=t_now)
-                    elif not proposal.get("error"):
+                    elif not err:
                         ledger.note(res[0], 200, now=t_now)
+                    elif err not in L.BRIDGE_UNCOUNTED:
+                        # Worker 가 이미 센 실패 — 장부에도 적고, 같은 차례를 10분마다 다시 불러 몫을 태우지 않는다.
+                        ledger.spend(res[0], now=t_now)
+                        proposal = {**proposal, "error": f"{BRIDGE_ERROR}:{err}"[:60]}
             stalled = None
             if not proposal:
                 stalled = {"agent": agent, "status": "waiting", "mode": mode}
@@ -682,8 +688,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                     stalled = {"agent": agent, "status": "invalid", "errors": errors}
             if stalled:
                 # 시한을 끈 설정(0)은 예전처럼 무한정 기다린다 — 바로 건너뛰기도 하지 않는다.
+                err = str(stalled.get("error") or "")
                 skip_now = (timeout_s > 0 and agent in P.SKIPPABLE
-                            and stalled.get("error") in SKIP_NOW_ERRORS)
+                            and (err in SKIP_NOW_ERRORS or err.startswith(BRIDGE_ERROR + ":")))
                 if skip_now or P.overdue(p, now_dt, timeout_s):
                     reason = (f"{stalled['error']};skip_now" if skip_now
                               else f"overdue>{int(timeout_s // 60)}m;{stalled['status']}")
