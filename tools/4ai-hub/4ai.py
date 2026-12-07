@@ -351,8 +351,20 @@ def _get_status(br):
         return None
 
 
+def _get_state(br):
+    try:
+        out = _get_public(f"{br.url}/4ai/state")
+        return out if isinstance(out, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _doctor(store, br, node: str, state=None, status=None) -> dict:
-    """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다."""
+    """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다.
+
+    state 가 없으면(파이프라인이 아직 running 이라 이번 회차가 새 상태를 내지 않았을 때) 공개 /4ai/state 를
+    직접 읽는다. 2026-12-08: 이것 없이 넘겨 Worker 가 멀쩡한데 worker_down 위급이 떴다.
+    """
     try:
         import time
         from four_ai_hub import doctor as D
@@ -362,6 +374,8 @@ def _doctor(store, br, node: str, state=None, status=None) -> dict:
             return {"action": "recent"}
         if status is None and br.url:
             status = _get_status(br)
+        if state is None and br.url:
+            state = _get_state(br)
         return D.run(store, node=node, state=state, status=status,
                      turn_timeout_s=service.turn_timeout_s() or 1800.0)
     except Exception as exc:  # noqa: BLE001
