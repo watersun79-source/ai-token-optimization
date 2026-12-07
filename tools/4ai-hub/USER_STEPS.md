@@ -1,0 +1,118 @@
+# 사용자 · 피클이 할 일 (2026-12-08 기준)
+
+Claude 가 자동으로 할 수 없는 단계만 모았다: 가입 · 비밀값 · SSH · 결제 · 외부 발송 · 데이터 내보내기.
+비밀값(연결 문자열 · 웹훅 주소 · 토큰)은 **채팅에 붙여 넣지 않는다**. 아래 명령은 화면에 보이지 않게 입력받아
+서버 키 파일(`~/.4ai-keys.env`, 권한 600)에만 적는다. 저장소 · 허브 상태 · 로그에는 남지 않는다.
+
+순서(급한 것부터): ① 1호기 시험 실패 확인 → ② 2호기 키 맞추기 → ③ Neon → ④ Slack → ⑤ ChatGPT 내보내기(12/19 전)
+→ ⑥ Claude 차례 정하기(2027-01-05 전). 예비: ⑦ 배포가 멈췄을 때.
+
+---
+
+## ① 1호기 시험 실패 원인 (피클 · SSH 1호기 · 5분)
+
+1호기만 `tests_ok=false`(2호기는 같은 커밋에서 true). 출력에는 시험 이름만 나온다.
+
+피클에게 줄 프롬프트:
+
+> 1호기에 SSH 로 들어가서 아래를 실행하고, 나온 줄을 그대로 Claude 에게 전해 줘. 키 파일은 열지 마.
+>
+> ```bash
+> cd ~/pickle-memory/repo && timeout 600 python3 -m unittest discover -s tests 2>&1 | grep -E "^(FAIL|ERROR):|^Ran |^OK|^FAILED" | head -20
+> ```
+
+(#48 이 배포되면 SSH 없이도 `get_4ai_state(include_full_state=true)` 의 `hub.repo_tests` 에 같은 요약이 보인다.)
+
+## ② 2호기 키 맞추기 (피클 · SSH · 5분)
+
+2호기가 1호기 대신 회차를 돌리려면(#49) 2호기 키 파일에도 게시 토큰과 모델 키가 있어야 한다.
+없으면 2호기는 대신 돌지 않고 `bridge_unconfigured` 라고만 적는다.
+
+피클에게 줄 프롬프트:
+
+> 피클 PC 에서 1호기의 키 몇 줄을 2호기로 옮겨 줘. 값은 화면에 나오지 않고, 2호기에 이미 있는 키는 건드리지 않아.
+> 마지막에 2호기 키 파일의 줄 수만 보여 줘. (h1 · h2 는 평소 쓰는 SSH 이름으로 바꿔서)
+>
+> ```bash
+> ssh h1 "grep -E '^(FOURAI_ORACLE_TOKEN|GEMINI_API_KEY|FOURAI_LIVE|FOURAI_RELAY_URL|FOURAI_RELAY_SECRET)=' ~/.4ai-keys.env" | ssh h2 'f=$HOME/.4ai-keys.env; touch "$f"; chmod 600 "$f"; while IFS= read -r line; do k=${line%%=*}; grep -q "^$k=" "$f" || printf "%s\n" "$line" >> "$f"; done; grep -c "=" "$f"'
+> ```
+
+## ③ Neon 연결 — 1호기 장애 시 2호기 자동 인계 켜기 (사용자 가입 2분 + 피클 SSH 3분)
+
+넣기 전까지는 예전처럼 돈다. 넣으면 1호기가 지휘 임대를 잡고, 1호기가 20분 넘게 조용하면 2호기가 이어받는다.
+돌아오면 돌려준다. 비용은 Neon Free 한도(월 100 CU-시간) 중 약 30 CU-시간으로 추정한다. 한도 장부
+`neon_cu_hours` 에 적고, 한도가 차면 Neon 을 부르지 않는다.
+
+사용자가 할 일:
+1. neon.tech 로그인. 이미 쓰는 프로젝트가 있으면 그대로 쓴다. 없으면 Free 로 새 프로젝트를 만들고 지역은 가까운 아시아로 고른다.
+2. 대시보드 **Connect** → 연결 문자열(`postgresql://…`)을 복사한다. 채팅에는 붙이지 않는다.
+
+피클에게 줄 프롬프트:
+
+> 1호기와 2호기에 각각 SSH 로 들어가서 아래를 실행해 줘. 첫 줄에서 커서가 멈추면 내가 복사한 Neon 연결 문자열을
+> 붙여 넣고 Enter 를 친다(화면에 안 보이는 게 정상). 끝나면 `1` 이 보이면 된다.
+>
+> ```bash
+> read -rs NEON_URL; f=$HOME/.4ai-keys.env; sed -i '/^NEON_DATABASE_URL=/d' "$f"; printf 'NEON_DATABASE_URL=%s\n' "$NEON_URL" >> "$f"; chmod 600 "$f"; unset NEON_URL; grep -c '^NEON_DATABASE_URL=postgres' "$f"
+> ```
+>
+> 10분 뒤 확인: 1호기 `tail -1 ~/4ai-hub/cron.log` 에 `"lease": "lease_acquired"` 또는 `"lease_fresh"`,
+> 2호기 `tail -1 ~/4ai-hub/cron.log` 에 `"lease": "h1_alive"` 가 보이면 정상이다.
+
+확인(SSH 없이): `get_4ai_state(include_full_state=true)` → `hub.lease` = `{"holder": "h1", "mode": "neon", "term": 1}`.
+끄기: 키 파일에 `FOURAI_LEASE=0`.
+
+## ④ Slack 알림 켜기 (사용자 3분 + 피클 SSH 3분)
+
+허브 의사(#50)가 30분마다 허브를 살핀다. 경고 · 위급 목록이 **바뀔 때만** 한 번 올리고, 위급이 이어지면
+6시간마다 한 번 다시 올린다. 웹훅을 넣는 것이 "자동 발송해도 된다"는 동의다. 넣기 전에는 기록만 한다.
+
+사용자가 할 일:
+1. api.slack.com/apps → **Create New App** → From scratch → 이름 `4AI Hub Doctor` → 내 워크스페이스.
+2. **Incoming Webhooks** 켜기 → **Add New Webhook to Workspace** → 채널을 고른다(예: `#4ai-alerts`, 새로 만들어도 된다).
+3. `https://hooks.slack.com/services/…` 주소를 복사한다. 채팅에는 붙이지 않는다.
+
+피클에게 줄 프롬프트:
+
+> 1호기와 2호기에 각각 SSH 로 들어가서 아래를 실행해 줘. 커서가 멈추면 Slack 웹훅 주소를 붙여 넣고 Enter.
+>
+> ```bash
+> read -rs HOOK; f=$HOME/.4ai-keys.env; sed -i '/^SLACK_WEBHOOK_URL=/d' "$f"; printf 'SLACK_WEBHOOK_URL=%s\n' "$HOOK" >> "$f"; chmod 600 "$f"; unset HOOK; grep -c '^SLACK_WEBHOOK_URL=https://hooks.slack.com/' "$f"
+> ```
+>
+> 1호기에서만 시험 한 번 실행: `cd ~/4ai-hub && python3 4ai.py doctor`. 지금 경고(1호기 시험 실패)가 있으면
+> `"posted": true` 가 나오고 Slack 채널에 글이 하나 올라온다.
+
+## ⑤ ChatGPT 데이터 내보내기 — 12/19(Plus 만료) 전 (사용자 5분)
+
+허브의 ChatGPT 차례는 Plus 가 아니라 무료 Workers AI(gpt-oss) 중계로 채워지므로 만료돼도 그대로 돈다.
+다만 Plus 에서만 되는 ChatGPT 앱의 예약 작업은 멈춘다.
+
+1. ChatGPT → 설정 → **데이터 제어** → **데이터 내보내기** → 확인.
+2. 메일로 온 링크(24시간 유효)에서 zip 을 받아 Google Drive 의 `4ai-backup/chatgpt-export-2026-12` 에 올린다.
+3. (선택) 기억으로 옮기려면 Claude 에게 "ChatGPT 내보내기에서 4-AI 규칙 · 결정만 골라 기억에 넣어 줘.
+   개인정보(이름 · 전화 · 주소 · 이메일 · 카드)는 빼고"라고 맡긴다. 허브에는 개인정보를 쓰지 않는다.
+
+## ⑥ Claude 차례 — 2027-01-05(Pro 만료) 전에 정하기 (사용자 결정)
+
+Pro 가 끝나면 이 세션 같은 Claude 예약 작업(점검 · PR)이 멈춘다. 허브는 claude 차례를 시한(30분) 뒤
+건너뛰고 나머지 AI 로 계속 돈다. 고르는 시점은 12/28 쯤이 좋다.
+
+- 가. Pro 갱신 — 유료라 사용자 결정. 지금처럼 Claude 가 점검 · 수정 · PR 을 계속 맡는다.
+- 나. claude.ai 무료 + Pickle Fleet Hub 커넥터 — 가끔 손으로 `submit_4ai_turn` 차례를 낸다.
+- 다. 그대로 둔다 — claude 차례는 건너뛰기로 닫히고 3-AI 로 돈다.
+
+## ⑦ 예비 — 배포가 멈췄을 때만 (피클 · SSH 1호기)
+
+허브 의사가 `deploy_stuck` 을 알리고 2시간 넘게 이어질 때만 쓴다. 평소에는 자동 배포가 한다.
+
+> ```bash
+> git -C ~/pickle-memory/repo pull --ff-only -q && cd ~/4ai-hub && timeout 900 python3 4ai.py selfupdate --restart-serve; tail -2 ~/4ai-hub/selfupdate.jsonl
+> ```
+
+---
+
+## 다른 AI(ChatGPT · Gemini · 피클)에게 줄 한 줄 규칙
+
+> 차례를 시작할 때 `get_4ai_state` 의 `hub.doctor` 를 본다. `warn` · `critical` 코드가 있으면 그 코드의 원인 가설과
+> 확인 방법을 claims 에 하나 적는다(고치는 행동은 하지 않는다 — 결제 · 발송 · 삭제 · 비밀값은 사람 승인).
