@@ -305,6 +305,20 @@ class TestCli(unittest.TestCase):
         self.assertEqual(len(spawned), 1)
         self.assertEqual(self.store.state(), before)  # 대신 돌 때는 옛 상태를 베껴 덮지 않는다
 
+    def test_mirror_copies_state_before_the_doctor_runs(self):
+        """의사가 느리거나 죽어도(크론 시한 120초) 사본은 이미 새것이어야 한다."""
+        self._mirror(120, {"round_id": "r-new", "state_sha16": "abc", "pipeline": {}})
+        seen = []
+
+        def slow_doctor(store, br, node, state=None, status=None):
+            seen.append(store.state().get("round_id"))
+            raise SystemExit("cron timeout")
+        self.patch(self.cli, "_doctor", slow_doctor)
+        with self.assertRaises(SystemExit):
+            self.run_cli("mirror")
+        self.assertEqual(seen, ["r-new"])
+        self.assertEqual(self.store.state().get("round_id"), "r-new")
+
     def test_mirror_copies_while_h1_is_alive(self):
         spawned = self._mirror(120, {"round_id": "r-new", "state_sha16": "abc", "pipeline": {}})
         code, out = self.run_cli("mirror")

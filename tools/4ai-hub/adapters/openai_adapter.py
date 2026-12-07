@@ -39,6 +39,7 @@ BRIDGE_MODEL = "@cf/openai/gpt-oss-120b"
 BRIDGE_MODELS = ("@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b")
 _OFF = ("0", "false", "no", "off")
 DAILY_CAP_ERROR = "daily_cap"
+BRIDGE_USED = "_bridge_used"  # 제안에 잠깐 붙는 (날짜, Worker 수) — 허브가 장부를 맞추고 떼어 낸다
 
 
 def settings(keys: dict[str, str]) -> dict:
@@ -123,9 +124,10 @@ class OpenAIAdapter:
             body["max_tokens"] = cfg["max_tokens"]
         if cfg["effort"]:
             body["reasoning_effort"] = cfg["effort"]
+        bridge = cfg["host"] == "workers-ai"
         status, data, err = base.post_json(
             cfg["base_url"] + "/chat/completions", body,
-            {"Authorization": f"Bearer {key}", "User-Agent": "pickle-4ai-hub/1.0"})
+            {"Authorization": f"Bearer {key}", "User-Agent": "pickle-4ai-hub/1.0"}, error_kind=bridge)
         if status != 200 or not data:
             if status == 429 and cfg["host"] == "workers-ai":
                 # 브리지 Worker 의 하루 상한 — 직접 API 의 429(분당 제한)와 달리 오늘은 다시 불러도 안 풀린다.
@@ -136,10 +138,32 @@ class OpenAIAdapter:
         except (KeyError, IndexError, TypeError):
             return {"agent": self.name, "mode": "live", "error": "shape"}
         obj = base.extract_json(text)
+        used = _bridge_used(data) if bridge else None
         if not obj:
-            return {"agent": self.name, "mode": "live", "error": "no_json"}
-        return {"agent": self.name, "mode": "live", "canonical_sha": canonical, "model": _label(cfg)[:60],
-                "claims": obj.get("claims") or [], "next_actions": obj.get("next_actions") or []}
+            out = {"agent": self.name, "mode": "live", "error": "no_json" + _cut(data, cfg)}
+        else:
+            out = {"agent": self.name, "mode": "live", "canonical_sha": canonical, "model": _label(cfg)[:60],
+                   "claims": obj.get("claims") or [], "next_actions": obj.get("next_actions") or []}
+        if used:
+            out[BRIDGE_USED] = used
+        return out
+
+
+def _cut(data: dict, cfg: dict) -> str:
+    """답이 max_tokens 에서 잘렸으면 ':cut' — gpt-oss 는 추론에 토큰을 먼저 쓴다."""
+    try:
+        done = int(((data.get("usage") or {}).get("completion_tokens")) or 0)
+    except (TypeError, ValueError):
+        return ""
+    return ":cut" if cfg.get("max_tokens") and done >= int(cfg["max_tokens"] * 0.95) else ""
+
+
+def _bridge_used(data: dict) -> tuple[str, int] | None:
+    """Worker 가 센 오늘(UTC) 수 — (날짜, 수). 허브 장부를 Worker 에 맞춘다(2호기 · 다른 호출자 포함)."""
+    q = data.get("quota") if isinstance(data, dict) else None
+    if isinstance(q, dict) and isinstance(q.get("day"), str) and isinstance(q.get("used"), int):
+        return q["day"], q["used"]
+    return None
 
 
 def mock_proposal(question: str, canonical: str, snippets: list[dict], handoff=None) -> dict:

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[1]
@@ -288,15 +288,16 @@ class TestPipelineSkipsOnQuota(unittest.TestCase):
         self.assertEqual(result["log"][0]["agent"], "gemini")
         self.assertEqual(result["log"][0]["status"], "waiting")
 
-    def bridge(self, status, content=None):
+    def bridge(self, status, content=None, extra=None, err=None):
         self.keys.write_text("FOURAI_BRIDGE_URL=https://hub.example\nFOURAI_ORACLE_TOKEN=oracle-tok\n",
                              encoding="utf-8")
 
         def fake(*a, **k):
             self.calls += 1
+            self.kwargs = k
             if status == 200:
-                return 200, {"choices": [{"message": {"content": content}}]}, ""
-            return status, None, f"http_{status}"
+                return 200, {"choices": [{"message": {"content": content}}], **(extra or {})}, ""
+            return status, None, err or f"http_{status}"
         adapter_base.post_json = fake
 
     def test_daily_cap_is_remembered_so_next_pipeline_does_not_call(self):
@@ -332,6 +333,42 @@ class TestPipelineSkipsOnQuota(unittest.TestCase):
         self.fresh_pipeline()
         self.assertEqual(self.run_at(1)["log"][0]["reason"], "bridge_error:http_502;skip_now")
         self.assertEqual(self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"], 1)
+
+    def utc_day(self, minutes):
+        return self.at(minutes).astimezone(timezone.utc).date().isoformat()
+
+    def used(self, minutes):
+        return self.led.view([L.CHATGPT_BRIDGE], now=self.at(minutes).timestamp())[L.CHATGPT_BRIDGE]["used"]
+
+    def test_ledger_follows_the_workers_own_count(self):
+        """Worker 가 센 오늘 수(2호기 · 다른 호출자 포함)로 장부를 맞춘다 — 고르게 쓰기가 실제 몫을 본다."""
+        self.bridge(200, '{"claims":[],"next_actions":[]}',
+                    extra={"quota": {"day": self.utc_day(1), "used": 12, "cap": 30}})
+        self.fresh_pipeline()
+        self.run_at(1)
+        self.assertEqual(self.used(1), 12)
+        self.assertTrue(self.kwargs.get("error_kind"))  # 브리지 호출만 오류 종류를 읽는다
+        saved = "".join(f.read_text(encoding="utf-8", errors="replace")
+                        for f in Path(self.store.root).rglob("*.json*") if f.is_file())
+        self.assertIn('"chatgpt"', saved)
+        self.assertNotIn("_bridge_used", saved)  # 내부 표시는 제출 · 상태에 남지 않는다
+
+    def test_worker_count_from_another_utc_day_is_ignored(self):
+        self.bridge(200, '{"claims":[],"next_actions":[]}', extra={"quota": {"day": "2000-01-01", "used": 29}})
+        self.fresh_pipeline()
+        self.run_at(1)
+        self.assertEqual(self.used(1), 1)
+
+    def test_worker_error_kind_is_kept_in_the_reason(self):
+        self.bridge(502, err="http_502:empty_response")
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "bridge_error:http_502:empty_response;skip_now")
+        self.assertEqual(self.used(1), 1)
+
+    def test_answer_cut_at_max_tokens_is_marked(self):
+        self.bridge(200, "생각하다가 끝남", extra={"usage": {"completion_tokens": 2048}})
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "bridge_error:no_json:cut;skip_now")
 
     def test_rejected_before_counting_is_not_counted(self):
         self.bridge(401)

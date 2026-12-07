@@ -32,6 +32,25 @@ class TestBase(unittest.TestCase):
             self.assertFalse(base.key_configured("EMPTY", p))
             self.assertFalse(base.key_configured("NOPE", p))
 
+    def http_error(self, code, body):
+        import io
+        import urllib.error
+        orig = base.urllib.request.urlopen
+
+        def boom(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(body))
+        base.urllib.request.urlopen = boom
+        self.addCleanup(setattr, base.urllib.request, "urlopen", orig)
+
+    def test_error_kind_is_read_only_when_asked_and_only_as_a_word(self):
+        self.http_error(502, b'{"error":"empty_response","detail":"secret text"}')
+        self.assertEqual(base.post_json("https://x.invalid", {}, {})[2], "http_502")
+        self.assertEqual(base.post_json("https://x.invalid", {}, {}, error_kind=True)[2], "http_502:empty_response")
+        self.http_error(502, b'{"error":"Bad Thing: secret"}')
+        self.assertEqual(base.post_json("https://x.invalid", {}, {}, error_kind=True)[2], "http_502")
+        self.http_error(502, b"not json")
+        self.assertEqual(base.post_json("https://x.invalid", {}, {}, error_kind=True)[2], "http_502")
+
     def test_live_disabled_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = keyfile(tmp, GEMINI_API_KEY="x")
@@ -119,7 +138,7 @@ class TestOpenAICompatible(unittest.TestCase):
         base.post_json = self.saved
         self.tmp.cleanup()
 
-    def capture(self, url, body, headers, timeout=None):
+    def capture(self, url, body, headers, timeout=None, error_kind=False):
         self.calls.append({"url": url, "body": body, "headers": headers})
         return self.REPLY
 
@@ -191,7 +210,7 @@ class TestOpenAIBridgeWorkersAI(unittest.TestCase):
         base.post_json = self.saved
         self.tmp.cleanup()
 
-    def capture(self, url, body, headers, timeout=None):
+    def capture(self, url, body, headers, timeout=None, error_kind=False):
         self.calls.append({"url": url, "body": body, "headers": headers})
         return TestOpenAICompatible.REPLY
 
