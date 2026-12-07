@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
+import os
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from four_ai_hub import consensus, pipeline, schema, service  # noqa: E402
+from adapters import base as adapter_base  # noqa: E402
+from four_ai_hub import consensus, memory, pipeline, schema, service  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import make_store, recent, submission  # noqa: E402
@@ -241,6 +244,73 @@ class TestPipelineFlow(unittest.TestCase):
         self.assertEqual(modes.get("gemini"), "mock")  # 옛 제출 재사용 금지(피클은 local 분신이 정상)
         self.assertIn(modes.get("pickle"), ("local", "mock"))
         self.assertEqual(result["pipeline"]["progress"], "4/4")
+
+
+
+class TestDailyCapSkip(unittest.TestCase):
+    """브리지 Worker 의 Workers AI 하루 상한(429) — chatgpt 차례를 시한(30분)까지 세워 두지 않는다."""
+
+    T0 = "2026-12-07T19:44:00+09:00"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        self.store = make_store(tmp)
+        self.keys = tmp / "keys.env"
+        self.keys.write_text("FOURAI_BRIDGE_URL=https://hub.example\nFOURAI_ORACLE_TOKEN=oracle-tok\n",
+                             encoding="utf-8")
+        self.saved_env = os.environ.pop("FOURAI_TURN_TIMEOUT_MIN", None)
+        self.orig_post = adapter_base.post_json
+        self.calls = 0
+        p = pipeline.new_pipeline("상한 시험", memory.canonical_sha(self.store.repo()), self.T0)
+        pipeline.PipelineStore(self.store.root).save(p)
+
+    def tearDown(self):
+        adapter_base.post_json = self.orig_post
+        os.environ.pop("FOURAI_TURN_TIMEOUT_MIN", None)
+        if self.saved_env is not None:
+            os.environ["FOURAI_TURN_TIMEOUT_MIN"] = self.saved_env
+        self.tmp.cleanup()
+
+    def worker_replies(self, status):
+        def fake(*a, **k):
+            self.calls += 1
+            return status, None, f"http_{status}"
+        adapter_base.post_json = fake
+
+    def run_at(self, minutes):
+        now = schema.parse_iso(self.T0) + timedelta(minutes=minutes)
+        return service.run_pipeline(self.store, allow_mock=False, keys_path=self.keys, now=now)
+
+    def test_daily_cap_skips_chatgpt_at_once(self):
+        self.worker_replies(429)
+        result = self.run_at(1)
+        self.assertEqual(result["log"][0], {"agent": "chatgpt", "status": "skipped", "mode": "timeout",
+                                            "reason": "daily_cap;skip_now"})
+        self.assertEqual(result["log"][1]["agent"], "claude")  # claude 는 키 · 제출이 없어 기다린다
+        self.assertEqual(result["log"][1]["status"], "waiting")
+        self.assertEqual((result["pipeline"]["progress"], result["pipeline"]["current"]), ("1/4", "claude"))
+        self.assertEqual(self.calls, 1)
+        saved = pipeline.PipelineStore(self.store.root).load()
+        self.assertEqual(pipeline.skipped_agents(saved), ["chatgpt"])
+        self.assertEqual(saved["turns"][0]["skip_reason"], "daily_cap;skip_now")
+        self.assertEqual(self.store.state()["pipeline"]["current"], "claude")  # 상태에도 바로 실린다
+
+    def test_other_worker_errors_still_wait_for_the_timeout(self):
+        self.worker_replies(502)
+        result = self.run_at(1)
+        self.assertEqual(result["log"], [{"agent": "chatgpt", "status": "error", "error": "http_502"}])
+        self.assertEqual(result["pipeline"]["progress"], "0/4")
+        result = self.run_at(31)
+        self.assertEqual(result["log"][0]["reason"], "overdue>30m;error")
+        self.assertEqual(result["pipeline"]["progress"], "1/4")
+
+    def test_timeout_off_keeps_waiting_even_on_daily_cap(self):
+        os.environ["FOURAI_TURN_TIMEOUT_MIN"] = "0"
+        self.worker_replies(429)
+        result = self.run_at(120)
+        self.assertEqual(result["log"], [{"agent": "chatgpt", "status": "error", "error": "daily_cap"}])
+        self.assertEqual(result["pipeline"]["progress"], "0/4")
 
 
 if __name__ == "__main__":

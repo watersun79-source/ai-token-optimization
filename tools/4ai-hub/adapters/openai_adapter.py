@@ -23,6 +23,9 @@
   FOURAI_BRIDGE_AI=0              (끄기)
   FOURAI_BRIDGE_AI_MODEL=         (선택 — @cf/openai/gpt-oss-120b · @cf/openai/gpt-oss-20b)
   FOURAI_LIVE 와 무관하다(유료 API 가 아니다). 제출의 model 은 "openai/gpt-oss-120b via workers-ai".
+  상한을 다 쓰면 Worker 가 429 를 돌려주고, 이 어댑터는 그것을 error "daily_cap" 으로 낸다.
+  상한은 00:00 UTC(09:00 KST)에야 풀리므로 허브는 그 차례를 시한(30분)까지 기다리지 않고 바로 건너뛴다
+  (four_ai_hub/service.py SKIP_NOW_ERRORS).
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ DEFAULT_MODEL = "gpt-4o-mini"
 BRIDGE_MODEL = "@cf/openai/gpt-oss-120b"
 BRIDGE_MODELS = ("@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b")
 _OFF = ("0", "false", "no", "off")
+DAILY_CAP_ERROR = "daily_cap"
 
 
 def settings(keys: dict[str, str]) -> dict:
@@ -123,6 +127,9 @@ class OpenAIAdapter:
             cfg["base_url"] + "/chat/completions", body,
             {"Authorization": f"Bearer {key}", "User-Agent": "pickle-4ai-hub/1.0"})
         if status != 200 or not data:
+            if status == 429 and cfg["host"] == "workers-ai":
+                # 브리지 Worker 의 하루 상한 — 직접 API 의 429(분당 제한)와 달리 오늘은 다시 불러도 안 풀린다.
+                return {"agent": self.name, "mode": "live", "error": DAILY_CAP_ERROR}
             return {"agent": self.name, "mode": "live", "error": err or f"http_{status}"}
         try:
             text = data["choices"][0]["message"]["content"]

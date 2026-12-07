@@ -245,11 +245,20 @@ class TestOpenAIBridgeWorkersAI(unittest.TestCase):
                          ["@cf/openai/gpt-oss-20b", "@cf/openai/gpt-oss-120b"])
 
     def test_daily_cap_error_carries_no_token_or_url(self):
+        # Worker 하루 상한(LLM_DAILY_CAP)은 429 — 허브가 바로 건너뛰도록 daily_cap 으로 낸다.
         base.post_json = lambda *a, **k: (429, None, "http_429")
         out = self.adapter(**self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
-        self.assertEqual(out["error"], "http_429")
+        self.assertEqual(out["error"], "daily_cap")
         self.assertNotIn("oracle-tok", str(out))
         self.assertNotIn("hub.example", str(out))
+
+    def test_other_bridge_errors_and_direct_429_keep_http_code(self):
+        base.post_json = lambda *a, **k: (502, None, "http_502")
+        self.assertEqual(self.adapter(**self.BRIDGE).propose("q", "a" * 64, SNIPPETS)["error"], "http_502")
+        # 직접 키(FOURAI_LIVE=1)의 429 는 분당 제한일 수 있어 그대로 둔다 — 시한 안에 다시 부른다.
+        base.post_json = lambda *a, **k: (429, None, "http_429")
+        out = self.adapter(FOURAI_LIVE="1", OPENAI_API_KEY="k", **self.BRIDGE).propose("q", "a" * 64, SNIPPETS)
+        self.assertEqual(out["error"], "http_429")
 
 
 class TestMockAndPickle(unittest.TestCase):
