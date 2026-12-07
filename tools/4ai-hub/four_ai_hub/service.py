@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,8 +45,15 @@ def hub_info(store: HubStore | None = None) -> dict | None:
     if tests is not None:
         info["repo_tests"] = tests
     try:
+        gw = gemini_worker_public(store.root)
+        if gw:
+            info["gemini_worker"] = gw
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         ledger = L.open_ledger(store.root, store.repo())
         if ledger is not None:
+            follow_fire_stats(store.root, ledger)
             res = [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r] + [
                 L.CHATGPT_BRIDGE, L.CLAUDE_ROUTINE]
             view = ledger.public_view(res)
@@ -74,6 +83,68 @@ def hub_info(store: HubStore | None = None) -> dict | None:
     except Exception:  # noqa: BLE001
         pass
     return info
+
+
+FIRE_STATS = "fire-stats.json"
+GEMINI_STATE = "gemini-worker-state.json"
+GEMINI_SILENT_S = 300  # 워커는 10초마다 심장 박동을 적는다 — 5분 넘게 없으면 죽은 것
+_CODE = re.compile(r"(http_\d{3}|[a-z][a-z_]{0,23})(:[a-z_]{1,23})?")
+_ISO = re.compile(r"[^0-9T:+\-Z.]")
+
+
+def _code(value) -> str:
+    """공개해도 되는 오류 코드만(http_404 · urlerror · no_json:cut 꼴) — 아니면 'other'. 주소 · 키 · 본문은 못 지난다."""
+    raw = str(value or "").strip().lower()
+    return raw if _CODE.fullmatch(raw) else ("other" if raw else "")
+
+
+def follow_fire_stats(root, ledger, now: float | None = None) -> int | None:
+    """claude_routine_runs = 오라클 claude_fire_watcher 가 센 오늘(KST) Fire 수(fire-stats.json).
+
+    Fire 한 번이 Claude 예약 작업 세션 하나 — 구독 사용량 그 자체다. 2026-12-08: 제출 수로 세었더니
+    06:20→06:54 KST 에 1→16 으로 부풀어(시험 제출 · 중복 제출) claude 차례가 quota_paced 로 막혔다.
+    파일이 없거나 오늘 것이 아니면 None(예전처럼 제출 수로 센다).
+    """
+    if ledger is None:
+        return None
+    try:
+        d = json.loads((Path(root) / FIRE_STATS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    t = time.time() if now is None else float(now)
+    if (not isinstance(d, dict) or d.get("day") != datetime.fromtimestamp(t, KST).date().isoformat()
+            or not isinstance(d.get("fired"), int) or d["fired"] < 0):
+        return None
+    ledger.set_used(L.CLAUDE_ROUTINE, d["fired"], now=t)
+    return d["fired"]
+
+
+def gemini_worker_public(root, now: float | None = None) -> dict | None:
+    """상주 gemini_worker 상태 — ok · failing(+오류 코드) · quota_cooldown · silent.
+
+    상태 지문에 들어가므로 실행마다 바뀌는 값(경과 초)은 싣지 않는다. 2026-12-08: gemini 차례가 9분 넘게
+    서 있었는데 원격에서는 워커가 살았는지 · 왜 실패하는지 볼 길이 없었다.
+    """
+    try:
+        s = json.loads((Path(root) / GEMINI_STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(s, dict):
+        return None
+    t = time.time() if now is None else float(now)
+    beat = parse_iso(str(s.get("last_heartbeat") or ""))
+    last = s.get("last_result") if isinstance(s.get("last_result"), dict) else {}
+    if beat is None or t - beat.timestamp() > GEMINI_SILENT_S:
+        out = {"state": "silent"}
+    elif last.get("action") == "failed":
+        out = {"state": "failing", "error": _code(last.get("error")) or "unknown"}
+    elif last.get("why") == "quota_cooldown":
+        out = {"state": "quota_cooldown"}
+    else:
+        out = {"state": "ok"}
+    if s.get("last_turn_at"):
+        out["last_turn_at"] = _ISO.sub("", str(s["last_turn_at"]))[:25]
+    return out
 
 
 def _repo_tests(store: HubStore) -> dict | None:
@@ -633,6 +704,7 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
     inbox = store.latest_round_submissions(max_age_h=24, limit=60)
     ledger = L.open_ledger(store.root, store.repo())
     t_now = now_dt.timestamp()
+    fires = follow_fire_stats(store.root, ledger, t_now)
     log = []
     while True:
         agent = P.expected_agent(p)
@@ -642,8 +714,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                   if s.get("agent") == agent and s.get("submission_id") not in p["used"]]
         sub = queued[-1] if queued else None
         mode = sub.get("mode", "live") if sub else None
-        if sub is not None and agent == "claude" and ledger and sub.get("mode", "live") == "live":
-            # 예약 작업이 낸 차례 하나 = 오늘 몫 하나(고르게 쓰기의 기준).
+        if (sub is not None and agent == "claude" and ledger and fires is None
+                and sub.get("mode", "live") == "live"):
+            # Fire 기록(fire-stats.json)이 없을 때만 — 예약 작업이 낸 차례 하나 = 오늘 몫 하나.
             for r in _slot_resources(adapters, agent, keys_path):
                 ledger.note(r, 200, now=t_now)
         if sub is None:

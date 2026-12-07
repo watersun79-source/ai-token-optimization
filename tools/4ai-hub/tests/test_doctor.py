@@ -84,6 +84,17 @@ class TestDiagnose(unittest.TestCase):
     def test_worker_unreachable(self):
         self.assertEqual(codes(D.diagnose(state=None, status=None, now=T0)), ["critical:worker_down:worker"])
 
+    def test_gemini_worker_health(self):
+        st = healthy_state()
+        st["hub"]["gemini_worker"] = {"state": "silent"}
+        self.assertIn("critical:gemini_worker_down:gemini", codes(D.diagnose(state=st, status=healthy_status(), now=T0)))
+        st["hub"]["gemini_worker"] = {"state": "failing", "error": "http_404"}
+        found = D.diagnose(state=st, status=healthy_status(), now=T0)
+        self.assertIn("warn:gemini_failing:gemini", codes(found))
+        self.assertIn("http_404", [f["detail"] for f in found if f["code"] == "gemini_failing"][0])
+        st["hub"]["gemini_worker"] = {"state": "ok"}
+        self.assertEqual(codes(D.diagnose(state=st, status=healthy_status(), now=T0)), [])
+
     def test_bridge_calls_outside_the_ledger(self):
         from datetime import datetime, timezone
         day = datetime.fromtimestamp(T0, timezone.utc).date().isoformat()

@@ -57,7 +57,7 @@ DEPLOY_FILES = [
     "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
     "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
     "tests/test_realtime.py", "tests/test_selfupdate.py",
-    "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py", "tests/test_lease.py", "tests/test_doctor.py", "tests/test_digest.py",
+    "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py", "tests/test_lease.py", "tests/test_doctor.py", "tests/test_digest.py", "tests/test_slot_health.py",
 ]
 
 STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게

@@ -489,6 +489,41 @@ class TestClaudePacing(TestPipelineSkipsOnQuota):
         view = self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())
         self.assertEqual(view[L.CLAUDE_ROUTINE]["used"], 1)
 
+    def fire_stats(self, fired, day=None):
+        day = day or self.at(1).astimezone(schema.KST).date().isoformat()
+        (Path(self.store.root) / service.FIRE_STATS).write_text(
+            json.dumps({"day": day, "fired": fired, "blocked": 0, "by_hour": [0] * 24}), encoding="utf-8")
+
+    def test_fire_count_replaces_submission_count(self):
+        """2026-12-08: 제출 수로 1→16 부풀어 claude 차례가 막혔다 — 감시가 센 Fire 수(실제 구독 사용량)를 따른다."""
+        t = self.at(0).timestamp()
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fire_stats(4)
+        self.fresh_pipeline(skip=("chatgpt",))
+        log = self.run_at(1)["log"]
+        self.assertEqual((log[0]["agent"], log[0]["status"]), ("claude", "waiting"))  # 막히지 않는다
+        self.assertEqual(self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())[L.CLAUDE_ROUTINE]["used"], 4)
+
+    def test_submission_is_not_counted_again_when_fires_are_known(self):
+        from helpers import submission
+        raw = submission("claude", created_at=self.at(0).isoformat(timespec="seconds"))
+        raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+        sub, errors, _ = schema.validate_submission(raw)
+        self.store.add_submissions([sub])
+        self.fire_stats(3)
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.assertEqual(self.run_at(1)["log"][0]["status"], "done")
+        self.assertEqual(self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())[L.CLAUDE_ROUTINE]["used"], 3)
+
+    def test_yesterdays_fire_stats_are_ignored(self):
+        t = self.at(0).timestamp()
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fire_stats(1, day="2000-01-01")
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "quota_paced;skip_now")
+
     def test_switch_is_per_agent(self):
         self.assertFalse(L.pace_on({"FOURAI_CLAUDE_PACE": "off"}, agent="claude"))
         self.assertTrue(L.pace_on({"FOURAI_CHATGPT_PACE": "0"}, agent="claude"))
