@@ -78,6 +78,13 @@ class TestPipelineUnit(unittest.TestCase):
         self.assertEqual(s["current"], "chatgpt")
         self.assertEqual(s["progress"], "0/4")
 
+    def test_summary_shows_why_a_turn_was_skipped(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        pipeline.skip_turn(p, "chatgpt", "2026-12-06T14:01:00+09:00", reason="bridge_error:http_502:ai_error;skip_now")
+        turns = pipeline.summary(p)["turns"]
+        self.assertEqual(turns[0]["skip_reason"], "bridge_error:http_502:ai_error;skip_now")
+        self.assertNotIn("skip_reason", turns[1])  # 기다리는 차례에는 없다
+
     def test_store_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             ps = pipeline.PipelineStore(tmp)

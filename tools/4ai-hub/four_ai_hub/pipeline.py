@@ -206,9 +206,16 @@ def summary(pipeline: dict | None) -> dict | None:
         "progress": progress(pipeline) if pipeline.get("turns") else "0/4",
         "current": cur,
         "current_role": ROLES.get(cur) if cur else None,
-        "turns": [{k: t.get(k) for k in ("seq", "agent", "status", "mode", "submission_id",
-                                         "completed_at")} for t in pipeline.get("turns", [])],
+        "turns": [_public_turn(t) for t in pipeline.get("turns", [])],
     }
+
+
+def _public_turn(t: dict) -> dict:
+    """공개 차례 — 건너뛴 이유(짧은 코드)도 싣는다. SSH 없이 '왜 비었나'를 본다(예: bridge_error:http_502:ai_error)."""
+    out = {k: t.get(k) for k in ("seq", "agent", "status", "mode", "submission_id", "completed_at")}
+    if t.get("status") == "skipped" and t.get("skip_reason"):
+        out["skip_reason"] = str(t["skip_reason"])[:60]
+    return out
 
 
 class PipelineStore:
