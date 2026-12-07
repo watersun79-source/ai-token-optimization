@@ -7,7 +7,7 @@
   (Slack) 와 하루 한 번(02:00 KST 일괄 작업 때) 이 요약만 읽으면 된다.
 
 무엇을 세나(어제 00:00~24:00 KST)
-  · 끝난 파이프라인 수, 차례별 결과: done · quota_paced · quota_exhausted · daily_cap · overdue(30분 시한) · other
+  · 끝난 파이프라인 수, 차례별 결과: done · quota_paced · quota_exhausted · daily_cap · overdue(30분 시한) · bridge_error · other
   · claude · chatgpt 차례의 시간대별(0~23시) 제출 수와 시한 초과 수 — Fire 분배를 사람이 손으로 세지 않게
   · 회차 수와 평균 보상(rounds.jsonl)
   · 그날 허브 의사가 본 경고 · 위급 코드
@@ -30,7 +30,7 @@ DAILY = "daily.json"
 PIPELINES = "pipelines.jsonl"
 FIRE_STATS = "fire-stats.json"
 HOURLY_AGENTS = ("chatgpt", "claude")
-_KINDS = ("quota_paced", "quota_exhausted", "daily_cap", "overdue")
+_KINDS = ("quota_paced", "quota_exhausted", "daily_cap", "overdue", "bridge_error")
 
 
 def _kst(iso) -> datetime | None:

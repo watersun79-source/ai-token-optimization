@@ -33,6 +33,9 @@ CHATGPT_BRIDGE = "workers_ai_gpt_oss"
 # 하나(구독 사용량)이고 감시의 하루 상한(24, 00:00 KST)이 오후에 바닥나 밤새 차례가 30분씩 섰다(2026-12-07).
 CLAUDE_ROUTINE = "claude_routine_runs"
 PACED_AGENTS = ("chatgpt", "claude")
+# 브리지 Worker(/4ai/llm)는 인증 · 형식 검사를 통과하면 모델을 부르기 *전에* 하루 수를 센다 — 실패한 호출도 몫을 쓴다.
+# 이 오류들만 세기 전에 돌아온다(2026-12-08: 허브 장부 0, Worker 30/30 — 실패가 장부에 안 잡혀 고르게 쓰기가 못 막았다).
+BRIDGE_UNCOUNTED = ("daily_cap", "http_400", "http_401", "http_403", "http_405", "http_413", "http_503")
 _OFF = ("0", "false", "no", "off")
 _CACHE: dict[tuple[str, str], "Ledger"] = {}
 
@@ -124,6 +127,15 @@ class Ledger:
         except Exception:  # noqa: BLE001 - fail-open
             return None
         return None
+
+    def spend(self, resource: str | None, now: float | None = None) -> dict | None:
+        """몫을 쓴 실패 한 번 — 쉼은 건드리지 않고 +1."""
+        if not resource or resource not in self.limits:
+            return None
+        try:
+            return self.Q.record(self.conn, self.limits, resource, 1, now=now)
+        except Exception:  # noqa: BLE001 - fail-open
+            return None
 
     def exhaust(self, resource: str | None, reason: str = "", now: float | None = None) -> dict | None:
         """창이 끝나야 풀리는 한도(예: 브리지 Worker 의 daily_cap)를 적는다."""

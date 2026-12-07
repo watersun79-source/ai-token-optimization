@@ -20,6 +20,7 @@
   failover_active   2호기가 회차를 돌리는 중                              → 1호기가 돌아오면 돌려준다
   worker_down       Worker 끝점에 닿지 못했다
   render_stale      사람용 상태판(Render) 깨우기가 3시간 넘게 성공하지 못했다(30분 간격 · 15분 잠은 정상)
+  bridge_unaccounted 브리지 Worker 의 오늘 LLM 수(/4ai/health)가 허브 장부보다 5 넘게 많다 → 장부 밖 호출자
 
 알림
   SLACK_WEBHOOK_URL(키 파일, https://hooks.slack.com/ 만) 이 있으면 경고 · 위급 목록이 바뀔 때 한 번,
@@ -45,6 +46,7 @@ STATE_STALE_S = 3000
 TURN_GRACE_S = 1200
 LAG_S = 2 * 3600
 DISK_WARN = 85.0
+BRIDGE_GAP = 5  # Worker 수 − 허브 장부 수. 2호기 대신 돌기 몇 번은 정상
 RENDER_STALE_S = 3 * 3600  # Render 는 30분마다 깨우고 15분이면 잔다 — 깨우기가 여섯 번 연달아 실패해야 경고
 MARK = "doctor.json"
 LEVELS = ("info", "warn", "critical")
@@ -64,6 +66,7 @@ FIX = {
     "quota_resting": "장부가 다음 창에 푼다",
     "failover_active": "1호기가 돌아오면 2호기가 돌려준다",
     "worker_down": "Cloudflare Worker 상태 확인",
+    "bridge_unaccounted": "허브 장부에 안 잡힌 /4ai/llm 호출 — 2호기 대신 돌기 · 다른 스크립트가 같은 토큰으로 부르는지 확인",
     "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
 }
 
@@ -100,10 +103,26 @@ def _turn_age(pipeline: dict, now: float) -> float | None:
     return _age(pid[2:], now) if pid.startswith("p-") else None
 
 
+def _bridge_gap(state, llm, now: float) -> str:
+    """Worker 의 오늘(UTC) LLM 수와 게시된 허브 장부(workers_ai_gpt_oss)의 차이가 크면 한 줄."""
+    if not isinstance(llm, dict) or not isinstance(state, dict):
+        return ""
+    q = (((state.get("hub") or {}).get("quota") or {}).get("workers_ai_gpt_oss") or {})
+    w, h = llm.get("used"), q.get("used")
+    if llm.get("day") != datetime.fromtimestamp(now, timezone.utc).date().isoformat():
+        return ""
+    if not isinstance(w, (int, float)) or not isinstance(h, (int, float)) or w - h < BRIDGE_GAP:
+        return ""
+    return f"worker={int(w)};hub={int(h)}"
+
+
 def diagnose(*, state, status, now: float, local: dict | None = None,
-             turn_timeout_s: float = 1800.0) -> list[dict]:
+             turn_timeout_s: float = 1800.0, llm: dict | None = None) -> list[dict]:
     """순수 함수 — 공개 상태와 이 호기 정보로 발견 목록을 만든다."""
     out: list[dict] = []
+    gap = _bridge_gap(state, llm, now)
+    if gap:
+        out.append(_f("bridge_unaccounted", "warn", "worker", gap))
     if status is None:
         out.append(_f("worker_down", "critical", "worker", "status"))
     else:
@@ -267,7 +286,7 @@ def read_mark(root) -> dict:
 
 
 def run(store, *, node: str, state, status, keys_path=None, now=None, force=False,
-        opener=None, git=None, turn_timeout_s: float = 1800.0) -> dict:
+        opener=None, git=None, turn_timeout_s: float = 1800.0, llm: dict | None = None) -> dict:
     """한 번 살핀다(30분에 한 번). 돌려주는 값은 크론 출력용 짧은 요약."""
     t = time.time() if now is None else float(now)
     if not enabled():
@@ -280,7 +299,7 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
         local = local_copy(store.repo(), published, mark, t, node, git=git)
     except Exception:  # noqa: BLE001
         local = {"node": node}
-    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s)
+    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm)
     h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
     h1_silent = not h1 or float(h1.get("age_s") or 0) > NODE_SILENT_S
     holder = (((state or {}).get("hub") or {}).get("lease") or {}).get("holder")

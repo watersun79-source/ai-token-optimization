@@ -316,6 +316,30 @@ class TestPipelineSkipsOnQuota(unittest.TestCase):
         used = self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"]
         self.assertEqual(used, 1)
 
+    def test_failed_bridge_call_is_counted_and_skipped_at_once(self):
+        """2026-12-08: Worker 는 실패도 세는데 허브 장부는 성공만 세어 0/30 · Worker 30/30 으로 어긋났다."""
+        self.bridge(200, "JSON 없음")
+        self.fresh_pipeline()
+        log = self.run_at(1)["log"][0]
+        self.assertEqual((log["status"], log["reason"]), ("skipped", "bridge_error:no_json;skip_now"))
+        used = self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"]
+        self.assertEqual((used, self.calls), (1, 1))
+        self.run_at(11)  # 다음 크론 — 같은 차례를 다시 부르지 않는다
+        self.assertEqual(self.calls, 1)
+
+    def test_worker_errors_after_counting_are_counted(self):
+        self.bridge(502)
+        self.fresh_pipeline()
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "bridge_error:http_502;skip_now")
+        self.assertEqual(self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"], 1)
+
+    def test_rejected_before_counting_is_not_counted(self):
+        self.bridge(401)
+        self.fresh_pipeline()
+        result = self.run_at(1)
+        self.assertEqual(result["log"][0]["status"], "error")  # 설정 문제 — 기다리며 시한이 닫는다
+        self.assertEqual(self.led.view([L.CHATGPT_BRIDGE], now=self.at(1).timestamp())[L.CHATGPT_BRIDGE]["used"], 0)
+
     def test_direct_openai_key_is_outside_the_ledger(self):
         self.led.exhaust(L.CHATGPT_BRIDGE, reason="test", now=self.at(1).timestamp())
         self.keys.write_text("FOURAI_LIVE=1\nOPENAI_API_KEY=sk-test\n", encoding="utf-8")

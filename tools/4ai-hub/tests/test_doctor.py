@@ -84,6 +84,21 @@ class TestDiagnose(unittest.TestCase):
     def test_worker_unreachable(self):
         self.assertEqual(codes(D.diagnose(state=None, status=None, now=T0)), ["critical:worker_down:worker"])
 
+    def test_bridge_calls_outside_the_ledger(self):
+        from datetime import datetime, timezone
+        day = datetime.fromtimestamp(T0, timezone.utc).date().isoformat()
+        st = healthy_state()
+        st["hub"].setdefault("quota", {})["workers_ai_gpt_oss"] = {"used": 0, "limit": 30, "state": "resting"}
+        found = D.diagnose(state=st, status=healthy_status(), now=T0, llm={"day": day, "used": 30, "cap": 30})
+        self.assertIn("warn:bridge_unaccounted:worker", codes(found))
+        st["hub"]["quota"]["workers_ai_gpt_oss"]["used"] = 27
+        self.assertNotIn("warn:bridge_unaccounted:worker",
+                         codes(D.diagnose(state=st, status=healthy_status(), now=T0,
+                                          llm={"day": day, "used": 30, "cap": 30})))
+        self.assertNotIn("warn:bridge_unaccounted:worker",  # 날이 다르면(UTC 자정 직후) 대조하지 않는다
+                         codes(D.diagnose(state=st, status=healthy_status(), now=T0,
+                                          llm={"day": "2000-01-01", "used": 30})))
+
     def test_turn_age_falls_back_to_pipeline_start(self):
         pl = {"id": "p-" + iso(4000), "turns": [{"agent": "chatgpt"}]}
         self.assertAlmostEqual(D._turn_age(pl, T0), 4000, delta=1)
