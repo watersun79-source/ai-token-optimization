@@ -7,6 +7,7 @@
     "workers_ai_gpt_oss": {"limit": 30, "window": "day_utc", "warn": 0.8, "reported": "Worker LLM_DAILY_CAP 30"},
     "github_models_high": {"limit": 45, "window": "day_utc", "warn": 0.8, "reported": "상위 등급 하루 50회"},
     "github_models_low": {"limit": 135, "window": "day_utc", "warn": 0.8, "reported": "하위 등급 하루 150회"},
+    "claude_routine_runs": {"limit": 22, "window": "day_kst", "warn": 0.8, "reported": "오라클 claude_fire_watcher CLAUDE_FIRE_DAILY_CAP 24(00:00 KST 초기화). 실행마다 Claude 구독 사용량을 쓴다"},
     "copilot_claude": {"limit": 45, "window": "month_utc", "warn": 0.8, "reported": "Copilot Free 월 약 50회(크레딧 전환 뒤 불확실)"},
     "cf_requests": {"limit": 90000, "window": "day_utc", "warn": 0.8, "reported": "Workers Free 하루 100,000 요청"},
     "cf_kv_writes": {"limit": 900, "window": "day_utc", "warn": 0.7, "reported": "KV Free 하루 1,000 쓰기(2026-12-07 소진 사고)"},

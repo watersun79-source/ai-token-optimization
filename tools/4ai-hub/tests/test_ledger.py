@@ -394,6 +394,46 @@ class TestPipelinePacing(TestPipelineSkipsOnQuota):
         self.assertEqual(self.calls, 1)
 
 
+@needs_res
+class TestClaudePacing(TestPipelineSkipsOnQuota):
+    """claude 차례 — 오라클 감시가 Fire 로 깨우는 Claude 예약 작업(하루 상한 24, 00:00 KST)을 하루에 고르게.
+
+    2026-12-07: 상한이 14시께 바닥나 15~23시 claude 차례가 매번 30분 시한까지 섰다. 몫을 넘으면 차례를
+    열지 않고 바로 넘긴다 — 차례가 열리지 않으니 감시도 Fire 를 보내지 않는다(구독 사용량 0).
+    """
+
+    def test_over_share_skips_the_turn_at_once(self):
+        t = self.at(0).timestamp()  # 21:00 KST — 오늘 몫 22 × 0.875 + 3 ≈ 22.3
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.assertEqual(self.run_at(1)["log"][0], {"agent": "claude", "status": "skipped", "mode": "timeout",
+                                                    "reason": "quota_paced;skip_now"})
+
+    def test_under_share_the_turn_waits_for_the_routine(self):
+        self.fresh_pipeline(skip=("chatgpt",))
+        log = self.run_at(1)["log"]
+        self.assertEqual((log[0]["agent"], log[0]["status"]), ("claude", "waiting"))
+
+    def test_routine_submission_counts_toward_the_share(self):
+        from helpers import submission
+        raw = submission("claude", created_at=self.at(0).isoformat(timespec="seconds"))
+        raw["canonical_sha"] = memory.canonical_sha(self.store.repo())
+        sub, errors, _ = schema.validate_submission(raw)
+        self.assertEqual(errors, [])
+        self.store.add_submissions([sub])
+        self.fresh_pipeline(skip=("chatgpt",))
+        log = self.run_at(1)["log"]
+        self.assertEqual((log[0]["agent"], log[0]["status"]), ("claude", "done"))
+        view = self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())
+        self.assertEqual(view[L.CLAUDE_ROUTINE]["used"], 1)
+
+    def test_switch_is_per_agent(self):
+        self.assertFalse(L.pace_on({"FOURAI_CLAUDE_PACE": "off"}, agent="claude"))
+        self.assertTrue(L.pace_on({"FOURAI_CHATGPT_PACE": "0"}, agent="claude"))
+        self.assertEqual(self.led.limits[L.CLAUDE_ROUTINE]["window"], "day_kst")
+
+
 class TestHubInfoRepoTests(unittest.TestCase):
     """1호기만 tests_ok=false — 어느 시험인지 공개 상태에서 보이게(짧게 · 개인정보 치환)."""
 

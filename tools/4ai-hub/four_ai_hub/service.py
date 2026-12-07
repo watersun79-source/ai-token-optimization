@@ -45,7 +45,8 @@ def hub_info(store: HubStore | None = None) -> dict | None:
     try:
         ledger = L.open_ledger(store.root, store.repo())
         if ledger is not None:
-            res = [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r] + [L.CHATGPT_BRIDGE]
+            res = [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r] + [
+                L.CHATGPT_BRIDGE, L.CLAUDE_ROUTINE]
             view = ledger.public_view(res)
             if view:
                 info["quota"] = view
@@ -384,6 +385,7 @@ def _slot_resources(adapters: dict, agent: str, keys_path=None) -> list[str]:
 
     · chatgpt: 브리지 Worker(Workers AI gpt-oss)로 갈 때만. 직접 키 · Groq 등은 장부 밖이다.
     · gemini: 허브 안에 Gemini 경로(키 · 중계)가 없고 gemini_worker 만 부를 때 — 그 워커의 모델들.
+    · claude: 허브 안에 Claude 경로(키 · 중계)가 없을 때 — 오라클 감시가 Fire 로 깨우는 Claude 예약 작업.
     """
     try:
         hub_dir = Path(__file__).resolve().parents[1]
@@ -395,6 +397,8 @@ def _slot_resources(adapters: dict, agent: str, keys_path=None) -> list[str]:
             return [L.CHATGPT_BRIDGE] if picked and picked[0].get("host") == "workers-ai" else []
         if agent == "gemini" and not adapters["gemini"].available():
             return [r for r in (L.resource_for_model(m) for m in L.gemini_models()) if r]
+        if agent == "claude" and not adapters["claude"].available():
+            return [L.CLAUDE_ROUTINE]
     except Exception:  # noqa: BLE001 - fail-open
         return []
     return []
@@ -630,6 +634,10 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                   if s.get("agent") == agent and s.get("submission_id") not in p["used"]]
         sub = queued[-1] if queued else None
         mode = sub.get("mode", "live") if sub else None
+        if sub is not None and agent == "claude" and ledger and sub.get("mode", "live") == "live":
+            # 예약 작업이 낸 차례 하나 = 오늘 몫 하나(고르게 쓰기의 기준).
+            for r in _slot_resources(adapters, agent, keys_path):
+                ledger.note(r, 200, now=t_now)
         if sub is None:
             real = [s for s in p["submissions"] if s.get("mode") in ("live", "local")]
             prev = p["submissions"][-1]["agent"] if p["submissions"] else agent
@@ -640,8 +648,10 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
             if res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
                 # 장부가 '오늘(이 창)은 안 풀린다'고 한다 — 부르지 않는다(토큰 · 요청 0).
                 proposal, mode = {"agent": agent, "mode": "live", "error": "quota_exhausted"}, "live"
-            elif agent == "chatgpt" and res and L.pace_on() and ledger.paced(res[0], now=t_now):
-                # 오늘 몫을 이미 썼다 — 남은 상한은 밤 회차를 위해 아껴 둔다.
+            elif (agent in L.PACED_AGENTS and res and L.pace_on(agent=agent)
+                  and ledger.paced(res[0], now=t_now)):
+                # 오늘 몫을 이미 썼다 — 남은 상한은 밤 회차를 위해 아껴 둔다. claude 는 차례가 열리지 않으니
+                # 오라클 감시도 Fire 를 보내지 않는다(Claude 구독 사용량 0).
                 proposal, mode = {"agent": agent, "mode": "live", "error": "quota_paced"}, "live"
             else:
                 try:
