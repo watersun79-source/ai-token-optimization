@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""허브 의사(four_ai_hub/doctor.py) — 공개 상태만 보고 문제를 찾고, 바뀔 때만 한 번 알린다."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HUB))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from four_ai_hub import doctor as D  # noqa: E402
+from four_ai_hub import memory, service  # noqa: E402
+from four_ai_hub import selfupdate as SU  # noqa: E402
+from helpers import make_store  # noqa: E402
+
+T0 = 1_800_000_000.0
+HOOK = "https://hooks.slack.com/services/T000/B000/xxxxxxxx"
+
+
+def iso(seconds_ago: float, at: float = T0) -> str:
+    return datetime.fromtimestamp(at - seconds_ago, timezone.utc).isoformat(timespec="seconds")
+
+
+def healthy_status():
+    node = {"age_s": 120, "tests_ok": True, "disk_pct": 17.0, "head": "abc"}
+    return {"nodes": {"h1": dict(node), "h2": dict(node)}}
+
+
+def healthy_state(at: float = T0):
+    return {"pipeline_at": iso(300, at), "canonical_sha": "x",
+            "pipeline": {"status": "running", "current": "gemini", "id": "p-" + iso(600, at),
+                         "turns": [{"agent": "chatgpt", "completed_at": iso(400, at)}, {"agent": "gemini"}]},
+            "hub": {"in_sync": True, "last_selfupdate": {"at": iso(3600, at), "action": "updated"}}}
+
+
+def codes(findings):
+    return sorted(f"{f['level']}:{f['code']}:{f['target']}" for f in findings)
+
+
+class TestDiagnose(unittest.TestCase):
+    def test_healthy_hub_has_no_findings(self):
+        self.assertEqual(D.diagnose(state=healthy_state(), status=healthy_status(), now=T0), [])
+        self.assertEqual(D.level([]), "ok")
+
+    def test_each_problem_is_named(self):
+        st, ss = healthy_state(), healthy_status()
+        ss["nodes"]["h1"]["age_s"] = 1500
+        ss["nodes"]["h2"]["tests_ok"] = False
+        ss["nodes"]["h2"]["disk_pct"] = 91.0
+        st["pipeline_at"] = iso(4000)
+        st["pipeline"]["turns"][0]["completed_at"] = iso(3600)
+        st["hub"].update(in_sync=False, last_selfupdate={"at": iso(9000), "action": "busy"},
+                         quota={"gemini_flash": {"state": "resting", "rest_until": "2026-12-08T08:00+00:00"}},
+                         lease={"holder": "h2", "mode": "neon"})
+        local = {"node": "h2", "behind_s": 9000, "mismatch_s": 8000, "dirty": ["WARM.md"]}
+        got = codes(D.diagnose(state=st, status=ss, now=T0, local=local))
+        self.assertEqual(got, sorted([
+            "critical:node_silent:h1", "warn:tests_failing:h2", "warn:disk_high:h2",
+            "critical:state_stale:hub", "warn:turn_stuck:gemini", "warn:deploy_stuck:hub",
+            "info:quota_resting:gemini_flash", "warn:failover_active:h2",
+            "warn:copy_behind:h2", "warn:memory_copy_mismatch:h2", "warn:memory_local_edit:h2"]))
+
+    def test_fresh_deploy_gap_is_not_a_problem(self):
+        st = healthy_state()
+        st["hub"].update(in_sync=False, last_selfupdate={"at": iso(1200), "action": "updated"})
+        self.assertEqual(D.diagnose(state=st, status=healthy_status(), now=T0), [])
+        st["hub"]["last_selfupdate"] = {"at": iso(60), "action": "rejected"}
+        self.assertEqual(codes(D.diagnose(state=st, status=healthy_status(), now=T0)),
+                         ["warn:deploy_stuck:hub"])
+
+    def test_worker_unreachable(self):
+        self.assertEqual(codes(D.diagnose(state=None, status=None, now=T0)), ["critical:worker_down:worker"])
+
+    def test_turn_age_falls_back_to_pipeline_start(self):
+        pl = {"id": "p-" + iso(4000), "turns": [{"agent": "chatgpt"}]}
+        self.assertAlmostEqual(D._turn_age(pl, T0), 4000, delta=1)
+
+
+class TestPosting(unittest.TestCase):
+    def test_post_only_when_the_problem_set_changes(self):
+        bad = [D._f("node_silent", "critical", "h1", "age_s=1500")]
+        self.assertEqual(D.should_post(bad, {}, T0), "changed")
+        mark = {"key": D.key(bad), "post_at": T0}
+        bad2 = [D._f("node_silent", "critical", "h1", "age_s=2900")]  # 숫자만 바뀜
+        self.assertEqual(D.should_post(bad2, mark, T0 + 1800), "")
+        self.assertEqual(D.should_post(bad2, mark, T0 + D.REMIND_S), "remind")
+        self.assertEqual(D.should_post([], mark, T0), "resolved")
+        info = [D._f("quota_resting", "info", "gemini_flash")]
+        self.assertEqual(D.should_post(info, {}, T0), "")  # 정보는 알리지 않는다
+
+    def test_slack_text_has_codes_and_fixes_only(self):
+        text = D.slack_text([D._f("node_silent", "critical", "h1", "age_s=1500")], "h2", "changed")
+        self.assertIn("node_silent", text)
+        self.assertIn("lease", text)
+        self.assertEqual(D.slack_text([], "h1", "resolved"), "[4-AI 허브 · h1] 모두 정상으로 돌아왔다.")
+
+    def test_webhook_must_be_slack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keys = Path(tmp) / "k.env"
+            keys.write_text("SLACK_WEBHOOK_URL=https://evil.invalid/x\n", encoding="utf-8")
+            self.assertEqual(D.slack_url(keys), "")
+            keys.write_text(f"SLACK_WEBHOOK_URL={HOOK}\n", encoding="utf-8")
+            self.assertEqual(D.slack_url(keys), HOOK)
+
+
+class FakeResp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class TestRun(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = make_store(Path(self.tmp.name) / "hub")
+        self.keys = Path(self.tmp.name) / "keys.env"
+        self.keys.write_text(f"SLACK_WEBHOOK_URL={HOOK}\n", encoding="utf-8")
+        self.sent = []
+        os.environ.pop("FOURAI_DOCTOR", None)
+
+    def opener(self, req, timeout=None):
+        self.sent.append(json.loads(req.data.decode("utf-8"))["text"])
+        return FakeResp()
+
+    def run_doc(self, node, status, t, state=None, force=False):
+        return D.run(self.store, node=node, state=state or healthy_state(T0 + t), status=status,
+                     keys_path=self.keys, now=T0 + t, force=force, opener=self.opener,
+                     git=lambda *a, **k: "")
+
+    def test_cadence_dedup_and_resolution(self):
+        bad = healthy_status()
+        bad["nodes"]["h2"]["age_s"] = 5000
+        out = self.run_doc("h1", bad, 0)
+        self.assertEqual((out["level"], out["posted"], out["why"]), ("critical", True, "changed"))
+        self.assertEqual(self.run_doc("h1", bad, 600)["action"], "recent")  # 30분에 한 번
+        self.assertIsNone(self.run_doc("h1", bad, 1800)["posted"])  # 같은 문제 — 다시 알리지 않는다
+        out = self.run_doc("h1", healthy_status(), 3600)
+        self.assertEqual((out["level"], out["why"]), ("ok", "resolved"))
+        self.assertEqual(len(self.sent), 2)
+        self.assertNotIn(HOOK, json.dumps(D.read_mark(self.store.root)))
+
+    def test_h2_speaks_only_when_h1_cannot(self):
+        bad = healthy_status()
+        bad["nodes"]["h2"]["tests_ok"] = False
+        self.assertIsNone(self.run_doc("h2", bad, 0)["posted"])  # 1호기가 살아 있으면 1호기가 알린다
+        bad["nodes"]["h1"]["age_s"] = 3000
+        self.assertTrue(self.run_doc("h2", bad, 1800)["posted"])
+        self.assertIn("node_silent", self.sent[-1])
+
+    def test_failed_post_retries_next_time(self):
+        bad = healthy_status()
+        bad["nodes"]["h2"]["age_s"] = 5000
+        self.opener = lambda req, timeout=None: (_ for _ in ()).throw(OSError("down"))
+        self.assertFalse(self.run_doc("h1", bad, 0)["posted"])
+        self.sent = []
+        self.opener = TestRun.opener.__get__(self)
+        self.assertTrue(self.run_doc("h1", bad, 1800)["posted"])
+
+    def test_without_webhook_it_only_records(self):
+        self.keys.write_text("", encoding="utf-8")
+        bad = healthy_status()
+        bad["nodes"]["h2"]["age_s"] = 5000
+        out = self.run_doc("h1", bad, 0)
+        self.assertEqual((out["level"], out["posted"]), ("critical", None))
+        self.assertEqual(D.public(self.store), {"level": "critical", "codes": ["critical:node_silent:h2"]})
+        self.assertEqual((service.hub_info(self.store) or {}).get("doctor"), D.public(self.store))
+
+    def test_off_switch(self):
+        os.environ["FOURAI_DOCTOR"] = "0"
+        self.addCleanup(os.environ.pop, "FOURAI_DOCTOR", None)
+        self.assertEqual(self.run_doc("h1", healthy_status(), 0), {"action": "disabled"})
+
+
+@unittest.skipUnless(subprocess.run(["git", "--version"], capture_output=True).returncode == 0, "git 없음")
+class TestLocalCopy(unittest.TestCase):
+    """백업 대조 — 이 호기 사본 ≠ GitHub main · 기억 지문 ≠ 게시본이 2시간 넘게 이어질 때만."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        self.repo.mkdir()
+        for name in ("HOT.md", "WARM.md", "RESTORE.md"):
+            (self.repo / name).write_text(f"# {name}\n", encoding="utf-8")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t" + chr(64) + "t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t" + chr(64) + "t"}
+        for cmd in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
+            subprocess.run(["git", "-C", str(self.repo), *cmd], check=True, env=env, capture_output=True)
+        self.head = D._git(self.repo, "rev-parse", "HEAD")
+        self.sha = memory.canonical_sha(self.repo)
+
+    def git(self, remote):
+        def fake(repo, *args, **kw):
+            if args[0] == "ls-remote":
+                return f"{remote}\trefs/heads/main"
+            return D._git(repo, *args)
+        return fake
+
+    def test_same_copy_is_clean(self):
+        out = D.local_copy(self.repo, self.sha, {}, T0, "h1", git=self.git(self.head))
+        self.assertEqual((out["behind_s"], out["mismatch_s"], out["dirty"]), (0, 0, []))
+
+    def test_lag_is_timed_from_first_sight(self):
+        out = D.local_copy(self.repo, "other", {}, T0, "h2", git=self.git("f" * 40))
+        self.assertEqual((out["behind_since"], out["mismatch_since"]), (T0, T0))
+        mark = {"behind_since": out["behind_since"], "mismatch_since": out["mismatch_since"]}
+        later = D.local_copy(self.repo, "other", mark, T0 + 7300, "h2", git=self.git("f" * 40))
+        self.assertEqual((later["behind_s"], later["mismatch_s"]), (7300, 7300))
+
+    def test_uncommitted_memory_edit_is_seen(self):
+        (self.repo / "WARM.md").write_text("changed\n", encoding="utf-8")
+        out = D.local_copy(self.repo, None, {}, T0, "h1", git=self.git(self.head))
+        self.assertEqual(out["dirty"], ["WARM.md"])
+
+
+class TestDeploy(unittest.TestCase):
+    def test_in_selfupdate_list(self):
+        self.assertIn("four_ai_hub/doctor.py", SU.DEPLOY_FILES)
+        self.assertIn("tests/test_doctor.py", SU.DEPLOY_FILES)
+
+
+if __name__ == "__main__":
+    unittest.main()
