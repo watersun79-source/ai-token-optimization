@@ -24,11 +24,21 @@
 환경변수
   FOURAI_ROOT(기본 ~/4ai-hub) · GEMINI_WORKER_POLL(기본 10) ·
   FOURAI_GEMINI_MODELS(기본 gemini-3.5-flash-lite,gemini-3.5-flash) · GEMINI_API_KEY(선택) ·
-  PICKLE_TURN_ON(기본 1: gemini 제출 직후 pickle 턴 즉시 완주) · PICKLE_TURN_INBOX(기본 1)
+  PICKLE_TURN_ON(기본 1: gemini 제출 직후 pickle 턴 즉시 완주) · PICKLE_TURN_INBOX(기본 1) ·
+  GEMINI_WORKER_RELOAD(기본 1: 코드가 바뀌면 자기 자신을 다시 띄움)
+
+코드 갱신
+  상주 프로세스는 시작할 때 읽은 코드로 계속 돈다. selfupdate 가 `~/4ai-hub` 파일을 바꿔도 이 워커는
+  옛 service 로 마감 회차(pickle_turn → run_round)를 계산했다 — 2026-12-07 08:44 KST 회차가 PR #40
+  배포 뒤인데도 `inbox_used 38` · `quorum 4/4` 였다(동기화 ≠ 배포의 두 번째 층). 그래서 30초마다
+  코드 지문(이 파일 · pickle_turn.py · four_ai_hub/*.py · adapters/*.py 내용)을 보고, 시작 때와 다르고
+  그 새 지문이 60초 동안 그대로이며 selfupdate 잠금이 풀려 있으면 같은 인자로 자기 자신을 exec 한다.
+  잠금 파일은 exec 때 닫혀(비상속 fd) 새 프로세스가 다시 잡는다. 지문은 상태 파일 `code` 에 남는다.
 """
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -64,6 +74,88 @@ MODELS = [m.strip() for m in (os.environ.get("FOURAI_GEMINI_MODELS")
 MAX_LOG = 512 * 1024
 TIMEOUT = 60
 PICKLE_ON = str(os.environ.get("PICKLE_TURN_ON", "1")).strip().lower() not in ("0", "false", "no", "off")
+RELOAD_ON = str(os.environ.get("GEMINI_WORKER_RELOAD", "1")).strip().lower() not in ("0", "false", "no", "off")
+CODE_FILES = ("gemini_worker.py", "pickle_turn.py", "four_ai_hub/*.py", "adapters/*.py")
+RELOAD_SETTLE_S = 60
+RELOAD_EVERY_S = 30
+
+
+# ---------------------------------------------------------------- 코드 갱신(자기 재시작)
+
+def code_fingerprint(here: Path = HERE) -> str:
+    """이 워커가 import 하는 코드의 내용 지문(16자)."""
+    h = hashlib.sha256()
+    for pattern in CODE_FILES:
+        for path in sorted(here.glob(pattern)):
+            try:
+                h.update(str(path.relative_to(here)).encode() + b"\0" + path.read_bytes() + b"\0")
+            except OSError:
+                continue
+    return h.hexdigest()[:16]
+
+
+def selfupdate_busy(here: Path = HERE) -> bool:
+    """selfupdate 가 파일을 바꾸거나 시험 · 되돌리기 중이면 True(그 잠금을 잡고 있다)."""
+    lock_path = here / ".selfupdate" / "lock"
+    if not lock_path.exists():
+        return False
+    try:
+        with open(lock_path, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+class Reloader:
+    """시작 때와 코드 지문이 다르고, 새 지문이 settle 초 동안 그대로이며, selfupdate 가 쉬고 있으면 새 지문을 돌려준다."""
+
+    def __init__(self, here: Path = HERE, settle: float = RELOAD_SETTLE_S, every: float = RELOAD_EVERY_S,
+                 clock=time.time):
+        self.here, self.settle, self.every, self.clock = Path(here), settle, every, clock
+        self.boot = code_fingerprint(self.here)
+        self.pending: str | None = None
+        self.since = 0.0
+        self.last = float("-inf")
+
+    def check(self) -> str | None:
+        now = self.clock()
+        if now - self.last < self.every:
+            return None
+        self.last = now
+        cur = code_fingerprint(self.here)
+        if cur == self.boot:
+            self.pending = None
+            return None
+        if cur != self.pending:
+            self.pending, self.since = cur, now
+            return None
+        if now - self.since < self.settle or selfupdate_busy(self.here):
+            return None
+        return cur
+
+
+def maybe_reload(reloader: "Reloader | None", state: dict, execv=os.execv) -> bool:
+    """바뀐 코드가 자리 잡았으면 기록하고 같은 인자로 자기 자신을 exec 한다(돌아오지 않는다)."""
+    if reloader is None:
+        return False
+    new = reloader.check()
+    if not new:
+        return False
+    log({"event": "reload", "pid": os.getpid(), "from": reloader.boot, "to": new})
+    state["reload_to"] = new
+    state["reload_at"] = now_iso()
+    save_state(state)
+    try:
+        execv(sys.executable, [sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
+    except OSError as exc:  # exec 실패면 옛 코드로라도 계속 돈다(잠금은 그대로 쥐고 있다)
+        log({"event": "reload_failed", "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+        reloader.boot = new  # 같은 지문으로 매번 다시 시도하지 않는다
+        return False
+    return True
 
 
 # ---------------------------------------------------------------- 로그·상태
@@ -347,10 +439,13 @@ def main() -> int:
         return 2
     store = HubStore(ROOT)
     once = str(os.environ.get("GEMINI_WORKER_ONCE", "")).strip() in ("1", "true", "yes")
+    reloader = Reloader() if (RELOAD_ON and not once) else None
     state = {"pid": os.getpid(), "root": str(ROOT), "started_at": now_iso(),
              "poll_sec": POLL, "models": MODELS, "last_heartbeat": None,
-             "last_turn_at": None, "last_result": None}
-    log({"event": "start", "pid": os.getpid(), "root": str(ROOT), "poll": POLL, "models": MODELS})
+             "last_turn_at": None, "last_result": None,
+             "code": reloader.boot if reloader else code_fingerprint()}
+    log({"event": "start", "pid": os.getpid(), "root": str(ROOT), "poll": POLL, "models": MODELS,
+         "code": state["code"]})
     wait_until = 0.0
     while True:
         try:
@@ -379,6 +474,7 @@ def main() -> int:
                     wait_until = time.time() + POLL
             if once:
                 return 0
+            maybe_reload(reloader, state)
             time.sleep(min(3, POLL))
         except KeyboardInterrupt:
             log({"event": "stop", "pid": os.getpid()})

@@ -37,10 +37,14 @@ DEPLOY_FILES = [
     "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
     "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
     "adapters/relay_adapter.py",
+    # 상주 워커 — gemini(3/4) 즉시 제출과 pickle(4/4) 즉시 완주. 예전에는 목록에 없어 오라클 사본이
+    # 갱신되지 않았다. 워커는 코드가 바뀌면 스스로 다시 뜬다(gemini_worker.Reloader).
+    "gemini_worker.py", "pickle_turn.py",
     "tests/helpers.py", "tests/test_schema.py", "tests/test_consensus.py", "tests/test_reward.py",
     "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
     "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
     "tests/test_realtime.py", "tests/test_selfupdate.py",
+    "tests/test_pickle_turn.py", "tests/test_gemini_worker.py",
 ]
 
 SMOKE = "import four_ai_hub.service, four_ai_hub.pipeline, four_ai_hub.bridge, four_ai_hub.selfupdate"
