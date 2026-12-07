@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .schema import parse_iso
-from .store import _atomic_write
+from .store import _append_jsonl, _atomic_write
 
 # 차례를 건너뛸 수 있는 슬롯. 피클은 공용 기억과 대조해 최종 합의를 확정하는 마지막 차례라
 # 건너뛰면 회차가 검증 없이 닫힌다 — 피클 차례는 시한이 지나도 기다린다.
@@ -224,6 +224,14 @@ class PipelineStore:
             return None
 
     def save(self, pipeline: dict) -> None:
+        if pipeline.get("status") == "completed" and not pipeline.get("logged"):
+            # 끝난 파이프라인은 한 번만 하루 요약용 기록(pipelines.jsonl)에 남긴다(four_ai_hub.digest).
+            pipeline["logged"] = True
+            try:
+                from .digest import PIPELINES, pipeline_line
+                _append_jsonl(self.path.parent / PIPELINES, pipeline_line(pipeline), cap=3000)
+            except Exception:  # noqa: BLE001 - 요약 기록이 파이프라인 저장을 막지 않는다
+                pass
         _atomic_write(self.path, json.dumps(pipeline, ensure_ascii=False, indent=2) + "\n")
 
     def clear(self) -> None:
