@@ -66,6 +66,13 @@ def hub_info(store: HubStore | None = None) -> dict | None:
             info["doctor"] = seen  # 허브 의사의 마지막 진단(수준 · 코드) — 다른 AI 가 차례에 읽고 돕는다
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import digest as DG
+        day = DG.read(store.root)
+        if day.get("day"):
+            info["daily"] = day  # 어제 하루 요약(KST) — 하루에 한 번만 바뀐다. 피클은 이것만 읽으면 된다
+    except Exception:  # noqa: BLE001
+        pass
     return info
 
 

@@ -290,16 +290,56 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
     url = slack_url(keys_path) if (why and speaker) else ""
     if url:
         posted = post_slack(url, slack_text(findings, node, why), opener=opener)
+    seen, seen_prev = _seen(mark, findings, t)
+    daily = _daily(store, node, t, seen_prev, speaker, keys_path, opener)
     new = {"at": t, "level": level(findings), "key": key(findings) if (posted or not url) else mark.get("key", []),
            "post_at": t if posted else mark.get("post_at", 0),
            "codes": [f"{f['level']}:{f['code']}:{f['target']}" for f in findings][:20],
-           "behind_since": local.get("behind_since"), "mismatch_since": local.get("mismatch_since")}
+           "behind_since": local.get("behind_since"), "mismatch_since": local.get("mismatch_since"),
+           "seen": seen, "seen_prev": seen_prev}
     path = Path(store.root) / MARK
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(new, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, path)
-    return {"action": "checked", "level": new["level"], "codes": new["key"],
-            "posted": posted, "why": why or None}
+    out = {"action": "checked", "level": new["level"], "codes": new["key"], "posted": posted, "why": why or None}
+    if daily:
+        out["daily"] = daily
+    return out
+
+
+def _seen(mark: dict, findings, t: float) -> tuple[dict, dict]:
+    """그날(KST) 본 경고 · 위급 코드를 모은다 — 날이 바뀌면 어제 몫은 seen_prev 로."""
+    from .digest import KST
+    from datetime import datetime as _dt
+    day = _dt.fromtimestamp(t, KST).date().isoformat()
+    seen = mark.get("seen") if isinstance(mark.get("seen"), dict) else {}
+    prev = mark.get("seen_prev") if isinstance(mark.get("seen_prev"), dict) else {}
+    if seen.get("day") != day:
+        prev = seen if seen.get("day") else prev
+        seen = {"day": day, "codes": []}
+    seen = {"day": day, "codes": sorted(set(seen.get("codes") or []) | set(key(findings)))[:30]}
+    return seen, prev
+
+
+def _daily(store, node, t, seen_prev, speaker, keys_path, opener):
+    """01:30 KST 뒤 첫 회에 어제 하루 요약(four_ai_hub.digest)을 만든다. 회차를 돌린 호기에서만."""
+    try:
+        from . import digest as DG
+        if not (Path(store.root) / DG.PIPELINES).exists():
+            return None
+        day = DG.due(t, DG.read(store.root).get("day"))
+        if day is None:
+            return None
+        d = DG.build(store.root, day)
+        if seen_prev.get("day") == d["day"] and seen_prev.get("codes"):
+            d["doctor"] = list(seen_prev["codes"])
+        DG.write(store.root, d)
+        url = slack_url(keys_path) if speaker else ""
+        if url:
+            post_slack(url, DG.text(d, node), opener=opener)
+        return d["day"]
+    except Exception:  # noqa: BLE001 - 요약 실패가 의사를 막지 않는다
+        return None
 
 
 def public(store) -> dict:
