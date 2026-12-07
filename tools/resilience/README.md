@@ -3,8 +3,10 @@
 목표: AI 여럿이 같은 기억을 쓰고 지휘자가 바뀌어도 **꼬이지 않고**, 문제가 생기면 **스스로 고치고**,
 **여러 곳이 동시에 멈춰도** 이상 없이 이어 간다. 표준 라이브러리만 쓰므로 오라클 1GB 호기에서 그대로 돈다.
 
-> 상태: 기반 모듈과 시험(47개). 한도 장부의 429 쉼(cooldown)은 허브에 연결했다 — gemini_worker 와
-> run_pipeline(`tools/4ai-hub/four_ai_hub/ledger.py`). 나머지는 아래 "남은 일".
+> 상태: 기반 모듈과 시험(52개). 한도 장부의 429 쉼(cooldown)은 허브에 연결했다 — gemini_worker 와
+> run_pipeline(`tools/4ai-hub/four_ai_hub/ledger.py`). Neon 지휘봉(`neon.py`)은 허브의 지휘 임대
+> (`tools/4ai-hub/four_ai_hub/lease.py`)에 연결했다 — 키 파일에 `NEON_DATABASE_URL` 이 들어가면 켜진다.
+> 나머지는 아래 "남은 일".
 
 ## 꼬임 방지 규칙 7개
 
@@ -88,8 +90,10 @@ python3 tools/resilience/res.py quota use gemini_flash_lite
 ## 남은 일
 
 1. 허브의 회차·제출 전에 `baton.fence_ok` 연결(429 쉼 · 사용량 기록은 연결됨: `four_ai_hub/ledger.py`)
-2. Neon 저장소 어댑터(`store.connect`·`store.tx` 만 Postgres 용으로) — Neon 은 깨어날 때마다 계산 시간이
-   들므로 지휘봉 만료 1시간 · 갱신 30분처럼 넉넉하게
+2. ~~Neon 지휘봉~~ 됨: `neon.py` — 표준 라이브러리 HTTPS(SQL-over-HTTP, 공식 드라이버
+   `@neondatabase/serverless` 1.2.2 의 형식), 지휘봉 획득은 한 문장 원자 upsert(`ON CONFLICT … WHERE …
+   RETURNING`). 연결 문자열은 헤더로만 보내고 오류에 넣지 않는다. 만료 1시간 · 남은 30분 미만일 때만 갱신
+   (월 약 30 CU-시간 추정, 장부 `neon_cu_hours` 에 적는다). 나머지 표(작업 · 기록)의 Neon 이전은 아직.
 3. 1분 생존 점검 → `failover.plan` → 모드 전환을 크론에 연결(서버 쪽)
 4. 해결 사다리의 AI 칸 호출과 Slack 승인 연결
 5. 기억 사본(GitHub·오라클·Drive 등) 대조를 `backup.verify_all` 로 매일 돌리기

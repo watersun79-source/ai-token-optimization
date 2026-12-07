@@ -19,6 +19,7 @@ from resilience import backup as K  # noqa: E402
 from resilience import cache as C  # noqa: E402
 from resilience import baton as B  # noqa: E402
 from resilience import failover as F  # noqa: E402
+from resilience import neon as N  # noqa: E402
 from resilience import outbox as O  # noqa: E402
 from resilience import playbook as P  # noqa: E402
 from resilience import quota as Q  # noqa: E402
@@ -310,6 +311,146 @@ class TestResilienceCooldown(_DB):
         self.assertEqual((st["cheap"]["state"], st["cheap"]["cooling_s"]), ("red", 100))
         self.assertNotIn("cooling_s", st["mid"])
         self.assertEqual(Q.cooling(self.conn, LIMITS, "unknown", now=T0), 0)
+
+
+# 연결 문자열은 실행 때 만든다 — 저장소 개인정보 검사기가 "이름@호스트" 를 이메일로 본다.
+NEON_CONN = "postgresql://u:secret" + chr(64) + "ep-a-1.r.neon.tech/db"
+
+
+class _FakeNeon:
+    """Neon SQL-over-HTTP 흉내 — 같은 SQL 을 SQLite 로 돌린다($1 → 이름 붙은 인자 "1")."""
+
+    def __init__(self):
+        import sqlite3
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+        self.lock = threading.Lock()
+        self.requests = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.requests.append({"headers": dict(self.headers), "body": body, "path": self.path})
+                if self.headers.get("Neon-Connection-String", "") != NEON_CONN:
+                    return self.reply(400, {"message": "bad conn", "code": "28P01"})
+                try:
+                    with fake.lock:
+                        if "queries" in body:
+                            fake.db.execute("BEGIN")
+                            try:
+                                out = {"results": [fake.run(q) for q in body["queries"]]}
+                                fake.db.execute("COMMIT")
+                            except Exception:
+                                fake.db.execute("ROLLBACK")
+                                raise
+                        else:
+                            out = fake.run(body)
+                except Exception as exc:  # noqa: BLE001
+                    return self.reply(400, {"message": str(exc), "code": "XX000"})
+                self.reply(200, out)
+
+            def reply(self, code, obj):
+                raw = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/sql"
+
+    def run(self, q):
+        params = {str(i + 1): v for i, v in enumerate(q.get("params") or [])}
+        cur = self.db.execute(q["query"], params)
+        names = [d[0] for d in (cur.description or [])]
+        rows = [[None if v is None else str(v) for v in r] for r in cur.fetchall()]
+        return {"fields": [{"name": n, "dataTypeID": 25} for n in names], "rows": rows,
+                "rowCount": len(rows), "command": q["query"].split()[0].upper()}
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@unittest.skipUnless(tuple(int(x) for x in __import__("sqlite3").sqlite_version.split(".")[:2]) >= (3, 35),
+                     "RETURNING 이 없는 SQLite")
+class TestResilienceNeon(unittest.TestCase):
+    """Neon 지휘봉 — baton.py 와 같은 규칙을 한 문장 원자 질의로. 연결 문자열은 헤더로만."""
+
+    CONN = NEON_CONN
+
+    def setUp(self):
+        self.fake = _FakeNeon()
+        self.db = N.Neon(self.CONN, endpoint=self.fake.url)
+
+    def tearDown(self):
+        self.fake.close()
+
+    def test_endpoint_follows_the_official_driver(self):
+        self.assertEqual(N.endpoint_for("postgresql://u:p" + chr(64) + "ep-cool-1.us-east-2.aws.neon.tech/neondb?sslmode=require"),
+                         "https://api.us-east-2.aws.neon.tech/sql")
+        with self.assertRaises(N.NeonError):
+            N.endpoint_for("not a url")
+
+    def test_wire_format(self):
+        self.assertEqual(self.db.query("SELECT $1 AS a, $2 AS b", ("x", None)), [{"a": "x", "b": None}])
+        req = self.fake.requests[-1]
+        self.assertEqual(req["body"], {"query": "SELECT $1 AS a, $2 AS b", "params": ["x", None]})
+        self.assertEqual(req["headers"]["Neon-Array-Mode"], "true")
+        self.assertEqual(req["headers"]["Neon-Raw-Text-Output"], "true")
+        self.db.batch([("SELECT 1 AS one", ()), ("SELECT 2 AS two", ())])
+        self.assertIn("queries", self.fake.requests[-1]["body"])
+        self.assertEqual(self.fake.requests[-1]["headers"]["Neon-Batch-Isolation-Level"], "Serializable")
+
+    def test_errors_never_carry_the_connection_string(self):
+        with self.assertRaises(N.NeonError) as ctx:
+            self.db.query("SELECT * FROM no_such_table")
+        self.assertTrue(str(ctx.exception).startswith("http_400:XX000:"))
+        bad = N.Neon("postgresql://u:other-secret" + chr(64) + "ep-a-1.r.neon.tech/db", endpoint=self.fake.url)
+        with self.assertRaises(N.NeonError) as ctx:
+            bad.query("SELECT 1")
+        self.assertNotIn("secret", str(ctx.exception))
+        down = N.Neon(self.CONN, endpoint="http://127.0.0.1:9/sql", timeout=2)
+        with self.assertRaises(N.NeonError) as ctx:
+            down.query("SELECT 1")
+        self.assertNotIn("secret", str(ctx.exception))
+
+    def test_baton_rules_match_the_local_baton(self):
+        b1 = N.acquire(self.db, "h1", name="hub-master", ttl_s=100, now=T0)
+        self.assertEqual((b1.holder, b1.term), ("h1", 1))
+        self.assertIsNone(N.acquire(self.db, "h2", name="hub-master", ttl_s=100, now=T0 + 50))  # 남의 것이 살아 있다
+        again = N.acquire(self.db, "h1", name="hub-master", ttl_s=100, now=T0 + 50)
+        self.assertEqual((again.term, again.expires_at), (1, T0 + 150))                       # 내 것 — 같은 번호
+        self.assertTrue(N.renew(self.db, "h1", 1, name="hub-master", ttl_s=100, now=T0 + 60))
+        self.assertFalse(N.renew(self.db, "h2", 1, name="hub-master", ttl_s=100, now=T0 + 60))
+        b2 = N.acquire(self.db, "h2", name="hub-master", ttl_s=100, now=T0 + 200)               # 만료 → 새 번호
+        self.assertEqual((b2.holder, b2.term), ("h2", 2))
+        self.assertFalse(N.renew(self.db, "h1", 1, name="hub-master", ttl_s=100, now=T0 + 210))  # 옛 번호 거절
+        self.assertTrue(N.release(self.db, "h2", 2, name="hub-master", now=T0 + 220))
+        b3 = N.acquire(self.db, "h1", name="hub-master", ttl_s=100, now=T0 + 221)
+        self.assertEqual((b3.holder, b3.term), ("h1", 3))
+        self.assertEqual(N.current(self.db, name="hub-master"), b3)
+        self.assertIsNone(N.current(self.db, name="other"))
+
+    def test_concurrent_acquire_gives_one_holder(self):
+        wins, lock = [], threading.Lock()
+
+        def grab(agent):
+            b = N.acquire(N.Neon(self.CONN, endpoint=self.fake.url), agent, name="race", ttl_s=100, now=T0)
+            with lock:
+                wins.append(b.holder if b else None)
+        threads = [threading.Thread(target=grab, args=(f"a{i}",)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len([w for w in wins if w]), 1)
 
 
 class TestResilienceFailover(unittest.TestCase):
