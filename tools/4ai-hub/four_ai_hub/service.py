@@ -119,8 +119,10 @@ def follow_fire_stats(root, ledger, now: float | None = None) -> int | None:
     return d["fired"]
 
 
-def gemini_worker_public(root, now: float | None = None) -> dict | None:
+def gemini_worker_public(root, now: float | None = None, code_dir=None) -> dict | None:
     """상주 gemini_worker 상태 — ok · failing(+오류 코드) · quota_cooldown · silent.
+
+    stale_code: 워커가 설치본과 다른(옛) 코드로 돈다. restart: 지키미(gemini_watch)가 마지막으로 다시 띄운 때.
 
     상태 지문에 들어가므로 실행마다 바뀌는 값(경과 초)은 싣지 않는다. 2026-12-08: gemini 차례가 9분 넘게
     서 있었는데 원격에서는 워커가 살았는지 · 왜 실패하는지 볼 길이 없었다.
@@ -144,6 +146,16 @@ def gemini_worker_public(root, now: float | None = None) -> dict | None:
         out = {"state": "ok"}
     if s.get("last_turn_at"):
         out["last_turn_at"] = _ISO.sub("", str(s["last_turn_at"]))[:25]
+    try:
+        from . import gemini_watch as W
+        here = Path(code_dir) if code_dir else Path(__file__).resolve().parents[1]
+        if s.get("code") != W.code_fingerprint(here) and W.code_settled_for(here, t) > W.STALE_GRACE_S:
+            out["stale_code"] = True
+        restart = W.last_restart(root)
+        if restart:
+            out["restart"] = {"at": _ISO.sub("", restart["at"])[:25], "why": _code(restart["why"])}
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 

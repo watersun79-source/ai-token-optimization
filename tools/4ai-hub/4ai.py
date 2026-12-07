@@ -190,6 +190,9 @@ def cmd_round(args) -> int:
             print(json.dumps({"standby": True, "lease": lease.get("why"),
                               "selfupdate": auto.get("action")}, ensure_ascii=False))
             return 0
+    watch = {}
+    if args.bridge and args.quiet and getattr(args, "pipeline", False) and not getattr(args, "standby", False):
+        watch = _gemini_watch(store)
     if args.bridge and bridge.configured():
         pulled = bridge.pull()
     bridge_ok = (True if (pulled or {}).get("ok") else
@@ -219,6 +222,7 @@ def cmd_round(args) -> int:
                           "push_skipped": (pushed or {}).get("skipped"),
                           "lease": (lease or {}).get("why"),
                           "doctor": doc.get("level") or doc.get("action"),
+                          "gemini_watch": watch.get("action"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
@@ -368,6 +372,15 @@ def _get_llm(br):
         return out.get("llm") if isinstance(out, dict) and isinstance(out.get("llm"), dict) else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _gemini_watch(store) -> dict:
+    """1호기 회차마다 상주 gemini_worker 를 본다 — 죽었거나 · 멈췄거나 · 옛 코드면 다시 띄운다(four_ai_hub.gemini_watch)."""
+    try:
+        from four_ai_hub import gemini_watch as W
+        return W.ensure(store.root, HERE)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
 
 
 def _doctor(store, br, node: str, state=None, status=None) -> dict:
