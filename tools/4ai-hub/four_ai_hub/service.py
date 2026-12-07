@@ -37,6 +37,12 @@ def hub_info() -> dict | None:
 # 0 이면 끈다(예전처럼 무한정 기다림). 키 파일 또는 환경변수 FOURAI_TURN_TIMEOUT_MIN.
 DEFAULT_TURN_TIMEOUT_MIN = 30.0
 
+# 기다려도 오늘은 풀리지 않는 차례 오류 — 시한까지 기다리지 않고 그 차례를 바로 skipped 로 닫는다.
+# daily_cap: 브리지 Worker 의 Workers AI 하루 상한(LLM_DAILY_CAP) 소진, 00:00 UTC(09:00 KST)에 풀린다.
+# 2026-12-07 실측: 파이프라인이 시간당 약 3번 chatgpt 를 불러(09:00~12:41 KST 10번) 상한 30 이
+# 저녁 7~8시 KST 에 닿는다. 그 뒤 매 파이프라인이 chatgpt 차례에서 30분씩 서 있지 않게 한다.
+SKIP_NOW_ERRORS = ("daily_cap",)
+
 
 def turn_timeout_s(keys_path=None) -> float:
     raw = os.environ.get("FOURAI_TURN_TIMEOUT_MIN")
@@ -563,8 +569,12 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                 if sub is None:
                     stalled = {"agent": agent, "status": "invalid", "errors": errors}
             if stalled:
-                if P.overdue(p, now_dt, timeout_s):
-                    reason = f"overdue>{int(timeout_s // 60)}m;{stalled['status']}"
+                # 시한을 끈 설정(0)은 예전처럼 무한정 기다린다 — 바로 건너뛰기도 하지 않는다.
+                skip_now = (timeout_s > 0 and agent in P.SKIPPABLE
+                            and stalled.get("error") in SKIP_NOW_ERRORS)
+                if skip_now or P.overdue(p, now_dt, timeout_s):
+                    reason = (f"{stalled['error']};skip_now" if skip_now
+                              else f"overdue>{int(timeout_s // 60)}m;{stalled['status']}")
                     P.skip_turn(p, agent, now_s, reason=reason)
                     log.append({"agent": agent, "status": "skipped", "mode": "timeout",
                                 "reason": reason})
