@@ -20,6 +20,8 @@
   failover_active   2호기가 회차를 돌리는 중                              → 1호기가 돌아오면 돌려준다
   worker_down       Worker 끝점에 닿지 못했다
   render_stale      사람용 상태판(Render) 깨우기가 3시간 넘게 성공하지 못했다(30분 간격 · 15분 잠은 정상)
+  gemini_worker_down 상주 gemini_worker 의 심장 박동이 5분 넘게 없다            → 워커 다시 띄우기(피클 · SSH)
+  gemini_failing    gemini_worker 가 Gemini API 호출에 실패하고 있다(코드: http_4xx 등) → 키 · 모델 이름 확인
   bridge_unaccounted 브리지 Worker 의 오늘 LLM 수(/4ai/health)가 허브 장부보다 5 넘게 많다 → 장부 밖 호출자
 
 알림
@@ -66,6 +68,8 @@ FIX = {
     "quota_resting": "장부가 다음 창에 푼다",
     "failover_active": "1호기가 돌아오면 2호기가 돌려준다",
     "worker_down": "Cloudflare Worker 상태 확인",
+    "gemini_worker_down": "1호기에서 gemini_worker 다시 띄우기: cd ~/4ai-hub && nohup python3 gemini_worker.py >> gemini-worker.log 2>&1 &",
+    "gemini_failing": "오류 코드로 판단: http_400/404 = 모델 이름, http_401/403 = 키(~/.gemini_api_key), http_429 = 한도",
     "bridge_unaccounted": "허브 장부에 안 잡힌 /4ai/llm 호출 — 2호기 대신 돌기 · 다른 스크립트가 같은 토큰으로 부르는지 확인",
     "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
 }
@@ -165,6 +169,11 @@ def diagnose(*, state, status, now: float, local: dict | None = None,
             if since is None or since > LAG_S:
                 out.append(_f("deploy_stuck", "warn", "hub",
                               f"in_sync=false;last={last.get('action')};age_s={int(since or 0)}"))
+        gw = hub.get("gemini_worker") or {}
+        if gw.get("state") == "silent":
+            out.append(_f("gemini_worker_down", "critical", "gemini", "heartbeat>5m"))
+        elif gw.get("state") == "failing":
+            out.append(_f("gemini_failing", "warn", "gemini", f"error={gw.get('error')}"))
         for res, q in sorted((hub.get("quota") or {}).items()):
             if q.get("state") in ("resting", "red"):
                 out.append(_f("quota_resting", "info", res, f"{q.get('state')} until={q.get('rest_until', '')}"))

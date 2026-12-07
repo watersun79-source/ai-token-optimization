@@ -128,6 +128,20 @@ class Ledger:
             return None
         return None
 
+    def set_used(self, resource: str | None, used: int, now: float | None = None) -> None:
+        """이 창의 쓴 양을 바깥의 정확한 수로 맞춘다(올리기 · 내리기 모두). 쉼은 건드리지 않는다."""
+        spec = self.limits.get(resource or "")
+        if not spec:
+            return
+        try:
+            import time
+            t = time.time() if now is None else float(now)
+            have = int(self.Q.status(self.conn, {resource: spec}, now=t)[0]["used"])
+            if int(used) != have:
+                self.Q.record(self.conn, self.limits, resource, int(used) - have, now=t)
+        except Exception:  # noqa: BLE001 - fail-open
+            pass
+
     def spend(self, resource: str | None, now: float | None = None) -> dict | None:
         """몫을 쓴 실패 한 번 — 쉼은 건드리지 않고 +1."""
         if not resource or resource not in self.limits:

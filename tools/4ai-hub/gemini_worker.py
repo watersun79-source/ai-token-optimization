@@ -305,6 +305,20 @@ def call_gemini(key: str, prompt: str, models: list[str],
     return None, (attempts[-1].get("error") if attempts else "no_model"), {}, attempts
 
 
+def fail_code(attempts: list[dict]) -> str:
+    """마지막 시도의 짧은 코드 — http_404 · URLError · empty_text 등(주소 · 키 · 본문은 넣지 않는다)."""
+    a = attempts[-1] if attempts else {}
+    if a.get("status"):
+        return f"http_{int(a['status'])}"
+    head = str(a.get("error") or "no_model").split(":")[0].split(" ")[0]
+    # 예외 이름(URLError · TimeoutError …)이나 알려진 낱말만 — 그 밖(주소 · key=… 등)은 'other'
+    if head in ("no_model", "empty_text", "shape", "non_json_response", "no_json") or (
+            len(head) <= 30 and head[:1].isupper() and head.isalpha()
+            and head.endswith(("Error", "Exception", "Timeout", "Disconnected"))):
+        return head
+    return "other"
+
+
 # ---------------------------------------------------------------- 4/4 즉시 완주
 def advance_pickle(store: HubStore, reason: str = "") -> dict | None:
     """3/4(gemini) 를 기록한 직후 4번 피클 턴을 즉시 채워 4/4 완주까지 잇는다.
@@ -383,7 +397,7 @@ def handle_turn(store: HubStore, key: str) -> dict:
     model, text, usage, attempts = call_gemini(key, prompt, models, ledger)
     if not model:
         log({"event": "api_failed", "attempts": attempts, "sec": round(time.time() - started, 1)})
-        return {"action": "failed", "attempts": attempts}
+        return {"action": "failed", "attempts": attempts, "error": fail_code(attempts)}
     obj = base.extract_json(text)
     if not obj:
         log({"event": "no_json", "model": model, "chars": len(text),
