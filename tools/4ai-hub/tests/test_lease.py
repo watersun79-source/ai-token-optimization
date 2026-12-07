@@ -13,11 +13,13 @@ import sys
 import tempfile
 import unittest
 from collections import namedtuple
+from datetime import datetime, timezone
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HUB))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from four_ai_hub import doctor as D  # noqa: E402
 from four_ai_hub import lease as LS  # noqa: E402
 from four_ai_hub import selfupdate as SU  # noqa: E402
 from four_ai_hub import service  # noqa: E402
@@ -310,6 +312,30 @@ class TestCli(unittest.TestCase):
         self.assertEqual(spawned, [])
         self.assertEqual(self.store.state().get("round_id"), "r-new")
 
+
+    def test_round_doctor_reads_public_state_when_the_round_has_none(self):
+        """파이프라인이 running 이라 회차 결과에 state 가 없어도 Worker 를 worker_down 으로 보지 않는다."""
+        self.patch(LS, "primary_turn", lambda store: {"run": True, "why": "lease_fresh"})
+        self.patch(self.cli.B.Bridge, "configured", lambda self: False)
+        self.patch(self.cli.B, "_config", lambda keys_path=None: ("https://bridge.invalid", "t"))
+        self.patch(service, "run_pipeline", lambda *a, **k: {"pipeline": {"status": "running"}})
+        self.patch(self.cli, "_auto_selfupdate", lambda: {"action": "none"})
+        now = datetime.now(timezone.utc).isoformat()
+        status = {"nodes": {"h1": {"age_s": 60}, "h2": {"age_s": 60}}}
+        state = {"round_id": "r1", "pipeline_at": now, "pipeline": {}, "hub": {}}
+        asked = []
+        self.patch(self.cli, "_get_public",
+                   lambda url: asked.append(url) or (status if url.endswith("/status") else state))
+        seen = {}
+        real = D.run
+        keys = Path(self.tmp.name) / "no-keys.env"
+        self.patch(D, "run", lambda store, **k: seen.update(k) or real(
+            store, **{**k, "git": lambda *a, **kw: "", "keys_path": keys}))
+        self.run_cli("round", "--pipeline", "--no-mock", "--bridge", "--quiet")
+        self.assertIn("https://bridge.invalid/4ai/state", asked)
+        self.assertEqual(seen["state"]["round_id"], "r1")
+        codes = D.read_mark(self.store.root).get("codes") or []
+        self.assertFalse([c for c in codes if "worker_down" in c], codes)
 
 if __name__ == "__main__":
     unittest.main()
