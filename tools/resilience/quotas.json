@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "note": "보고된 무료 한도보다 약 10% 낮게 잡았다. 계정 화면의 실제 값과 다르면 이 파일만 고친다. reported 는 2026-12 조사 당시 공개 자료 기준이며 바뀔 수 있다.",
+  "resources": {
+    "gemini_flash": {"limit": 18, "window": "day_pt", "warn": 0.8, "reported": "하루 약 20회(무료 키, 보고치)"},
+    "gemini_flash_lite": {"limit": 450, "window": "day_pt", "warn": 0.8, "reported": "하루 약 500회(무료 키, 보고치)"},
+    "workers_ai_gpt_oss": {"limit": 30, "window": "day_utc", "warn": 0.8, "reported": "Worker LLM_DAILY_CAP 30"},
+    "github_models_high": {"limit": 45, "window": "day_utc", "warn": 0.8, "reported": "상위 등급 하루 50회"},
+    "github_models_low": {"limit": 135, "window": "day_utc", "warn": 0.8, "reported": "하위 등급 하루 150회"},
+    "copilot_claude": {"limit": 45, "window": "month_utc", "warn": 0.8, "reported": "Copilot Free 월 약 50회(크레딧 전환 뒤 불확실)"},
+    "cf_requests": {"limit": 90000, "window": "day_utc", "warn": 0.8, "reported": "Workers Free 하루 100,000 요청"},
+    "cf_kv_writes": {"limit": 900, "window": "day_utc", "warn": 0.7, "reported": "KV Free 하루 1,000 쓰기(2026-12-07 소진 사고)"},
+    "neon_cu_hours": {"limit": 90, "window": "month_utc", "warn": 0.8, "reported": "Neon Free 프로젝트당 월 100 CU-시간"},
+    "kaggle_gpu_hours": {"limit": 27, "window": "week_utc", "warn": 0.8, "reported": "Kaggle 주 약 30 GPU 시간(초기화 요일 미확인)"}
+  }
+}
