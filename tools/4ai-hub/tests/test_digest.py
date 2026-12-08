@@ -75,6 +75,9 @@ class TestBuild(unittest.TestCase):
              "prev": {"day": "2026-12-08", "fired": 21, "blocked": 2, "by_hour": [0] * 24}}), encoding="utf-8")
         self.assertEqual(DG.build(self.root, DAY)["fire"], {"fired": 21, "blocked": 2, "by_hour": [0] * 24})
 
+    def test_no_fire_skips_are_their_own_kind(self):
+        self.assertEqual(DG.kind({"status": "skipped", "reason": "no_fire;skip_now"}), "no_fire")
+
     def test_due_after_0130_kst_once_per_day(self):
         t = datetime(2026, 12, 9, 1, 29, tzinfo=DG.KST).timestamp()
         self.assertIsNone(DG.due(t, None))

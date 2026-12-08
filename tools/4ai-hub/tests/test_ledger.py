@@ -524,6 +524,28 @@ class TestClaudePacing(TestPipelineSkipsOnQuota):
         self.fresh_pipeline(skip=("chatgpt",))
         self.assertEqual(self.run_at(1)["log"][0]["reason"], "quota_paced;skip_now")
 
+    def test_no_fire_after_one_round_skips_without_waiting_30_minutes(self):
+        """2026-12-08 10:04~12:40 KST: 장부는 몫 안이라 차례를 열었는데 감시가 Fire 를 안 보내 매번 30분을 섰다."""
+        self.fire_stats(12)
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.assertEqual(self.run_at(1)["log"][0]["status"], "waiting")
+        self.assertEqual(self.run_at(5)["log"][0]["status"], "waiting")  # 한 회차는 기다린다
+        self.assertEqual(self.run_at(11)["log"][0], {"agent": "claude", "status": "skipped", "mode": "timeout",
+                                                     "reason": "no_fire;skip_now"})
+
+    def test_a_fire_was_sent_so_the_turn_keeps_its_30_minutes(self):
+        self.fire_stats(12)
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.run_at(1)
+        self.fire_stats(13)  # 감시가 깨웠다 — 제출이 늦을 뿐
+        self.assertEqual(self.run_at(11)["log"][0]["status"], "waiting")
+        self.assertTrue(self.run_at(31)["log"][0]["reason"].startswith("overdue>30m"))
+
+    def test_without_fire_stats_the_old_timeout_applies(self):
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.run_at(1)
+        self.assertEqual(self.run_at(11)["log"][0]["status"], "waiting")
+
     def test_switch_is_per_agent(self):
         self.assertFalse(L.pace_on({"FOURAI_CLAUDE_PACE": "off"}, agent="claude"))
         self.assertTrue(L.pace_on({"FOURAI_CHATGPT_PACE": "0"}, agent="claude"))
