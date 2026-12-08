@@ -270,6 +270,66 @@ class TestCapsRefresh(Base):
         self.assertIn('"event": "caps"', (self.root / R.LOG).read_text())
 
 
+class TestSelftest(Base):
+    env = {"FOURAI_RELAY": "1", "FOURAI_RELAY_SELFTEST": "1", "FOURAI_BROWSER_PYTHON": sys.executable}
+
+    def run_once(self, now, slow=False, browse=None, kstatus=None, krun=None, ready=True):
+        return R.selftest(self.root, now=now, environ=self.env, slow=slow,
+                          browse=browse or (lambda a, environ=None: {"ok": True, "via": "chromium",
+                                                                     "title": "Example Domain", "text": "x"}),
+                          kaggle_run=krun or (lambda root, a, environ=None: {"ok": True, "slug": "pickle-run-1"}),
+                          kaggle_status=kstatus or (lambda root, a, environ=None: {"ok": True, "status": "running"}),
+                          kaggle_ready=ready)
+
+    def test_render_and_kaggle_run_when_due_then_publish(self):
+        seen = {}
+
+        def krun(root, a, environ=None):
+            seen["args"] = a
+            return {"ok": True, "slug": "pickle-run-20261209-000000"}
+        self.assertEqual(self.run_once(T, krun=krun), {"render": "ok", "kaggle": "started"})
+        self.assertEqual(seen["args"], {"code": R.SELFTEST_CODE, "internet": False})  # 전화 인증 없이 도는 커널
+        pub = R.selftest_public(self.root)
+        self.assertTrue(pub["render"]["ok"])
+        self.assertTrue(pub["kaggle"]["pending"])
+        # 아직 도는 중 — 다음 회차에 상태만 본다
+        self.assertEqual(self.run_once(T + 600), {"kaggle": "pending"})
+        done = lambda root, a, environ=None: {"ok": True, "status": "complete", "output_tail": "42\n"}  # noqa: E731
+        self.assertEqual(self.run_once(T + 1200, kstatus=done), {"kaggle": "ok"})
+        pub = R.selftest_public(self.root)
+        self.assertEqual((pub["kaggle"]["ok"], pub["kaggle"]["secs"]), (True, 1200))
+        self.assertNotIn("pending", pub["kaggle"])
+        # 때가 아니면 아무것도 하지 않는다(6시간 · 24시간)
+        self.assertEqual(self.run_once(T + 3600), {"action": "none"})
+        self.assertEqual(self.run_once(T + R.SELFTEST_RENDER_EVERY_S + 1), {"render": "ok"})
+
+    def test_slow_mode_defers_and_failures_are_recorded(self):
+        self.assertEqual(self.run_once(T, slow=True), {"render": "deferred_slow", "kaggle": "deferred_slow"})
+        self.assertIsNone(R.selftest_public(self.root))  # 미룬 것은 기록하지 않는다 — 느림이 풀리면 바로 한다
+        bad = lambda a, environ=None: {"ok": False, "error": "chromium:Page.goto: Timeout 15000ms exceeded."}  # noqa: E731
+        fail = lambda root, a, environ=None: {"ok": False, "error": "kaggle_not_configured"}  # noqa: E731
+        self.assertEqual(self.run_once(T, browse=bad, krun=fail), {"render": "fail", "kaggle": "fail"})
+        pub = R.selftest_public(self.root)
+        self.assertFalse(pub["render"]["ok"])
+        self.assertIn("Timeout", pub["render"]["error"])
+        self.assertEqual(pub["kaggle"]["error"], "kaggle_not_configured")
+
+    def test_kaggle_without_keys_and_stuck_kernel(self):
+        self.assertEqual(self.run_once(T, ready=False)["kaggle"], "not_configured")
+        # 피클이 키를 넣으면 다음 회차에 바로 시작한다(기다리지 않음)
+        self.assertEqual(self.run_once(T + 600)["kaggle"], "started")
+        self.assertEqual(self.run_once(T + 1200)["kaggle"], "pending")
+        self.assertEqual(self.run_once(T + 600 + R.SELFTEST_KAGGLE_WAIT_S + 1)["kaggle"], "fail")
+        self.assertEqual(R.selftest_public(self.root)["kaggle"]["error"], "timeout")
+
+    def test_disabled_in_tests_and_published_through_public(self):
+        self.assertEqual(R.selftest(self.root, environ={"FOURAI_RELAY": "1", "FOURAI_RELAY_SELFTEST": "0"}),
+                         {"action": "disabled"})
+        self.run_once(T)
+        R._write(self.root / R.STATE, {"node": "h2", "connected": True})
+        self.assertTrue(R.public(self.root)["selftest"]["render"]["ok"])
+
+
 class TestWatch(Base):
     env = {"FOURAI_RELAY": "1", "FOURAI_BROWSER_INSTALL": "0", "FOURAI_BROWSER": "0"}
 

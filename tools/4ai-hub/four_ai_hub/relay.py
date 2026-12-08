@@ -531,7 +531,7 @@ def ensure(root, code_dir, node: str = "h1", now: float | None = None, environ=N
 
 
 def public(root) -> dict | None:
-    """hub.relay — 연결 · 마지막 일 · Chromium. 상태 파일이 없으면 None."""
+    """hub.relay — 연결 · 마지막 일 · Chromium · 스스로 시험. 상태 파일이 없으면 None."""
     s = _read(Path(root) / STATE)
     if not s:
         return None
@@ -539,4 +539,109 @@ def public(root) -> dict | None:
     return {"node": s.get("node"), "connected": bool(s.get("connected")), "jobs": s.get("jobs") or 0,
             "last_job": {k: lj.get(k) for k in ("type", "ok", "ms", "at", "via")} if lj else None,
             "browser": "ready" if B.browser_python() else (
-                "installing" if lock_held(Path(root) / INSTALL_LOCK) else "missing")}
+                "installing" if lock_held(Path(root) / INSTALL_LOCK) else "missing"),
+            "selftest": selftest_public(root)}
+
+
+# ------------------------------------------------------------------ 스스로 시험
+# "원격 브라우저 · 캐글이 되는가"를 사람 · 피클이 슬롯 토큰을 들고 매번 불러 보지 않아도 공개 상태(hub.relay.selftest)로
+# 보이게 한다. 회차(10분)가 부르고, 때가 된 것만 한다: Chromium 6시간 · 캐글 24시간에 한 번. 느림 모드(steal)면 미룬다.
+SELFTEST = "relay-selftest.json"
+SELFTEST_URL = "https://example.com/"
+SELFTEST_RENDER_EVERY_S = 6 * 3600
+SELFTEST_KAGGLE_EVERY_S = 24 * 3600
+SELFTEST_KAGGLE_WAIT_S = 45 * 60
+SELFTEST_CODE = "print(6 * 7)"
+_KAGGLE_DONE_BAD = ("error", "cancelacknowledged", "cancelrequested")
+
+
+def selftest_enabled(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return enabled(env) and str(env.get("FOURAI_RELAY_SELFTEST", "1")).strip().lower() not in _OFF
+
+
+def selftest(root, now: float | None = None, environ=None, slow: bool | None = None,
+             browse=None, kaggle_run=None, kaggle_status=None, kaggle_ready=None) -> dict:
+    """때가 된 시험만 한 번. 돌려주는 값은 회차 출력용 한 줄 요약."""
+    if not selftest_enabled(environ):
+        return {"action": "disabled"}
+    root = Path(root)
+    t = time.time() if now is None else float(now)
+    if slow is None:
+        try:
+            from . import heal as H
+            slow = bool(H.flag(root, "slow_mode", t))
+        except Exception:  # noqa: BLE001
+            slow = False
+    st = _read(root / SELFTEST)
+    did = {}
+
+    r = st.get("render") or {}
+    if t - (_ts(r.get("at")) or 0) >= SELFTEST_RENDER_EVERY_S:
+        if slow:
+            did["render"] = "deferred_slow"
+        elif not B.browser_python(environ):
+            st["render"] = {"at": _now_iso(t), "ok": False, "error": "browser_missing"}
+            did["render"] = "browser_missing"
+        else:
+            t0 = time.monotonic()
+            try:
+                res = (browse or B.run_browse)({"url": SELFTEST_URL, "mode": "render"}, environ=environ)
+            except Exception as exc:  # noqa: BLE001
+                res = {"ok": False, "error": type(exc).__name__}
+            ok = bool(res.get("ok")) and res.get("via") == "chromium" and "Example Domain" in (
+                str(res.get("title") or "") + str(res.get("text") or ""))
+            st["render"] = {"at": _now_iso(t), "ok": ok, "ms": int((time.monotonic() - t0) * 1000)}
+            if not ok:
+                st["render"]["error"] = str(res.get("error") or res.get("via") or "unexpected")[:80]
+            did["render"] = "ok" if ok else "fail"
+
+    k = st.get("kaggle") or {}
+    ready = kaggle_ready if kaggle_ready is not None else (K._creds()["configured"] and bool(K.cli(environ)))
+    if k.get("pending"):
+        started = _ts(k.get("started")) or t
+        res = (kaggle_status or K.status)(root, {"slug": k["pending"]}, environ=environ)
+        status = str(res.get("status") or "")
+        if res.get("ok") and status == "complete":
+            ok = "42" in str(res.get("output_tail") or "")
+            st["kaggle"] = {"at": k.get("started"), "ok": ok, "secs": int(t - started)}
+            if not ok:
+                st["kaggle"]["error"] = "unexpected_output"
+            did["kaggle"] = "ok" if ok else "fail"
+        elif (res.get("ok") and status in _KAGGLE_DONE_BAD) or t - started > SELFTEST_KAGGLE_WAIT_S:
+            st["kaggle"] = {"at": k.get("started"), "ok": False,
+                            "error": status if status in _KAGGLE_DONE_BAD else "timeout"}
+            did["kaggle"] = "fail"
+        else:
+            did["kaggle"] = "pending"
+    elif t - (_ts(k.get("at")) or 0) >= SELFTEST_KAGGLE_EVERY_S:
+        if not ready:
+            did["kaggle"] = "not_configured"
+        elif slow:
+            did["kaggle"] = "deferred_slow"
+        else:
+            res = (kaggle_run or K.run)(root, {"code": SELFTEST_CODE, "internet": False}, environ=environ)
+            if res.get("ok"):
+                st["kaggle"] = {**{x: k.get(x) for x in ("at", "ok", "secs") if x in k},
+                                "pending": res.get("slug"), "started": _now_iso(t)}
+                did["kaggle"] = "started"
+            else:
+                st["kaggle"] = {"at": _now_iso(t), "ok": False, "error": str(res.get("error") or "?")[:80]}
+                did["kaggle"] = "fail"
+    if did and any(v not in ("deferred_slow", "not_configured", "pending") for v in did.values()):
+        _write(root / SELFTEST, st)
+    return did or {"action": "none"}
+
+
+def selftest_public(root) -> dict | None:
+    """hub.relay.selftest — {render: {at, ok, ms}, kaggle: {at, ok, secs}} 짧게. 시험한 적이 없으면 None."""
+    st = _read(Path(root) / SELFTEST)
+    out = {}
+    for name, keys in (("render", ("at", "ok", "ms", "error")), ("kaggle", ("at", "ok", "secs", "error"))):
+        v = st.get(name) or {}
+        row = {x: v[x] for x in keys if v.get(x) is not None}
+        if v.get("pending"):
+            row["pending"] = True
+        if row:
+            out[name] = row
+    return out or None

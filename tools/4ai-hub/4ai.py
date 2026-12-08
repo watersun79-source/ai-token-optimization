@@ -459,6 +459,12 @@ def _relay_watch(store, node: str = "h1") -> dict:
         out = R.ensure(store.root, HERE, node=node)
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
+    try:  # 원격 브라우저 6시간 · 캐글 24시간마다 스스로 한 번 — hub.relay.selftest
+        test = R.selftest(store.root)
+        if test.get("action") not in ("disabled", "none"):
+            out["selftest"] = test
+    except Exception as exc:  # noqa: BLE001
+        out["selftest"] = {"action": "error", "error": type(exc).__name__}
     try:
         from four_ai_hub import heal as H
         if out.get("action") in ("restarted", "start_failed"):

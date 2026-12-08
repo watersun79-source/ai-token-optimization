@@ -30,6 +30,16 @@
 4. 전화 = 사용자가 시킬 때만(알림은 Slack · 대시보드). 전화 · 문자 · 메일 · 결제는 먼저 사용자 허락.
 5. 계산 · 학습 = MCP `kaggle`(오라클이 캐글 무료 노트북으로).
 
+## 3-1. 무거운 일 나누기 — 직접 하지 말고 맡긴다
+| 일 | 맡길 곳 | 부르는 법 |
+|---|---|---|
+| 웹 읽기 · 찾기 | 엣지(Worker) → 오라클 | MCP `browse {url, find}` |
+| JS 앱 · 클릭 · 입력 | 오라클 Chromium | `browse {url, mode:"render", actions}` |
+| 계산 · 학습 · 대량 처리(GPU 주 30시간) | 캐글 비공개 커널 | `kaggle {action:"run", code, gpu}` → `kaggle {action:"status", slug}` |
+| 사람이 열어야 하는 노트북(구글 로그인 · 드라이브 · 대화형 GPU) | 코랩 | `https://colab.research.google.com/github/watersun79-source/ai-token-optimization/blob/main/docs/colab/pickle_hub_runner.ipynb` |
+
+되는지는 `get_4ai_brief` 의 `relay.selftest`(오라클이 Chromium 6시간 · 캐글 24시간마다 스스로 시험)로 본다 — 슬롯 토큰 없이.
+
 ## 4. 캐글 · 코랩
 - 캐글: 무료 CPU · GPU(주 30시간). 오라클 `~/.4ai-keys.env` 에 `KAGGLE_USERNAME=…` 과 `KAGGLE_API_TOKEN=KGAT_…`
   (캐글 → Settings → API Tokens → Generate New Token)를 넣으면 1분 안에 relay_worker 가 caps 에 kaggle 을 붙여 알린다(다시 띄울 필요 없음).
