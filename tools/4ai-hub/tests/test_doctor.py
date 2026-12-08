@@ -130,6 +130,43 @@ class TestDiagnose(unittest.TestCase):
         self.assertAlmostEqual(D._turn_age(pl, T0), 4000, delta=1)
 
 
+class TestFireWatcherSilent(unittest.TestCase):
+    """2026-12-08 10:04~16:40 KST: 감시가 Fire 를 6시간 반 안 보냈는데 아무도 몰랐다 — 연속 no_fire 를 경고로."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def rows(self, reasons):
+        """reasons: 오래된 것부터, 20분 간격으로 끝난 파이프라인의 claude 차례 이유("done" = 제출)."""
+        from four_ai_hub import digest as DG
+        out = []
+        for i, why in enumerate(reasons):
+            end = datetime.fromtimestamp(T0 - (len(reasons) - i) * 1200, timezone.utc).isoformat()
+            turn = ({"agent": "claude", "status": "handed_off", "reason": ""} if why == "done"
+                    else {"agent": "claude", "status": "skipped", "reason": why})
+            out.append(json.dumps({"id": f"p{i}", "completed_at": end, "turns": [turn]}))
+        (self.root / DG.PIPELINES).write_text("\n".join(out) + "\n", encoding="utf-8")
+
+    def test_three_no_fire_in_a_row_warn(self):
+        self.rows(["done", "no_fire;skip_now", "quota_paced;skip_now", "no_fire;skip_now", "no_fire;skip_now"])
+        self.assertEqual(D.no_fire_streak(self.root, T0), 3)  # 고르게 쓰기로 닫힌 차례는 끊지 않는다
+        found = D.diagnose(state=healthy_state(), status=healthy_status(), now=T0, no_fire=3)
+        self.assertEqual(codes(found), ["warn:fire_watcher_silent:claude"])
+        self.assertIn("claude_fire_watcher", found[0]["fix"])
+
+    def test_a_submitted_turn_breaks_the_streak(self):
+        self.rows(["no_fire;skip_now", "no_fire;skip_now", "done", "no_fire;skip_now"])
+        self.assertEqual(D.no_fire_streak(self.root, T0), 1)
+        self.assertEqual(D.diagnose(state=healthy_state(), status=healthy_status(), now=T0, no_fire=1), [])
+
+    def test_old_pipelines_do_not_count(self):
+        self.rows(["no_fire;skip_now"] * 4)
+        self.assertEqual(D.no_fire_streak(self.root, T0 + 4 * 3600), 0)
+        self.assertEqual(D.no_fire_streak(Path(self.tmp.name) / "missing", T0), 0)
+
+
 class TestPosting(unittest.TestCase):
     def test_post_only_when_the_problem_set_changes(self):
         bad = [D._f("node_silent", "critical", "h1", "age_s=1500")]

@@ -28,6 +28,8 @@
   kv_quota          Worker 가 최근 1시간 안에 KV 쓰기를 한도 오류로 실패했다(/health kv_last_error.quota) — 무료
                     쓰기 1,000/일 소진. 상태 게시 · 호기 기록이 00:00 UTC(09:00 KST)까지 멈춘다 → 위급
   kv_write_failing  최근 1시간 안에 한도가 아닌 KV 쓰기 오류 → 경고
+  fire_watcher_silent 최근 3시간 안에 끝난 파이프라인에서 claude 차례가 Fire 없이(no_fire) 3번 넘게 연달아 넘어갔다
+                    → 1호기 claude_fire_watcher 가 죽었거나 막혔다(2026-12-08 10:04~16:40 KST 6시간 반 무발사)
 
 알림
   SLACK_WEBHOOK_URL(키 파일, https://hooks.slack.com/ 만) 이 있으면 경고 · 위급 목록이 바뀔 때 한 번,
@@ -77,6 +79,7 @@ FIX = {
     "gemini_worker_stale": "지키미(four_ai_hub/gemini_watch.py)가 자동으로 다시 띄운다. 남아 있으면 1호기 tail -20 ~/4ai-hub/gemini-worker.log",
     "gemini_failing": "오류 코드로 판단: http_400/404 = 모델 이름, http_401/403 = 키(~/.gemini_api_key), http_429 = 한도",
     "bridge_unaccounted": "허브 장부에 안 잡힌 /4ai/llm 호출 — 2호기 대신 돌기 · 다른 스크립트가 같은 토큰으로 부르는지 확인",
+    "fire_watcher_silent": "1호기(피클 · SSH 읽기): pgrep -af claude_fire_watcher; tail -40 ~/claude_fire_watcher.log — 죽었으면 다시 띄우고, HTTP 4xx 면 예약 작업 API 토큰 확인",
     "kv_quota": "Cloudflare KV 무료 쓰기(1,000/일) 소진 — 09:00 KST 에 풀린다. 잦은 쓰기(호기 push 주기 · 회차 게시) 줄이기",
     "kv_write_failing": "Worker 의 KV 쓰기 오류 — /health 의 kv_last_error 확인, 이어지면 Cloudflare 상태 확인",
     "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
@@ -129,6 +132,27 @@ def _bridge_gap(state, llm, now: float) -> str:
 
 
 KV_ERROR_RECENT_S = 3600
+FIRE_SILENT_N = 3
+FIRE_SILENT_WINDOW_S = 3 * 3600
+
+
+def no_fire_streak(root, now: float) -> int:
+    """가장 최근에 끝난 파이프라인부터 claude 차례가 no_fire 로 넘어간 연속 수(quota_paced 는 건너뛰고 센다)."""
+    from . import digest as DG
+    streak = 0
+    for row in reversed(DG._rows(Path(root) / DG.PIPELINES)[-30:]):
+        end = DG._kst(row.get("completed_at"))
+        if end is None or not 0 <= now - end.timestamp() <= FIRE_SILENT_WINDOW_S:
+            break
+        turn = next((t for t in row.get("turns") or [] if t.get("agent") == "claude"), None)
+        reason = str((turn or {}).get("reason") or "")
+        if turn is None or reason.startswith("quota_paced"):
+            continue
+        if turn.get("status") == "skipped" and reason.startswith("no_fire"):
+            streak += 1
+            continue
+        break
+    return streak
 
 
 def _kv_finding(kv, now: float) -> dict | None:
@@ -146,9 +170,12 @@ def _kv_finding(kv, now: float) -> dict | None:
 
 
 def diagnose(*, state, status, now: float, local: dict | None = None,
-             turn_timeout_s: float = 1800.0, llm: dict | None = None, kv: dict | None = None) -> list[dict]:
+             turn_timeout_s: float = 1800.0, llm: dict | None = None, kv: dict | None = None,
+             no_fire: int = 0) -> list[dict]:
     """순수 함수 — 공개 상태와 이 호기 정보로 발견 목록을 만든다."""
     out: list[dict] = []
+    if no_fire >= FIRE_SILENT_N:
+        out.append(_f("fire_watcher_silent", "warn", "claude", f"no_fire_streak={int(no_fire)}"))
     kvf = _kv_finding(kv, now)
     if kvf:
         out.append(kvf)
@@ -339,7 +366,8 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
         local = local_copy(store.repo(), published, mark, t, node, git=git)
     except Exception:  # noqa: BLE001
         local = {"node": node}
-    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm, kv=kv)
+    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm, kv=kv,
+                         no_fire=_safe_streak(store.root, t))
     h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
     h1_silent = not h1 or float(h1.get("age_s") or 0) > NODE_SILENT_S
     holder = (((state or {}).get("hub") or {}).get("lease") or {}).get("holder")
@@ -364,6 +392,13 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
     if daily:
         out["daily"] = daily
     return out
+
+
+def _safe_streak(root, t: float) -> int:
+    try:
+        return no_fire_streak(root, t)
+    except Exception:  # noqa: BLE001 - 의사는 멈추지 않는다
+        return 0
 
 
 def _seen(mark: dict, findings, t: float) -> tuple[dict, dict]:
