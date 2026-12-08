@@ -248,6 +248,28 @@ class TestServe(Base):
         self.assertIn("relay_worker.py", calls[0][1][2])
 
 
+class TestCapsRefresh(Base):
+    def test_new_kaggle_keys_are_announced_without_reconnect(self):
+        clock = [T]
+        state = {"caps": ["fetch", "memory"]}
+
+        class Idle(FakeWS):
+            def recv(inner, timeout=None):
+                clock[0] += 31
+                if clock[0] > T + 100:
+                    state["caps"] = ["fetch", "memory", "kaggle"]  # 키 파일에 캐글 토큰이 들어왔다
+                if clock[0] > T + 400:
+                    raise WSClosed("done")
+                return "pong"
+        ws = Idle([])
+        with mock.patch.object(R, "caps", side_effect=lambda env=None: list(state["caps"])):
+            R.serve(self.root, self.code, "h1", keys=KEYS, connect=lambda *a, **k: ws, clock=lambda: clock[0],
+                    sleep=lambda s: None, max_loops=1)
+        hellos = [json.loads(m) for m in ws.sent if m.startswith("{") and '"hello"' in m]
+        self.assertEqual([h["caps"] for h in hellos], [["fetch", "memory"], ["fetch", "memory", "kaggle"]])
+        self.assertIn('"event": "caps"', (self.root / R.LOG).read_text())
+
+
 class TestWatch(Base):
     env = {"FOURAI_RELAY": "1", "FOURAI_BROWSER_INSTALL": "0", "FOURAI_BROWSER": "0"}
 
