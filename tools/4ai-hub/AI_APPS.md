@@ -36,3 +36,7 @@
   캐글 계정 만들기 · 토큰 발급은 피클이 사용자 대신(W-0138, 사용자 허락). 전화 인증(인터넷 켠 노트북에 필요) 코드만 사용자에게 슬랙으로 묻는다.
 - 코랩: 무료 런타임은 원격 데스크톱 · SSH · 프록시 · 자동 접속을 금지한다(FAQ). 그래서 서버처럼 쓰지 않고, 사람이 여는 노트북으로만 —
   GitHub 의 노트북은 `https://colab.research.google.com/github/<소유자>/<저장소>/blob/main/<경로>.ipynb` 로 바로 열린다.
+- 코랩 러너(공용 기억 읽기 · 무거운 연산 · GPU 확인): `docs/colab/pickle_hub_runner.ipynb`
+  원클릭: <https://colab.research.google.com/github/watersun79-source/ai-token-optimization/blob/main/docs/colab/pickle_hub_runner.ipynb>
+  읽기는 공개 끝점만 쓴다(`/memory` · `/memory?q=` · `/4ai/brief` · MCP `get_4ai_*`). 토큰은 파일에 넣지 않는다 — 쓰기는 실행할 때 `getpass`/Colab 비밀값.
+  파이썬 기본 UA(`Python-urllib`)는 Worker 가 403 으로 막으므로 요청에 `user-agent: pickle-colab-runner/1.0` 을 붙인다.
