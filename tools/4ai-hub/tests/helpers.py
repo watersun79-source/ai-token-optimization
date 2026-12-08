@@ -37,6 +37,9 @@ os.environ["FOURAI_RELAY_STATE"] = str(SANDBOX / "relay-state.json")
 os.environ["FOURAI_SELFUPDATE"] = "0"  # 시험 중 `round` · `mirror` 가 실제 selfupdate 를 띄우지 않게
 os.environ["FOURAI_GEMINI_WATCH"] = "0"  # 시험 중 `round` 가 실제 gemini_worker 를 끄거나 띄우지 않게
 os.environ["GEMINI_KEY_FILE"] = str(SANDBOX / "no-gemini-key")  # 지키미 판정도 키가 없는 호기로
+os.environ["FOURAI_RELAY"] = "0"  # 시험 중 `round` · `mirror` 가 실제 relay_worker 를 띄우지 않게
+os.environ["FOURAI_BROWSER_INSTALL"] = "0"  # Chromium 설치 스크립트도 띄우지 않게
+os.environ["FOURAI_BROWSER"] = "0"  # 실제 Chromium 을 부르지 않게(시험은 가짜 실행기를 꽂는다)
 os.environ["FOURAI_PICKLE_INBOX"] = ":root:"  # 인수인계 큐는 시험의 임시 허브 루트에 — 실제 ~/pickle-memory 를 건드리지 않게
 os.environ["FOURAI_PROC_STAT"] = str(SANDBOX / "no-proc-stat")  # 회차의 steal 측정이 실제 /proc/stat 로 느림 모드를 켜지 않게
 os.environ.pop("FOURAI_NODE", None)

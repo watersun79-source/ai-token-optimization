@@ -54,12 +54,16 @@ DEPLOY_FILES = [
     # 상주 워커 — gemini(3/4) 즉시 제출과 pickle(4/4) 즉시 완주. 예전에는 목록에 없어 오라클 사본이
     # 갱신되지 않았다. 워커는 코드가 바뀌면 스스로 다시 뜬다(gemini_worker.Reloader).
     "gemini_worker.py", "pickle_turn.py",
+    # 원격 브라우저 · 캐글 · 공용 기억 메모 중계(Worker Durable Object ↔ 오라클 WebSocket). 2026-12-08.
+    "relay_worker.py", "browser_render.py", "browser_install.sh",
+    "four_ai_hub/wsclient.py", "four_ai_hub/browse.py", "four_ai_hub/kaggle_run.py", "four_ai_hub/relay.py",
     "tests/helpers.py", "tests/test_schema.py", "tests/test_consensus.py", "tests/test_reward.py",
     "tests/test_store_round.py", "tests/test_adapters.py", "tests/test_server.py",
     "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
     "tests/test_realtime.py", "tests/test_selfupdate.py",
     "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py", "tests/test_lease.py", "tests/test_doctor.py", "tests/test_digest.py", "tests/test_slot_health.py", "tests/test_gemini_watch.py",
     "tests/test_heal.py", "tests/test_handoff.py",
+    "tests/test_wsclient.py", "tests/test_browse.py", "tests/test_relay.py", "tests/test_kaggle_run.py",
 ]
 
 STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게

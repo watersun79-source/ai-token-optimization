@@ -1,0 +1,235 @@
+# -*- coding: utf-8 -*-
+"""원격 브라우저 작업(four_ai_hub/browse.py) — 밖으로 나가지 않는다(가짜 DNS · 가짜 opener · 가짜 Chromium)."""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import helpers  # noqa: E402,F401
+from four_ai_hub import browse as B  # noqa: E402
+
+PUBLIC = lambda host: ["93.184.216.34"]  # noqa: E731
+OK = lambda url: (True, "")  # noqa: E731
+
+
+class TestUrlGuard(unittest.TestCase):
+    def test_public_http_https_pass(self):
+        self.assertEqual(B.url_ok("https://example.com/a?b=1", resolve=PUBLIC), (True, ""))
+        self.assertTrue(B.url_ok("http://8.8.8.8/", resolve=PUBLIC)[0])
+
+    def test_private_targets_are_blocked(self):
+        for url, why in [("http://169.254.169.254/latest/meta-data", "private_ip"),  # 클라우드 메타데이터
+                         ("http://127.0.0.1:8080/", "private_ip"), ("http://10.0.0.5/", "private_ip"),
+                         ("http://[::1]/", "private_ip"), ("http://100.64.1.1/", "private_ip"),
+                         ("http://localhost/", "private_host"), ("http://x.internal/", "private_host"),
+                         ("file:///etc/passwd", "scheme"), ("ftp://example.com/", "scheme"),
+                         ("https://user:pw" + "@" + "example.com/", "host"), ("https://example.com:99999/", "port")]:
+            self.assertEqual(B.url_ok(url, resolve=PUBLIC), (False, why), url)
+
+    def test_dns_to_private_or_nothing_is_blocked(self):
+        self.assertEqual(B.url_ok("https://evil.example/", resolve=lambda h: ["192.168.0.10"]), (False, "private_ip"))
+        self.assertEqual(B.url_ok("https://evil.example/", resolve=lambda h: ["8.8.8.8", "10.1.1.1"]),
+                         (False, "private_ip"))  # 하나라도 사설이면 막는다
+        self.assertEqual(B.url_ok("https://nx.example/", resolve=lambda h: []), (False, "dns"))
+
+
+class TestHtml(unittest.TestCase):
+    def test_text_title_links_and_skipped_blocks(self):
+        src = ("<html><head><title> 피클 &amp; 허브 </title><style>.x{}</style></head><body>"
+               "<script>var secret=1</script><h1>제목</h1><p>첫 줄<br>둘째 줄</p>"
+               "<ul><li>하나</li><li>둘</li></ul><a href='/a'>링크 A</a> <a href='#top'>위로</a>"
+               "<a href='https://x.example/b'>B</a><a href='/a'>중복</a><table><tr><td>칸1</td><td>칸2</td></tr></table>"
+               "<noscript>enable javascript</noscript></body></html>")
+        out = B.html_to_text(src, "https://hub.example/p/")
+        self.assertEqual(out["title"], "피클 & 허브")
+        self.assertIn("# 제목", out["text"])
+        self.assertIn("첫 줄\n둘째 줄", out["text"])
+        self.assertIn("- 하나", out["text"])
+        self.assertIn("칸1 칸2", out["text"])
+        self.assertNotIn("secret", out["text"])
+        self.assertNotIn("enable javascript", out["text"])
+        self.assertEqual(out["links"], [["링크 A", "https://hub.example/a"], ["B", "https://x.example/b"]])
+
+    def test_broken_html_still_yields_text(self):
+        self.assertIn("반쯤", B.html_to_text("<div><p>반쯤 <b>닫힌", "")["text"])
+
+
+class _Resp(io.BytesIO):
+    def __init__(self, body, ctype="text/html; charset=utf-8", status=200, url="https://example.com/"):
+        super().__init__(body)
+        self.status, self._url = status, url
+        self.headers = {"content-type": ctype}
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class _Opener:
+    def __init__(self, resp=None, exc=None):
+        self.resp, self.exc, self.seen = resp, exc, []
+
+    def open(self, req, timeout=None):
+        self.seen.append((req.full_url, dict(req.header_items())))
+        if self.exc:
+            raise self.exc
+        return self.resp
+
+
+class TestFetch(unittest.TestCase):
+    def test_html_page(self):
+        op = _Opener(_Resp("<title>T</title><p>본문 글</p>".encode()))
+        out = B.fetch_page("https://example.com/", check=OK, opener=op)
+        self.assertTrue(out["ok"])
+        self.assertEqual((out["title"], out["text"], out["via"], out["status"]), ("T", "본문 글", "fetch", 200))
+        self.assertIn("pickle-4ai", op.seen[0][1].get("User-agent", ""))
+
+    def test_euc_kr_meta_charset(self):
+        body = '<meta charset="euc-kr"><p>한글</p>'.encode("euc-kr")
+        out = B.fetch_page("https://example.com/", check=OK, opener=_Opener(_Resp(body, ctype="text/html")))
+        self.assertEqual(out["text"], "한글")
+
+    def test_plain_text_json_and_unsupported(self):
+        out = B.fetch_page("https://example.com/x.json", check=OK,
+                           opener=_Opener(_Resp(b'{"a": 1}', ctype="application/json")))
+        self.assertEqual(out["text"], '{"a": 1}')
+        out = B.fetch_page("https://example.com/x.pdf", check=OK,
+                           opener=_Opener(_Resp(b"%PDF", ctype="application/pdf")))
+        self.assertEqual(out["error"], "unsupported_type:application/pdf")
+
+    def test_blocked_and_network_errors(self):
+        self.assertEqual(B.fetch_page("http://10.0.0.1/", check=lambda u: (False, "private_ip"))["error"],
+                         "blocked:private_ip")
+        out = B.fetch_page("https://example.com/", check=OK, opener=_Opener(exc=urllib.error.URLError("boom")))
+        self.assertEqual(out, {"ok": False, "error": "fetch:boom"})
+
+    def test_http_error_page_is_still_read(self):
+        exc = urllib.error.HTTPError("https://example.com/", 404, "nf", {"content-type": "text/html"},
+                                     io.BytesIO(b"<p>not here</p>"))
+        out = B.fetch_page("https://example.com/", check=OK, opener=_Opener(exc=exc))
+        self.assertEqual((out["ok"], out["status"], out["text"]), (True, 404, "not here"))
+
+    def test_redirect_to_private_is_blocked(self):
+        h = B._SafeRedirect(lambda u: (False, "private_ip") if "169.254" in u else (True, ""))
+        req = mock.Mock()
+        with self.assertRaises(urllib.error.URLError):
+            h.redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/")
+
+    def test_size_cap(self):
+        op = _Opener(_Resp(b"<p>" + b"a" * 5000 + b"</p>"))
+        out = B.fetch_page("https://example.com/", check=OK, opener=op, max_bytes=1000)
+        self.assertTrue(out["source_truncated"])
+        self.assertLessEqual(out["bytes"], 1000)
+
+
+class TestRender(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.py = self.tmp / "python"
+        self.py.write_text("")
+        self.env = {"FOURAI_BROWSER": "1", "FOURAI_BROWSER_PYTHON": str(self.py)}
+        mem = self.tmp / "meminfo"
+        mem.write_text("MemTotal: 960000 kB\nMemAvailable: 600000 kB\n")
+        p = mock.patch.dict(os.environ, {"FOURAI_MEMINFO": str(mem)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fake_run(self, payload, rc=0, stderr=""):
+        calls = []
+
+        def run(cmd, input=None, **kw):
+            calls.append((cmd, json.loads(input), kw))
+            return subprocess.CompletedProcess(cmd, rc, stdout="log line\n" + json.dumps(payload) + "\n", stderr=stderr)
+        return run, calls
+
+    def test_render_passes_clean_actions_and_tidies(self):
+        run, calls = self.fake_run({"ok": True, "text": "a  \n\n\n\nb", "title": "T", "links": []})
+        out = B.render_page("https://example.com/", [{"click": "#go"}, {"eval": "bad"}, {"wait": 99999}],
+                            check=OK, environ=self.env, run=run)
+        self.assertEqual((out["ok"], out["text"], out["via"]), (True, "a\n\nb", "chromium"))
+        cmd, job, kw = calls[0]
+        self.assertEqual(cmd[0], str(self.py))
+        self.assertTrue(cmd[-1].endswith("browser_render.py"))
+        self.assertEqual(job["actions"], [{"click": "#go"}, {"wait": 5000}])  # 모르는 동작은 버린다
+        self.assertEqual(kw["timeout"], B.RENDER_TIMEOUT_S)
+
+    def test_render_missing_low_memory_timeout_and_garbage(self):
+        self.assertEqual(B.render_page("https://e.com/", check=OK, environ={"FOURAI_BROWSER": "0"})["error"],
+                         "browser_missing")
+        low = self.tmp / "low"
+        low.write_text("MemAvailable: 100000 kB\n")
+        with mock.patch.dict(os.environ, {"FOURAI_MEMINFO": str(low)}):
+            self.assertEqual(B.render_page("https://e.com/", check=OK, environ=self.env)["error"], "low_memory:97MB")
+
+        def slow(*a, **k):
+            raise subprocess.TimeoutExpired("x", 1)
+        self.assertEqual(B.render_page("https://e.com/", check=OK, environ=self.env, run=slow)["error"],
+                         "render_timeout")
+        bad = lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Traceback\nboom")  # noqa: E731
+        self.assertEqual(B.render_page("https://e.com/", check=OK, environ=self.env, run=bad)["error"],
+                         "render_failed:1:boom")
+
+    def test_clean_actions_limits(self):
+        acts = [{"click": "a"}] * 20
+        self.assertEqual(len(B.clean_actions(acts)), B.MAX_ACTIONS)
+        self.assertEqual(B.clean_actions("nope"), [])
+        self.assertEqual(B.clean_actions([{"fill": ["#q", "x" * 5000]}])[0]["fill"][1], "x" * 2000)
+
+
+class TestRunBrowse(unittest.TestCase):
+    def test_auto_uses_fetch_when_page_has_text(self):
+        fetch = lambda url: {"ok": True, "text": "x" * 500, "via": "fetch"}  # noqa: E731
+        render = mock.Mock()
+        self.assertEqual(B.run_browse({"url": "https://e.com"}, fetch=fetch, render=render)["via"], "fetch")
+        render.assert_not_called()
+
+    def test_short_static_page_stays_on_fetch_but_app_shell_renders(self):
+        render = mock.Mock(return_value={"ok": True, "text": "app", "via": "chromium"})
+        out = B.run_browse({"url": "https://e.com"}, fetch=lambda u: {"ok": True, "text": "짧은 글", "via": "fetch"},
+                           render=render)
+        self.assertEqual(out["via"], "fetch")
+        render.assert_not_called()
+        shell = B.fetch_page("https://e.com/", check=OK, opener=_Opener(_Resp(b"<div id=root></div><script src=a.js></script>")))
+        self.assertTrue(shell["app_shell"])
+        self.assertTrue(B.needs_render(shell))
+
+    def test_auto_falls_to_chromium_for_js_pages(self):
+        fetch = lambda url: {"ok": True, "text": "Loading", "js_hint": True, "via": "fetch"}  # noqa: E731
+        render = lambda url, actions, environ=None: {"ok": True, "text": "real", "via": "chromium"}  # noqa: E731
+        self.assertEqual(B.run_browse({"url": "https://e.com"}, fetch=fetch, render=render)["text"], "real")
+
+    def test_auto_keeps_fetch_result_when_chromium_fails(self):
+        fetch = lambda url: {"ok": True, "text": "short", "app_shell": True, "via": "fetch"}  # noqa: E731
+        render = lambda url, actions, environ=None: {"ok": False, "error": "browser_missing"}  # noqa: E731
+        out = B.run_browse({"url": "https://e.com"}, fetch=fetch, render=render)
+        self.assertEqual(out["text"], "short")
+        self.assertIn("browser_missing", out["note"])
+
+    def test_actions_force_render_and_render_falls_back_without_actions(self):
+        render = mock.Mock(return_value={"ok": True, "via": "chromium"})
+        B.run_browse({"url": "https://e.com", "mode": "fetch", "actions": [{"click": "a"}]},
+                     fetch=mock.Mock(), render=render)
+        render.assert_called_once()
+        fetch = lambda url: {"ok": True, "text": "t", "via": "fetch"}  # noqa: E731
+        out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch,
+                           render=lambda u, a, environ=None: {"ok": False, "error": "browser_missing"})
+        self.assertEqual(out["via"], "fetch")
+
+
+if __name__ == "__main__":
+    unittest.main()

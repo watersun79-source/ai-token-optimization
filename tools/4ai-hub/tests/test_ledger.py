@@ -24,7 +24,19 @@ from adapters import base as adapter_base  # noqa: E402
 from four_ai_hub import ledger as L  # noqa: E402
 from four_ai_hub import memory, pipeline, schema, service  # noqa: E402
 from four_ai_hub import selfupdate as SU  # noqa: E402
-from helpers import make_store  # noqa: E402
+from helpers import NOW, make_store  # noqa: E402
+
+
+def _last_kst_2100() -> str:
+    """지금(NOW, 분 단위 내림)을 넘지 않는 가장 최근 21:00 KST — 하루 몫 계산이 21시 기준이라 시각은 고정, 날짜는 실행일에 맞춘다.
+
+    2026-12-08 21:00 KST: T0 를 2026-12-07T21:00 으로 박아 둔 탓에 제출이 허브 큐 유효시간(24시간)을 넘겨 빠지며
+    claude 차례 시험 2건이 저절로 깨졌다(main 포함). 날짜를 실행 시각에서 재면 늘 24시간 안이다.
+    """
+    t = NOW.replace(hour=21, minute=0, second=0, microsecond=0)
+    if t > NOW:
+        t -= timedelta(days=1)
+    return t.isoformat(timespec="seconds")
 
 DAY_429 = json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
                                 "message": "You exceeded your current quota. " + "x" * 300,
@@ -240,7 +252,7 @@ class TestWorkerUsesLedger(unittest.TestCase):
 
 @needs_res
 class TestPipelineSkipsOnQuota(unittest.TestCase):
-    T0 = "2026-12-07T21:00:00+09:00"
+    T0 = _last_kst_2100()  # 21:00 KST(날짜는 실행일 기준)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
