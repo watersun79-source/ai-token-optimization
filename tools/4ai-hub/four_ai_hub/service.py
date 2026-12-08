@@ -86,6 +86,10 @@ def hub_info(store: HubStore | None = None) -> dict | None:
 
 
 FIRE_STATS = "fire-stats.json"
+# claude 차례가 열렸는데 감시가 이만큼(회차 한 번) Fire 를 보내지 않으면 30분 시한을 기다리지 않고 넘긴다.
+# 2026-12-08 10:04~12:40 KST: 허브 장부는 '몫 안'(12/22 + 여유 3)이라 차례를 열었지만 감시는 자기 규칙으로
+# Fire 를 보내지 않아, claude 차례마다 30분을 서서 회차가 10~20분 → 50분 간격으로 늘었다.
+NO_FIRE_S = 9 * 60
 GEMINI_STATE = "gemini-worker-state.json"
 GEMINI_SILENT_S = 300  # 워커는 10초마다 심장 박동을 적는다 — 5분 넘게 없으면 죽은 것
 _CODE = re.compile(r"(http_\d{3}|[a-z][a-z_]{0,23})(:[a-z_]{1,23})?")
@@ -779,6 +783,13 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                 err = str(stalled.get("error") or "")
                 skip_now = (timeout_s > 0 and agent in P.SKIPPABLE
                             and (err in SKIP_NOW_ERRORS or err.startswith(BRIDGE_ERROR + ":")))
+                if (not skip_now and agent == "claude" and fires is not None and timeout_s > 0
+                        and stalled["status"] == "waiting" and agent in P.SKIPPABLE):
+                    base = p.get("claude_fire_base")
+                    if not isinstance(base, int) or base > fires:  # 처음 본 차례 · 자정(KST)에 다시 0 부터
+                        p["claude_fire_base"] = fires
+                    elif base == fires and P.overdue(p, now_dt, NO_FIRE_S):
+                        stalled, skip_now = {**stalled, "error": "no_fire"}, True
                 if skip_now or P.overdue(p, now_dt, timeout_s):
                     reason = (f"{stalled['error']};skip_now" if skip_now
                               else f"overdue>{int(timeout_s // 60)}m;{stalled['status']}")
