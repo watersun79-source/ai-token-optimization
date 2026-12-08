@@ -127,12 +127,14 @@ class TestSelfUpdate(unittest.TestCase):
         self.assertEqual(len(before["build"]), 12)
         self.assertFalse(before["in_sync"])
         self.assertIsNone(before["last_selfupdate"])
+        self.assertRegex(before["source_at"], r"^\d{4}-\d\d-\d\dT")  # 의사가 설치 대기를 이때부터 잰다
         out = SU.apply(self.src, self.dst, FILES, run=FakeRun(0, 0))
         self.assertEqual(out["action"], "updated")
         after = SU.build_info(self.dst, self.src)
         self.assertNotEqual(after["build"], before["build"])
         self.assertEqual(after["build"], after["source_build"])
         self.assertTrue(after["in_sync"])
+        self.assertNotIn("source_at", after)  # 맞을 때는 싣지 않는다(공개 상태 지문이 흔들리지 않게)
         self.assertEqual((after["last_selfupdate"]["action"], after["last_selfupdate"]["changed"]),
                          ("updated", 2))
 

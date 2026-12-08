@@ -15,7 +15,7 @@
 기록
   <허브 루트>/heal.jsonl(한 줄 한 사건, 상한) · heal-state.json(무늬별 시각 · 켜진 깃발).
   같은 무늬 · 같은 복구가 1시간 안에 또 나오면 새 줄 대신 횟수만 올린다(이력이 같은 일로 넘치지 않게).
-  공개 상태 hub.heal = {count_24h, recurring, flags, last[5]} — 사건이 있을 때만 바뀐다. /4ai/brief 의 auto_healed.
+  공개 상태 hub.heal = {count_24h, last_at(무늬별 마지막 시각), recurring, flags, last[5]} — 사건이 있을 때만 바뀐다. /4ai/brief 의 auto_healed.
   사건마다 피클 인수인계 큐(four_ai_hub.handoff)에도 한 줄.
 끄기: FOURAI_HEAL=0 (태깅 · 기록은 하고 복구만 하지 않는다).
 """
@@ -308,12 +308,17 @@ def public(root, now: float | None = None) -> dict | None:
         return None
     day = [r for r in rows if 0 <= t - (_ts(r.get("last") or r.get("at")) or 0) <= 86400]
     counts: dict = {}
+    last_at: dict = {}
     for r in day:
-        counts[r.get("code")] = counts.get(r.get("code"), 0) + int(r.get("n") or 1)
+        c = r.get("code")
+        counts[c] = counts.get(c, 0) + int(r.get("n") or 1)
+        seen = r.get("last") or r.get("at")
+        if seen and (c not in last_at or (_ts(seen) or 0) > (_ts(last_at[c]) or 0)):
+            last_at[c] = seen
     flags = {k: _iso(float(v["until"])) for k, v in sorted(st["flags"].items())
              if isinstance(v, dict) and float(v.get("until") or 0) > t}
     rec = sorted(c for c in st["seen"] if count(root, c, t) >= RECUR_N)
-    return {"count_24h": counts, "recurring": rec, "flags": flags,
+    return {"count_24h": counts, "last_at": last_at, "recurring": rec, "flags": flags,
             "last": [{"at": r.get("at"), "code": r.get("code"), "action": r.get("action"), "ok": r.get("ok"),
                       "n": r.get("n", 1)} for r in rows[-5:]][::-1]}
 

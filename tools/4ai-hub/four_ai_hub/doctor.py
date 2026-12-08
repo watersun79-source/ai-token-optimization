@@ -32,6 +32,8 @@
                     → 1호기 claude_fire_watcher 가 죽었거나 막혔다(2026-12-08 10:04~16:40 KST 6시간 반 무발사)
   heal_recurring    자가 치유(four_ai_hub.heal)가 같은 무늬를 24시간에 3번 넘게 고쳤다 — 1차 복구로는 근본 원인이
                     안 풀린다(공개 상태 hub.heal.count_24h) → 사람 · 피클이 원인 확인
+                    마지막 치유가 3시간 넘었으면(hub.heal.last_at) 가라앉은 것으로 보고 빼고, steal_throttle 처럼
+                    고칠 것이 없는 환경 탓만 남으면 info 로 낮춘다(경고가 피클 한도를 쓰게 하지 않게)
 
 자가 치유 · 인수인계(2026-12-08)
   진단마다 1차 복구를 먼저 한다(four_ai_hub.heal.from_findings): kv_quota → 게시 줄이기, state_stale(1호기) →
@@ -143,6 +145,8 @@ KV_ERROR_RECENT_S = 3600
 FIRE_SILENT_N = 3
 FIRE_SILENT_WINDOW_S = 3 * 3600
 HEAL_RECUR_24H = 3
+HEAL_ACTIVE_S = 3 * 3600          # 마지막 치유가 이보다 오래면 '가라앉음' — 고친 뒤 24시간 내내 경고를 쥐지 않는다
+HEAL_ENV_CODES = ("steal_throttle",)  # 사람이 고칠 것이 없는 환경 탓(하이퍼바이저 steal) — 되풀이도 정보로만
 
 
 def no_fire_streak(root, now: float) -> int:
@@ -229,7 +233,8 @@ def diagnose(*, state, status, now: float, local: dict | None = None,
         if last.get("action") in ("rejected", "rolled_back"):
             out.append(_f("deploy_stuck", "warn", "hub", f"selfupdate={last.get('action')}"))
         elif hub.get("in_sync") is False:
-            since = _age(last.get("at"), now)
+            # 새 코드가 들어온 때(source_at)부터 잰다. 마지막 설치 시각으로 재면 조용한 2시간 뒤 첫 병합마다 오경보였다.
+            since = _age(hub.get("source_at"), now) if hub.get("source_at") else _age(last.get("at"), now)
             if since is None or since > LAG_S:
                 out.append(_f("deploy_stuck", "warn", "hub",
                               f"in_sync=false;last={last.get('action')};age_s={int(since or 0)}"))
@@ -246,10 +251,19 @@ def diagnose(*, state, status, now: float, local: dict | None = None,
         lease = hub.get("lease") or {}
         if lease.get("holder") == "h2":
             out.append(_f("failover_active", "warn", "h2", f"mode={lease.get('mode')}"))
-        healed = (hub.get("heal") or {}).get("count_24h") or {}
-        many = sorted(f"{c}={n}" for c, n in healed.items() if isinstance(n, int) and n >= HEAL_RECUR_24H)
+        heal = hub.get("heal") or {}
+        healed = heal.get("count_24h") or {}
+        last_at = heal.get("last_at")
+
+        def active(code) -> bool:
+            if not isinstance(last_at, dict):  # 옛 호기(last_at 없음)는 예전처럼
+                return True
+            age = _age(last_at.get(code), now)
+            return age is not None and age <= HEAL_ACTIVE_S
+        many = sorted(c for c, n in healed.items() if isinstance(n, int) and n >= HEAL_RECUR_24H and active(c))
         if many:
-            out.append(_f("heal_recurring", "warn", "hub", ",".join(many)[:80]))
+            sev = "info" if all(c in HEAL_ENV_CODES for c in many) else "warn"
+            out.append(_f("heal_recurring", sev, "hub", ",".join(f"{c}={healed[c]}" for c in many)[:80]))
     if local:
         node = local.get("node") or "?"
         if local.get("behind_s", 0) > LAG_S:
