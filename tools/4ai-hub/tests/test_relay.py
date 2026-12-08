@@ -303,9 +303,15 @@ class TestSelftest(Base):
         self.assertEqual(self.run_once(T + 3600), {"action": "none"})
         self.assertEqual(self.run_once(T + R.SELFTEST_RENDER_EVERY_S + 1), {"render": "ok"})
 
-    def test_slow_mode_defers_and_failures_are_recorded(self):
-        self.assertEqual(self.run_once(T, slow=True), {"render": "deferred_slow", "kaggle": "deferred_slow"})
-        self.assertIsNone(R.selftest_public(self.root))  # 미룬 것은 기록하지 않는다 — 느림이 풀리면 바로 한다
+    def test_slow_mode_stretches_render_to_daily_but_kaggle_still_runs(self):
+        # 처음(기록 없음)은 느림 모드여도 한다 — 게시하는 1호기가 늘 느려도 결과가 보이게
+        self.assertEqual(self.run_once(T, slow=True), {"render": "ok", "kaggle": "started"})
+        done = lambda root, a, environ=None: {"ok": True, "status": "complete", "output_tail": "42"}  # noqa: E731
+        self.assertEqual(self.run_once(T + 1800, slow=True, kstatus=done), {"kaggle": "ok"})
+        self.assertEqual(self.run_once(T + R.SELFTEST_RENDER_EVERY_S + 1, slow=True), {"render": "deferred_slow"})
+        self.assertEqual(self.run_once(T + R.SELFTEST_RENDER_SLOW_EVERY_S + 1, slow=True)["render"], "ok")
+
+    def test_failures_are_recorded(self):
         bad = lambda a, environ=None: {"ok": False, "error": "chromium:Page.goto: Timeout 15000ms exceeded."}  # noqa: E731
         fail = lambda root, a, environ=None: {"ok": False, "error": "kaggle_not_configured"}  # noqa: E731
         self.assertEqual(self.run_once(T, browse=bad, krun=fail), {"render": "fail", "kaggle": "fail"})
