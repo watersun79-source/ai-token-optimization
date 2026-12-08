@@ -30,6 +30,13 @@
   kv_write_failing  최근 1시간 안에 한도가 아닌 KV 쓰기 오류 → 경고
   fire_watcher_silent 최근 3시간 안에 끝난 파이프라인에서 claude 차례가 Fire 없이(no_fire) 3번 넘게 연달아 넘어갔다
                     → 1호기 claude_fire_watcher 가 죽었거나 막혔다(2026-12-08 10:04~16:40 KST 6시간 반 무발사)
+  heal_recurring    자가 치유(four_ai_hub.heal)가 같은 무늬를 24시간에 3번 넘게 고쳤다 — 1차 복구로는 근본 원인이
+                    안 풀린다(공개 상태 hub.heal.count_24h) → 사람 · 피클이 원인 확인
+
+자가 치유 · 인수인계(2026-12-08)
+  진단마다 1차 복구를 먼저 한다(four_ai_hub.heal.from_findings): kv_quota → 게시 줄이기, state_stale(1호기) →
+  그 자리에서 강제 게시. 경고 · 위급 코드가 새로 생기거나 사라지면 피클 인수인계 큐(four_ai_hub.handoff)에 한 줄,
+  하루 요약도 한 줄 — 피클이 쉬는 동안 본 일을 다음 세션에 /4ai/brief 한 번으로 받는다.
 
 알림
   SLACK_WEBHOOK_URL(키 파일, https://hooks.slack.com/ 만) 이 있으면 경고 · 위급 목록이 바뀔 때 한 번,
@@ -82,6 +89,7 @@ FIX = {
     "fire_watcher_silent": "1호기(피클 · SSH 읽기): pgrep -af claude_fire_watcher; tail -40 ~/claude_fire_watcher.log — 죽었으면 다시 띄우고, HTTP 4xx 면 예약 작업 API 토큰 확인",
     "kv_quota": "Cloudflare KV 무료 쓰기(1,000/일) 소진 — 09:00 KST 에 풀린다. 잦은 쓰기(호기 push 주기 · 회차 게시) 줄이기",
     "kv_write_failing": "Worker 의 KV 쓰기 오류 — /health 의 kv_last_error 확인, 이어지면 Cloudflare 상태 확인",
+    "heal_recurring": "hub.heal.last 의 무늬별 원인 확인 — 1차 복구(재시작 · 게시 줄이기 · 중계 쉬기)가 되풀이된다",
     "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
 }
 
@@ -134,6 +142,7 @@ def _bridge_gap(state, llm, now: float) -> str:
 KV_ERROR_RECENT_S = 3600
 FIRE_SILENT_N = 3
 FIRE_SILENT_WINDOW_S = 3 * 3600
+HEAL_RECUR_24H = 3
 
 
 def no_fire_streak(root, now: float) -> int:
@@ -237,6 +246,10 @@ def diagnose(*, state, status, now: float, local: dict | None = None,
         lease = hub.get("lease") or {}
         if lease.get("holder") == "h2":
             out.append(_f("failover_active", "warn", "h2", f"mode={lease.get('mode')}"))
+        healed = (hub.get("heal") or {}).get("count_24h") or {}
+        many = sorted(f"{c}={n}" for c, n in healed.items() if isinstance(n, int) and n >= HEAL_RECUR_24H)
+        if many:
+            out.append(_f("heal_recurring", "warn", "hub", ",".join(many)[:80]))
     if local:
         node = local.get("node") or "?"
         if local.get("behind_s", 0) > LAG_S:
@@ -353,8 +366,11 @@ def read_mark(root) -> dict:
 
 def run(store, *, node: str, state, status, keys_path=None, now=None, force=False,
         opener=None, git=None, turn_timeout_s: float = 1800.0, llm: dict | None = None,
-        kv: dict | None = None) -> dict:
-    """한 번 살핀다(30분에 한 번). 돌려주는 값은 크론 출력용 짧은 요약."""
+        kv: dict | None = None, publish=None) -> dict:
+    """한 번 살핀다(30분에 한 번). 돌려주는 값은 크론 출력용 짧은 요약.
+
+    publish: 1호기 회차가 넘기는 강제 게시(lambda: bridge.publish(force=True)) — state_stale 1차 복구용.
+    """
     t = time.time() if now is None else float(now)
     if not enabled():
         return {"action": "disabled"}
@@ -368,6 +384,8 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
         local = {"node": node}
     findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm, kv=kv,
                          no_fire=_safe_streak(store.root, t))
+    healed = _heal(store.root, findings, node, publish, t)
+    _handoff(store.root, findings, mark, node, t)
     h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
     h1_silent = not h1 or float(h1.get("age_s") or 0) > NODE_SILENT_S
     holder = (((state or {}).get("hub") or {}).get("lease") or {}).get("holder")
@@ -391,7 +409,40 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
     out = {"action": "checked", "level": new["level"], "codes": new["key"], "posted": posted, "why": why or None}
     if daily:
         out["daily"] = daily
+    if healed:
+        out["healed"] = [f"{h.get('code')}:{h.get('action')}" for h in healed]
     return out
+
+
+def _heal(root, findings, node, publish, t: float) -> list[dict]:
+    try:
+        from . import heal as H
+        return H.from_findings(root, findings, node, publish=publish, now=t)
+    except Exception:  # noqa: BLE001 - 치유가 의사를 막지 않는다
+        return []
+
+
+def _handoff(root, findings, mark: dict, node: str, t: float) -> None:
+    """경고 · 위급 코드가 새로 생기거나 사라지면 피클 인수인계 큐에 한 줄(수준 · 코드 · 대상 · 숫자만)."""
+    try:
+        from . import handoff as HO
+        prev = {}
+        for c in mark.get("codes") or []:
+            lv, _, rest = str(c).partition(":")
+            if lv in ("warn", "critical"):
+                prev[rest] = lv
+        now_ = {f"{f['code']}:{f['target']}": f for f in findings if f["level"] in ("warn", "critical")}
+        for k, f in now_.items():
+            if k not in prev:
+                HO.push(root, "doctor", f"doctor:{k}", f"[{node}] {f['level']} {f['code']}·{f['target']} {f.get('detail', '')}",
+                        level=f["level"], node=node, now=t)
+        for k in prev:
+            if k not in now_:
+                code, _, target = k.partition(":")
+                HO.push(root, "doctor", f"doctor:{k}:clear", f"[{node}] cleared {code}·{target}", level="info",
+                        node=node, now=t)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _safe_streak(root, t: float) -> int:
@@ -428,6 +479,14 @@ def _daily(store, node, t, seen_prev, speaker, keys_path, opener):
         if seen_prev.get("day") == d["day"] and seen_prev.get("codes"):
             d["doctor"] = list(seen_prev["codes"])
         DG.write(store.root, d)
+        try:
+            from . import handoff as HO
+            HO.push(store.root, "daily", f"daily:{d['day']}",
+                    f"[{node}] {d['day']} pipelines {d.get('pipelines', 0)} · rounds {d.get('rounds', 0)} · "
+                    f"reward {d.get('reward_avg')} · doctor {','.join((d.get('doctor') or [])[:3]) or '-'}",
+                    node=node, now=t)
+        except Exception:  # noqa: BLE001
+            pass
         url = slack_url(keys_path) if speaker else ""
         if url:
             post_slack(url, DG.text(d, node), opener=opener)

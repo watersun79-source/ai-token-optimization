@@ -30,7 +30,7 @@ DAILY = "daily.json"
 PIPELINES = "pipelines.jsonl"
 FIRE_STATS = "fire-stats.json"
 HOURLY_AGENTS = ("chatgpt", "claude")
-_KINDS = ("quota_paced", "quota_exhausted", "daily_cap", "overdue", "bridge_error", "no_fire")
+_KINDS = ("quota_paced", "quota_exhausted", "daily_cap", "overdue", "bridge_error", "no_fire", "backoff")
 
 
 def _kst(iso) -> datetime | None:

@@ -22,6 +22,7 @@ from . import memory
 from . import pipeline as P
 from . import reward as R
 from . import selfupdate as SU
+from . import heal as H
 from .schema import AGENTS, KST, now_iso, parse_iso, scrub, sha256_hex, validate_submission
 from .store import HubStore
 
@@ -80,6 +81,20 @@ def hub_info(store: HubStore | None = None) -> dict | None:
         day = DG.read(store.root)
         if day.get("day"):
             info["daily"] = day  # 어제 하루 요약(KST) — 하루에 한 번만 바뀐다. 피클은 이것만 읽으면 된다
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import heal as H
+        healed = H.public(store.root)
+        if healed:
+            info["heal"] = healed  # 자가 치유 이력(/4ai/brief 의 auto_healed) — 사건이 있을 때만 바뀐다
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import handoff as HO
+        inbox = HO.public(store.root)
+        if inbox:
+            info["pickle_inbox"] = inbox  # 피클 인수인계 큐(/4ai/brief 의 pickle_inbox) — 쌓이거나 받을 때만 바뀐다
     except Exception:  # noqa: BLE001
         pass
     return info
@@ -195,7 +210,7 @@ DEFAULT_TURN_TIMEOUT_MIN = 30.0
 # quota_exhausted: 한도 장부(four_ai_hub/ledger.py)가 그 차례의 무료 모델이 모두 오래(L.SKIP_AFTER_S 이상)
 # 쉬어야 한다고 적었다(제공자 429 · 브리지 daily_cap). 부르지도 기다리지도 않고 바로 넘긴다.
 # quota_paced: 브리지 하루 상한(30)을 하루에 고르게 쓴다(L.paced) — 몫을 넘으면 부르지 않고 바로 넘긴다.
-SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced")
+SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced", "backoff")  # backoff: 자가 치유가 중계를 쉬게 했다
 BRIDGE_ERROR = "bridge_error"  # 브리지가 몫을 센 실패 — 바로 건너뛴다(이유에 오류 종류를 남긴다)
 
 
@@ -745,6 +760,9 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
             if res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
                 # 장부가 '오늘(이 창)은 안 풀린다'고 한다 — 부르지 않는다(토큰 · 요청 0).
                 proposal, mode = {"agent": agent, "mode": "live", "error": "quota_exhausted"}, "live"
+            elif agent == "chatgpt" and H.backing_off(store.root, t_now):
+                # 자가 치유(four_ai_hub.heal): 중계가 방금 시간 초과 · 502/504 로 넘어졌다 — 쉬는 동안 부르지 않는다.
+                proposal, mode = {"agent": agent, "mode": "live", "error": "backoff"}, "live"
             elif (agent in L.PACED_AGENTS and res and L.pace_on(agent=agent)
                   and ledger.paced(res[0], now=t_now)):
                 # 오늘 몫을 이미 썼다 — 남은 상한은 밤 회차를 위해 아껴 둔다. claude 는 차례가 열리지 않으니
@@ -769,6 +787,14 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                         proposal = {**proposal, "error": f"{BRIDGE_ERROR}:{err}"[:60]}
                     if worker:
                         ledger.sync(res[0], worker[0], worker[1], now=t_now)
+                if agent == "chatgpt":
+                    raw_err = (proposal.get("error") if isinstance(proposal, dict) else None) or (
+                        mode[len("error:"):] if str(mode).startswith("error:") else None)
+                    if raw_err and H.is_transient(raw_err):
+                        # 일시 장애 — 다음 회차들이 같은 중계를 바로 다시 부르지 않게 쉬게 하고, 이 차례는 넘긴다.
+                        H.on_bridge_timeout(store.root, str(raw_err), now=t_now)
+                        if not (isinstance(proposal, dict) and proposal.get("error")):
+                            proposal, mode = {"agent": agent, "mode": "live", "error": "backoff"}, "live"
             stalled = None
             if not proposal:
                 stalled = {"agent": agent, "status": "waiting", "mode": mode}

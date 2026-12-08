@@ -47,7 +47,7 @@ DEPLOY_FILES = [
     "four_ai_hub/memory.py", "four_ai_hub/pipeline.py", "four_ai_hub/selfupdate.py",
     # 한도 장부 연결 — 저장소 tools/resilience 를 읽는다(없으면 예전처럼 돈다).
     "four_ai_hub/ledger.py", "four_ai_hub/lease.py", "four_ai_hub/doctor.py", "four_ai_hub/digest.py",
-    "four_ai_hub/gemini_watch.py",
+    "four_ai_hub/gemini_watch.py", "four_ai_hub/heal.py", "four_ai_hub/handoff.py",
     "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
     "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
     "adapters/relay_adapter.py",
@@ -59,6 +59,7 @@ DEPLOY_FILES = [
     "tests/test_guide.py", "tests/test_bridge.py", "tests/test_pipeline.py", "tests/test_e2e_bridge.py",
     "tests/test_realtime.py", "tests/test_selfupdate.py",
     "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py", "tests/test_lease.py", "tests/test_doctor.py", "tests/test_digest.py", "tests/test_slot_health.py", "tests/test_gemini_watch.py",
+    "tests/test_heal.py", "tests/test_handoff.py",
 ]
 
 STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게
