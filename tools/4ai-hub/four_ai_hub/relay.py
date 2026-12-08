@@ -63,6 +63,7 @@ INSTALL_COOLDOWN_S = 24 * 3600
 INSTALL_MIN_DISK_MB = 1200
 BACKOFF_MIN_S, BACKOFF_MAX_S = 5, 300
 BACKOFF_HARD_S = 900   # 401 · 403 · 404 — 토큰이 틀렸거나 Worker 가 아직 중계를 배포하지 않았다
+NAP_S = 30             # 긴 쉼도 이 조각마다 심장박동을 남긴다(HUNG_S 보다 한참 짧게)
 LOG_CAP = 2000
 _OFF = ("0", "false", "no", "off")
 
@@ -296,6 +297,29 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
     backoff = BACKOFF_MIN_S
     loops = 0
     pending_code, pending_since, last_reload_check = None, 0.0, 0.0
+
+    def reload() -> None:
+        execv(sys.executable, [sys.executable, "-B", str(here / "relay_worker.py"), "--node", node])
+
+    def nap(total: float) -> bool:
+        """쉼을 NAP_S 조각으로 나눠 심장박동을 남긴다 — 지키미가 'hung' 으로 오해해 되살리지 않게.
+        쉬는 사이 코드가 바뀌어 가라앉으면 새 코드로 다시 뜬다(True)."""
+        left = float(total)
+        while left > 0:
+            step = min(NAP_S, left)
+            sleep(step)
+            left -= step
+            t = clock()
+            state["last_heartbeat"] = _now_iso(t)
+            _write(root / STATE, state)
+            cur = code_fingerprint(here)
+            if cur != boot and code_settled_for(here, t) >= RELOAD_SETTLE_S \
+                    and not lock_held(here / ".selfupdate" / "lock"):
+                log(root, {"event": "reload", "from": boot, "to": cur})
+                reload()
+                return True
+        return False
+
     while max_loops is None or loops < max_loops:
         loops += 1
         try:
@@ -307,13 +331,15 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
             state.update({"connected": False, "last_error": str(exc)[:80], "last_heartbeat": _now_iso(clock())})
             _write(root / STATE, state)
             log(root, {"event": "connect_failed", "error": str(exc)[:80], "wait_s": wait})
-            sleep(wait)
+            if nap(wait):
+                return 0
             continue
         except OSError as exc:
             state.update({"connected": False, "last_error": type(exc).__name__, "last_heartbeat": _now_iso(clock())})
             _write(root / STATE, state)
             log(root, {"event": "connect_failed", "error": type(exc).__name__, "wait_s": backoff})
-            sleep(backoff)
+            if nap(backoff):
+                return 0
             backoff = min(BACKOFF_MAX_S, backoff * 2)
             continue
         backoff = BACKOFF_MIN_S
@@ -348,7 +374,7 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
                     elif t - pending_since >= RELOAD_SETTLE_S and not lock_held(here / ".selfupdate" / "lock"):
                         log(root, {"event": "reload", "from": boot, "to": cur})
                         ws.close(1012, "reload")
-                        execv(sys.executable, [sys.executable, "-B", str(here / "relay_worker.py"), "--node", node])
+                        reload()
                         return 0
         except WSError as exc:
             log(root, {"event": "disconnected", "why": str(exc)[:80]})
@@ -358,7 +384,8 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
                 ws.close()
             except WSError:
                 pass
-            sleep(backoff)
+            if nap(backoff):
+                return 0
     return 0
 
 

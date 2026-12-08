@@ -142,10 +142,47 @@ class TestServe(Base):
         def connect(url, headers=None, timeout=None):
             raise WSError("handshake: http 404", status=404)
         R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, sleep=waits.append, max_loops=2)
-        self.assertEqual(waits, [R.BACKOFF_HARD_S, R.BACKOFF_HARD_S])
+        self.assertEqual(sum(waits), 2 * R.BACKOFF_HARD_S)
+        self.assertLessEqual(max(waits), R.NAP_S)
         st = json.loads((self.root / R.STATE).read_text())
         self.assertFalse(st["connected"])
         self.assertIn("404", st["last_error"])
+
+    def test_long_backoff_keeps_heartbeat_so_watch_does_not_restart(self):
+        clock = [T]
+        verdicts = []
+        (self.root / R.LOCK).write_text(str(os.getpid()))
+
+        def connect(url, headers=None, timeout=None):
+            raise WSError("handshake: http 404", status=404)
+
+        def sleep(s):
+            clock[0] += s
+            with mock.patch.object(R, "lock_held", return_value=True):
+                verdicts.append(R.check(self.root, self.code, now=clock[0], environ={"FOURAI_RELAY": "1"},
+                                        keys=KEYS)["verdict"])
+        R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, clock=lambda: clock[0], sleep=sleep,
+                max_loops=1)
+        self.assertEqual(clock[0] - T, R.BACKOFF_HARD_S)
+        self.assertEqual(set(verdicts), {"ok"})   # 900초 쉬는 내내 'hung' 이 한 번도 없다
+
+    def test_reloads_during_backoff_when_code_changes(self):
+        calls = []
+
+        def connect(url, headers=None, timeout=None):
+            raise WSError("handshake: http 404", status=404)
+
+        def sleep(s):
+            if not calls:
+                (self.code / "four_ai_hub" / "x.py").write_text("x = 3\n")
+                old = time.time() - 2 * R.RELOAD_SETTLE_S
+                for f in (self.code / "four_ai_hub" / "x.py", self.code / "relay_worker.py"):
+                    os.utime(f, (old, old))
+        out = R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, sleep=sleep, max_loops=3,
+                      execv=lambda *a: calls.append(a))
+        self.assertEqual(out, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('"event": "reload"', (self.root / R.LOG).read_text())
 
     def test_network_errors_back_off_exponentially(self):
         waits = []
@@ -153,7 +190,8 @@ class TestServe(Base):
         def connect(url, headers=None, timeout=None):
             raise ConnectionRefusedError()
         R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, sleep=waits.append, max_loops=4)
-        self.assertEqual(waits, [5, 10, 20, 40])
+        self.assertEqual(sum(waits), 5 + 10 + 20 + 40)
+        self.assertLessEqual(max(waits), R.NAP_S)
 
     def test_connect_hello_job_and_reconnect(self):
         seen = {}
