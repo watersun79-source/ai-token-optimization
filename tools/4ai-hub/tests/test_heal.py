@@ -295,6 +295,33 @@ class TestDoctorIntegration(Base):
         self.assertEqual(found[0]["detail"], "worker_dead=3")
         self.assertIn("heal_recurring", D.FIX)
 
+    def test_settled_heal_stops_warning_and_steal_is_info(self):
+        now = time.time()
+
+        def iso(ago):
+            return H._iso(now - ago)
+
+        def found(heal):
+            return [(f["level"], f["detail"]) for f in D.diagnose(state={"hub": {"heal": heal}}, status=None, now=now)
+                    if f["code"] == "heal_recurring"]
+        # 고친 뒤 4시간째 조용하다 — 24시간 수는 크지만 더는 경고가 아니다
+        self.assertEqual(found({"count_24h": {"worker_hung": 23}, "last_at": {"worker_hung": iso(4 * 3600)}}), [])
+        self.assertEqual(found({"count_24h": {"worker_hung": 23}, "last_at": {"worker_hung": iso(600)}}),
+                         [("warn", "worker_hung=23")])
+        # 하이퍼바이저 steal 만 되풀이 — 사람이 고칠 것이 없으니 info
+        self.assertEqual(found({"count_24h": {"steal_throttle": 3}, "last_at": {"steal_throttle": iso(600)}}),
+                         [("info", "steal_throttle=3")])
+        self.assertEqual(found({"count_24h": {"steal_throttle": 3, "worker_dead": 3},
+                                "last_at": {"steal_throttle": iso(60), "worker_dead": iso(60)}}),
+                         [("warn", "steal_throttle=3,worker_dead=3")])
+
+    def test_public_carries_last_at_per_code(self):
+        H.record(self.root, "worker_hung", "restart_worker", True, now=T)
+        H.record(self.root, "worker_hung", "restart_worker", True, now=T + 7200)
+        pub = H.public(self.root, now=T + 7300)
+        self.assertEqual(pub["count_24h"], {"worker_hung": 2})
+        self.assertEqual(pub["last_at"], {"worker_hung": H._iso(T + 7200)})
+
 
 class TestHubInfoAndDeploy(Base):
     def test_hub_info_carries_heal_and_inbox(self):

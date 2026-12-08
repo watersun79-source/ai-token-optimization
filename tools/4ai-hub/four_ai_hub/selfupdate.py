@@ -376,12 +376,26 @@ def build_info(target: Path, source: Path | None = None) -> dict:
     src = Path(source) if source else source_dir(target)
     build = build_id(target)
     source_build = build_id(src) if src.is_dir() else None
-    return {
+    in_sync = (build == source_build) if (build and source_build) else None
+    info = {
         "build": build,
         "source_build": source_build,
-        "in_sync": (build == source_build) if (build and source_build) else None,
+        "in_sync": in_sync,
         "last_selfupdate": last_event(target),
     }
+    if in_sync is False:  # 저장소 사본이 언제 바뀌었나 — 의사가 '설치 대기'를 마지막 설치가 아니라 이때부터 잰다
+        info["source_at"] = source_changed_at(src)
+    return info
+
+
+def source_changed_at(src: Path) -> str | None:
+    newest = 0.0
+    for rel in DEPLOY_FILES:
+        try:
+            newest = max(newest, (Path(src) / rel).stat().st_mtime)
+        except OSError:
+            continue
+    return datetime.fromtimestamp(newest, timezone.utc).isoformat(timespec="seconds") if newest else None
 
 
 _OFF = ("0", "off", "no", "false")

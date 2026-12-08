@@ -72,6 +72,13 @@ class TestDiagnose(unittest.TestCase):
         self.assertEqual(codes(D.diagnose(state=st, status=healthy_status(), now=T0)),
                          ["warn:deploy_stuck:hub"])
 
+    def test_deploy_wait_counts_from_new_code_not_last_install(self):
+        st = healthy_state()  # 조용한 7시간 뒤 첫 병합: 마지막 설치는 오래됐지만 새 코드는 방금 들어왔다
+        st["hub"].update(in_sync=False, source_at=iso(300), last_selfupdate={"at": iso(7 * 3600), "action": "updated"})
+        self.assertEqual(D.diagnose(state=st, status=healthy_status(), now=T0), [])
+        st["hub"]["source_at"] = iso(3 * 3600)
+        self.assertEqual(codes(D.diagnose(state=st, status=healthy_status(), now=T0)), ["warn:deploy_stuck:hub"])
+
     def test_render_sleeping_between_pings_is_normal(self):
         ss = healthy_status()
         ss["render"] = {"url": "https://view.example", "last_ok_age_s": 1295}  # 30분 간격 · 15분 잠
