@@ -12,6 +12,8 @@
   python3 ~/4ai-hub/4ai.py pull | push | bridge-health
   python3 ~/4ai-hub/4ai.py export [--json]
   python3 ~/4ai-hub/4ai.py verify
+  python3 ~/4ai-hub/4ai.py inbox [--ack SEQ] [--json]   # 피클 인수인계 큐(four_ai_hub.handoff)
+  python3 ~/4ai-hub/4ai.py heal                         # 자가 치유 이력 · 켜진 깃발(four_ai_hub.heal)
   python3 ~/4ai-hub/4ai.py selfupdate [--dry-run] [--source DIR] [--target DIR] [--restart-serve]   # 저장소 사본 → 시험 통과 시 교체
 
 경계: 전화·문자·메일·결제·광고 동의 없음. 공개 게시 없음. 개인정보는 넣지 않고, 들어오면 지운다.
@@ -137,6 +139,18 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _selfupdate(store) -> dict:
+    """자가 치유의 느림 모드(steal 스로틀, four_ai_hub.heal)면 자동 배포 시험을 미룬다 — 스로틀 중 시험은
+    시한에 걸려 거절되고 deploy_stuck 만 남긴다. 아니면 _auto_selfupdate."""
+    try:
+        from four_ai_hub import heal as H
+        if H.defer_selfupdate(store.root):
+            return {"action": "deferred_slow"}
+    except Exception:  # noqa: BLE001
+        pass
+    return _auto_selfupdate()
+
+
 def _auto_selfupdate() -> dict:
     """10분 크론(round · mirror)마다 — 설치본이 저장소 사본과 다르면 selfupdate 를 백그라운드로 띄운다.
 
@@ -174,6 +188,9 @@ def cmd_round(args) -> int:
     root = root_dir(args)
     store = HubStore(root)
     bridge = B.Bridge(store)
+    node = "h2" if getattr(args, "standby", False) else "h1"
+    os.environ.setdefault("FOURAI_NODE", node)
+    ticks0 = _cpu_ticks()
     pulled = None
     lease = None
     standby_lock = None
@@ -186,15 +203,16 @@ def cmd_round(args) -> int:
     elif args.bridge and args.quiet and getattr(args, "pipeline", False):
         lease = _lease_primary(store)
         if not lease.get("run"):
-            auto = _auto_selfupdate()
+            auto = _selfupdate(store)
             print(json.dumps({"standby": True, "lease": lease.get("why"),
                               "selfupdate": auto.get("action")}, ensure_ascii=False))
             return 0
     watch = {}
     if args.bridge and args.quiet and getattr(args, "pipeline", False) and not getattr(args, "standby", False):
-        watch = _gemini_watch(store)
+        watch = _gemini_watch(store, node)
     if args.bridge and bridge.configured():
         pulled = bridge.pull()
+        _pickle_ack(store, bridge.last_health, node)
     bridge_ok = (True if (pulled or {}).get("ok") else
                  (None if not args.bridge else False))
     runner = service.run_pipeline if getattr(args, "pipeline", False) else service.run_round
@@ -203,11 +221,12 @@ def cmd_round(args) -> int:
     pushed = None
     if args.bridge and bridge.configured():
         pushed = bridge.publish(result.get("state"))
-    auto = _auto_selfupdate()
+    _steal(store, ticks0, node)
+    auto = _selfupdate(store)
     doc = {}
     if args.bridge and args.quiet and getattr(args, "pipeline", False):
-        doc = _doctor(store, bridge, "h2" if getattr(args, "standby", False) else "h1",
-                      state=result.get("state"))
+        publish = (lambda: bridge.publish(force=True)) if bridge.configured() else None
+        doc = _doctor(store, bridge, node, state=result.get("state"), publish=publish)
     if args.quiet:
         rec = result.get("record") or {}
         pl = result.get("pipeline") or {}
@@ -223,6 +242,7 @@ def cmd_round(args) -> int:
                           "lease": (lease or {}).get("why"),
                           "doctor": doc.get("level") or doc.get("action"),
                           "gemini_watch": watch.get("action"),
+                          "healed": doc.get("healed"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
@@ -363,24 +383,68 @@ def _get_state(br):
         return None
 
 
-def _get_llm(br):
-    """브리지 Worker 의 오늘 LLM 수(/4ai/health 공개 · KV 읽기 1건) — 허브 장부와 대조한다."""
+def _get_health(br):
+    """브리지 Worker 의 /4ai/health(공개 · KV 읽기 몇 건) — 오늘 LLM 수(llm) · 피클 받기(pickle_ack)."""
     if not br.url:
         return None
     try:
         out = _get_public(f"{br.url}/4ai/health")
-        return out.get("llm") if isinstance(out, dict) and isinstance(out.get("llm"), dict) else None
+        return out if isinstance(out, dict) else None
     except Exception:  # noqa: BLE001
         return None
 
 
-def _gemini_watch(store) -> dict:
-    """1호기 회차마다 상주 gemini_worker 를 본다 — 죽었거나 · 멈췄거나 · 옛 코드면 다시 띄운다(four_ai_hub.gemini_watch)."""
+def _get_llm(br, health=None):
+    """브리지 Worker 의 오늘 LLM 수 — 허브 장부와 대조한다."""
+    out = health if health is not None else _get_health(br)
+    return out.get("llm") if isinstance(out, dict) and isinstance(out.get("llm"), dict) else None
+
+
+def _pickle_ack(store, health, node: str):
+    """피클이 MCP ack_pickle_inbox 로 받았다고 한 순번(/4ai/health pickle_ack[node])까지 인수인계 큐에서 지운다."""
+    try:
+        from four_ai_hub import handoff as HO
+        seq = ((health or {}).get("pickle_ack") or {}).get(node)
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0:
+            return HO.ack(store.root, seq)
+    except Exception:  # noqa: BLE001 - 받기 실패는 다음 회차가 다시 한다
+        pass
+    return None
+
+
+def _cpu_ticks():
+    try:
+        from four_ai_hub import heal as H
+        return H.cpu_ticks()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _steal(store, ticks0, node: str):
+    """회차 동안 하이퍼바이저가 가져간 CPU 몫(steal)이 크면 느림 모드(four_ai_hub.heal.on_steal)."""
+    try:
+        from four_ai_hub import heal as H
+        return H.on_steal(store.root, ticks0, H.cpu_ticks(), node=node)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _gemini_watch(store, node: str = "h1") -> dict:
+    """1호기 회차마다 상주 gemini_worker 를 본다 — 죽었거나 · 멈췄거나 · 옛 코드면 다시 띄운다(four_ai_hub.gemini_watch).
+
+    다시 띄웠으면 자가 치유 이력(worker_dead · worker_hung · worker_stale)에 남긴다.
+    """
     try:
         from four_ai_hub import gemini_watch as W
-        return W.ensure(store.root, HERE)
+        out = W.ensure(store.root, HERE)
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
+    try:
+        from four_ai_hub import heal as H
+        H.from_watch(store.root, out, node=node)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def _get_kv_error(br):
@@ -394,7 +458,7 @@ def _get_kv_error(br):
         return None
 
 
-def _doctor(store, br, node: str, state=None, status=None) -> dict:
+def _doctor(store, br, node: str, state=None, status=None, publish=None) -> dict:
     """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다.
 
     state 가 없으면(파이프라인이 아직 running 이라 이번 회차가 새 상태를 내지 않았을 때) 공개 /4ai/state 를
@@ -411,8 +475,12 @@ def _doctor(store, br, node: str, state=None, status=None) -> dict:
             status = _get_status(br)
         if state is None and br.url:
             state = _get_state(br)
+        health = _get_health(br)
+        if node != "h1":
+            _pickle_ack(store, health, node)  # 2호기는 회차가 없으니 의사(30분)가 받기를 챙긴다
         return D.run(store, node=node, state=state, status=status,
-                     turn_timeout_s=service.turn_timeout_s() or 1800.0, llm=_get_llm(br), kv=_get_kv_error(br))
+                     turn_timeout_s=service.turn_timeout_s() or 1800.0, llm=_get_llm(br, health),
+                     kv=_get_kv_error(br), publish=publish)
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
 
@@ -457,7 +525,8 @@ def cmd_mirror(args) -> int:
     """
     store = HubStore(root_dir(args))
     br = B.Bridge(store)
-    auto = _auto_selfupdate()  # Worker 읽기가 실패해도 설치본 갱신은 한다
+    os.environ.setdefault("FOURAI_NODE", "h2")
+    auto = _selfupdate(store)  # Worker 읽기가 실패해도 설치본 갱신은 한다
     if not br.url:
         print(json.dumps({"ok": False, "error": "no_bridge_url", "selfupdate": auto.get("action")}))
         return 1
@@ -523,8 +592,42 @@ def cmd_selfupdate(args) -> int:
     out = SU.apply(source, target, dry_run=args.dry_run)
     if out.get("action") == "updated" and getattr(args, "restart_serve", False):
         out["serve"] = SU.restart_serve(target)
+    if out.get("action") in ("updated", "rejected", "rolled_back"):
+        try:  # 배포 결과도 피클 인수인계 큐에 — 피클이 쉬는 동안 무엇이 깔렸는지 · 왜 거절됐는지
+            from four_ai_hub import handoff as HO
+            build = SU.build_id(source) or "?"
+            HO.push(root_dir(args), "deploy", f"deploy:{out['action']}:{build}",
+                    f"selfupdate {out['action']} build {build} ({len(out.get('changed') or [])} files)",
+                    level="info" if out["action"] == "updated" else "warn")
+        except Exception:  # noqa: BLE001
+            pass
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("ok") else 1
+
+
+def cmd_inbox(args) -> int:
+    """피클 인수인계 큐 — 안 받은 항목 전부(오래된 순). --ack SEQ 면 그 순번까지 받은 것으로 지운다."""
+    from four_ai_hub import handoff as HO
+    root = root_dir(args)
+    if args.ack:
+        print(json.dumps({"acked": HO.ack(root, args.ack), "upto": args.ack}))
+        return 0
+    data = HO.listing(root)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=1))
+        return 0
+    print(f"피클 인수인계 큐 {data['path']} · 안 받은 {len(data['items'])} · 받은 순번 {data['acked']} · 덜어낸 {data['dropped']}")
+    for it in data["items"]:
+        n = f" ×{it.get('n')}" if int(it.get("n") or 1) > 1 else ""
+        print(f"  #{it['seq']} {it.get('at')} {it.get('level'):8} {it.get('kind'):7} {it.get('text')}{n}")
+    return 0
+
+
+def cmd_heal(args) -> int:
+    """자가 치유 — 지난 24시간 무늬별 수 · 되풀이 · 켜진 깃발 · 마지막 5건."""
+    from four_ai_hub import heal as H
+    print(json.dumps(H.public(root_dir(args)) or {}, ensure_ascii=False, indent=1))
+    return 0
 
 
 def cmd_verify(args) -> int:
@@ -621,6 +724,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("bridge-health"); s.set_defaults(fn=cmd_bridge_health)
     s = sub.add_parser("export"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_export)
     s = sub.add_parser("verify"); s.set_defaults(fn=cmd_verify)
+    s = sub.add_parser("inbox"); s.add_argument("--ack", type=int, default=0); s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_inbox)
+    s = sub.add_parser("heal"); s.set_defaults(fn=cmd_heal)
     s = sub.add_parser("doctor"); s.add_argument("--node", default="h1", choices=["h1", "h2", "other"]); s.set_defaults(fn=cmd_doctor)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")

@@ -64,12 +64,21 @@ def _request(method: str, url: str, token: str, body: dict | None = None,
         return 0, None, type(exc).__name__
 
 
+def _lean_allows(root, age) -> bool:
+    try:
+        from . import heal as H
+        return H.publish_allowed(root, age)
+    except Exception:  # noqa: BLE001 - 치유 상태를 못 읽으면 예전처럼 올린다
+        return True
+
+
 class Bridge:
     def __init__(self, store: HubStore, keys_path=None):
         self.store = store
         self.keys_path = keys_path
         self.url, self.token = _config(keys_path)
         self.state_path = store.root / "bridge-state.json"
+        self.last_health: dict | None = None  # 이번 실행에서 마지막으로 읽은 /4ai/health(피클 받기 pickle_ack 등)
 
     def configured(self) -> bool:
         return bool(self.url and self.token)
@@ -95,6 +104,7 @@ class Bridge:
         """Worker 큐에 쌓인 제출 수 — `/4ai/health` 읽기만 쓴다(KV 쓰기 0). 모르면 None."""
         status, data, _err = _request("GET", f"{self.url}/4ai/health", self.token)
         if status == 200 and isinstance(data, dict):
+            self.last_health = data
             n = data.get("queued")
             if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
                 return n
@@ -144,6 +154,11 @@ class Bridge:
         if not force and mark.get("published_fp") == fp and fresh:
             self._mark(push_skipped="unchanged", last_push_skip=now_iso())
             return {"ok": True, "status": None, "error": None, "skipped": "unchanged"}
+        if not force and not _lean_allows(self.store.root, age):
+            # 자가 치유(four_ai_hub.heal): KV 무료 쓰기가 바닥난 뒤 24시간은 바뀌어도 20분에 한 번만 올린다.
+            # 지문을 남기지 않으므로 20분이 지나면 다음 회차가 최신 상태를 올린다.
+            self._mark(push_skipped="lean", last_push_skip=now_iso())
+            return {"ok": True, "status": None, "error": None, "skipped": "lean"}
         status, data, err = _request("POST", f"{self.url}/4ai/state", self.token, {"state": state})
         ok = status == 200
         row = {"ok": ok, "last_push": now_iso(), "error": None if ok else (err or f"http_{status}"),
