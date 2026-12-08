@@ -22,7 +22,9 @@ ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--m
         "--renderer-process-limit=1", "--disable-background-networking", "--no-first-run",
         "--js-flags=--max-old-space-size=192"]
 BLOCK_TYPES = {"image", "media", "font"}
-NAV_TIMEOUT_MS = 25000
+NAV_TIMEOUT_MS = 15000    # 응답이 와서 그리기 시작(commit)할 때까지
+DCL_TIMEOUT_MS = 15000    # DOM 다 읽기(domcontentloaded) — 넘으면 읽힌 데까지만(partial)
+IDLE_TIMEOUT_MS = 3000
 ACTION_TIMEOUT_MS = 8000
 
 
@@ -68,18 +70,31 @@ def main() -> int:
         exe = os.environ.get("FOURAI_CHROMIUM_PATH")
         if exe:
             launch["executable_path"] = exe
-        browser = p.chromium.launch(**launch)
+        try:
+            browser = p.chromium.launch(**launch)
+        except PWError as exc:
+            print(json.dumps({"ok": False, "error": f"chromium_launch:{str(exc).splitlines()[0][:120]}",
+                              "render_ms": int((time.time() - t0) * 1000)}))
+            return 0
         try:
             ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="ko-KR",
                                       service_workers="block", accept_downloads=False)
             ctx.route("**/*", guard)
             page = ctx.new_page()
             page.set_default_timeout(ACTION_TIMEOUT_MS)
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            # 무거운 페이지(2026-12-09 GitHub pulls: domcontentloaded 25초 초과)도 서버가 그린 글은 이미 DOM 에 있다 —
+            # commit 까지만 기다리고, 다 읽히기는 시한 안에서만 기다린 뒤 있는 데까지 읽는다.
+            resp = page.goto(url, wait_until="commit", timeout=NAV_TIMEOUT_MS)
+            partial = False
             try:
-                page.wait_for_load_state("networkidle", timeout=4000)
+                page.wait_for_load_state("domcontentloaded", timeout=DCL_TIMEOUT_MS)
             except PWError:
-                pass
+                partial = True
+            if not partial:
+                try:
+                    page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
+                except PWError:
+                    pass
             done = []
             for act in job.get("actions") or []:
                 try:
@@ -102,7 +117,7 @@ def main() -> int:
                     done.append(f"{next(iter(act))}:fail:{str(exc).splitlines()[0][:80]}")
             if job.get("actions"):
                 try:
-                    page.wait_for_load_state("networkidle", timeout=4000)
+                    page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
                 except PWError:
                     pass
             text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
@@ -115,6 +130,8 @@ def main() -> int:
             out = {"ok": True, "status": resp.status if resp else None, "final_url": page.url,
                    "title": (page.title() or "")[:200], "text": text[:max_text], "links": links,
                    "via": "chromium", "actions_done": done}
+            if partial:
+                out["partial"] = True
         except PWError as exc:
             out = {"ok": False, "error": f"chromium:{str(exc).splitlines()[0][:160]}"}
         finally:

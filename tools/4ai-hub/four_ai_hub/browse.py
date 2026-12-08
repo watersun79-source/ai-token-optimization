@@ -42,8 +42,15 @@ MAX_LINKS = 80
 FETCH_BYTES = 2_000_000
 FETCH_TIMEOUT_S = 20
 RENDER_TIMEOUT_S = 45
+JOB_BUDGET_S = 46         # Worker 중계는 50초 기다린다 — render 가 실패해도 이 안에서 가벼운 받기로 대신할 수 있을 때만
+FALLBACK_MIN_S = 5
 RENDER_MIN_MEM_MB = 220
 MAX_ACTIONS = 8
+# JS 앱이 그려질 자리(빈 껍데기의 표시). 짧은 정적 페이지 끝의 분석용 <script> 하나로는 Chromium 을 띄우지 않는다
+# (2026-12-09 실측: example.com 이 <script src=/s.js> 를 달자 매번 Chromium 으로 갔다).
+MOUNT_HINT = re.compile(r"""id=["']?(root|app|__next|__nuxt|svelte|main-app)["'\s>]|<app-root|ng-version=|data-reactroot""", re.I)
+SHELL_MAX_TEXT = 300      # 이보다 짧고 마운트 자리가 있으면 껍데기
+SHELL_EMPTY_TEXT = 40     # 이보다 짧고 스크립트가 있으면 마운트 자리가 없어도 껍데기
 JS_HINT = re.compile(r"enable javascript|javascript (is )?(required|disabled)|자바스크립트|you need to enable", re.I)
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 pickle-4ai"
 _OFF = ("0", "false", "no", "off")
@@ -215,7 +222,16 @@ def _charset(ctype: str, head: bytes) -> str:
     return (cs.decode("ascii", "ignore") if isinstance(cs, bytes) else cs) or "utf-8"
 
 
-def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES) -> dict:
+def app_shell(text: str, html: str) -> bool:
+    """글이 거의 없고 스크립트가 그리는 페이지인가 — 그때만 Chromium 이 값을 한다."""
+    n = len((text or "").strip())
+    if n >= SHELL_MAX_TEXT or "<script" not in html.lower():
+        return False
+    return n < SHELL_EMPTY_TEXT or bool(MOUNT_HINT.search(html[:200000]))
+
+
+def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES,
+               timeout: float = FETCH_TIMEOUT_S) -> dict:
     ok, why = check(url)
     if not ok:
         return {"ok": False, "error": f"blocked:{why}"}
@@ -225,7 +241,7 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
         "Accept-Language": "ko,en;q=0.8"})
     t0 = time.time()
     try:
-        with opener.open(req, timeout=FETCH_TIMEOUT_S) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200)
             final = resp.geturl()
             ctype = resp.headers.get("content-type", "")
@@ -248,7 +264,7 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
     if "html" in low or (not low and text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))):
         out.update(html_to_text(text, final))
         out["js_hint"] = bool(JS_HINT.search(text[:200000])) and len(out["text"]) < 1500
-        out["app_shell"] = len(out["text"]) < 300 and "<script" in text.lower()
+        out["app_shell"] = app_shell(out["text"], text)
     elif low.startswith("text/") or "json" in low or "xml" in low:
         out.update({"title": "", "text": tidy(text), "links": []})
     else:
@@ -351,7 +367,7 @@ def needs_render(res: dict) -> bool:
     return bool(res.get("js_hint")) or bool(res.get("app_shell")) or not (res.get("text") or "").strip()
 
 
-def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page) -> dict:
+def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page, clock=time.monotonic) -> dict:
     """mode 에 따라 fetch · render. auto 는 fetch 결과가 비었거나 JS 를 요구하면 render 로 넘어간다."""
     url = str((args or {}).get("url") or "")[:2000]
     mode = str((args or {}).get("mode") or "auto")
@@ -361,12 +377,27 @@ def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page) -
     if mode == "fetch":
         return fetch(url)
     if mode == "render":
+        t0 = clock()
         res = render(url, actions, environ=environ)
-        if not res.get("ok") and res.get("error") in ("browser_missing",) and not actions:
-            alt = fetch(url)
-            alt["note"] = "chromium 미설치 — 가벼운 받기로 대신"
-            return alt
-        return res
+        err = str(res.get("error") or "")
+        left = JOB_BUDGET_S - (clock() - t0)
+        if res.get("ok") and res.get("partial") and not actions and left >= FALLBACK_MIN_S \
+                and len((res.get("text") or "").strip()) < SHELL_MAX_TEXT:
+            alt = fetch(url, timeout=max(FALLBACK_MIN_S, min(FETCH_TIMEOUT_S, left)))
+            if alt.get("ok") and len(alt.get("text") or "") > len(res.get("text") or ""):
+                alt["note"] = "render 가 시한 안에 다 읽지 못함 — 가벼운 받기 결과가 더 길다"
+                return alt
+            return res
+        if res.get("ok") or actions or err.startswith("blocked:"):
+            return res
+        if err != "browser_missing" and left < FALLBACK_MIN_S:
+            return res
+        alt = fetch(url, timeout=max(FALLBACK_MIN_S, min(FETCH_TIMEOUT_S, left)))
+        if not alt.get("ok"):
+            return res
+        alt["note"] = ("chromium 미설치 — 가벼운 받기로 대신" if err == "browser_missing"
+                       else f"render 실패({err[:80]}) — 가벼운 받기로 대신")
+        return alt
     first = fetch(url)
     if not needs_render(first):
         return first

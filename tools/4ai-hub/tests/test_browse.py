@@ -225,10 +225,65 @@ class TestRunBrowse(unittest.TestCase):
         B.run_browse({"url": "https://e.com", "mode": "fetch", "actions": [{"click": "a"}]},
                      fetch=mock.Mock(), render=render)
         render.assert_called_once()
-        fetch = lambda url: {"ok": True, "text": "t", "via": "fetch"}  # noqa: E731
+        fetch = lambda url, timeout=None: {"ok": True, "text": "t", "via": "fetch"}  # noqa: E731
         out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch,
                            render=lambda u, a, environ=None: {"ok": False, "error": "browser_missing"})
         self.assertEqual(out["via"], "fetch")
+
+    def test_render_failure_falls_back_to_fetch_within_the_relay_budget(self):
+        seen = {}
+
+        def fetch(url, timeout=None):
+            seen["timeout"] = timeout
+            return {"ok": True, "text": "서버가 그린 글", "via": "fetch"}
+        failed = lambda u, a, environ=None: {"ok": False, "error": "chromium:Page.goto: Timeout 15000ms exceeded."}  # noqa: E731
+        t = [100.0]
+
+        def slow(u, a, environ=None):
+            t[0] += 30
+            return failed(u, a)
+        out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch, render=slow, clock=lambda: t[0])
+        self.assertEqual(out["via"], "fetch")
+        self.assertIn("render 실패", out["note"])
+        self.assertLessEqual(seen["timeout"], B.JOB_BUDGET_S - 30)  # 중계가 기다리는 50초를 넘기지 않게
+        # 시한을 다 쓴 실패(render_timeout 45초)면 받기를 더 붙이지 않고 그대로 실패를 돌려준다
+        t[0] = 0.0
+
+        def timed_out(u, a, environ=None):
+            t[0] += 45
+            return {"ok": False, "error": "render_timeout"}
+        fetch2 = mock.Mock()
+        out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch2, render=timed_out,
+                           clock=lambda: t[0])
+        self.assertEqual(out["error"], "render_timeout")
+        fetch2.assert_not_called()
+        # 막힌 주소 · 클릭 같은 동작이 있으면 대신 받지 않는다
+        out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch2,
+                           render=lambda u, a, environ=None: {"ok": False, "error": "blocked:private_ip"})
+        self.assertEqual(out["error"], "blocked:private_ip")
+        fetch2.assert_not_called()
+
+    def test_partial_render_with_little_text_takes_the_longer_fetch(self):
+        partial = lambda u, a, environ=None: {"ok": True, "partial": True, "text": "Skip to content", "via": "chromium"}  # noqa: E731
+        fetch = lambda url, timeout=None: {"ok": True, "text": "x" * 900, "via": "fetch"}  # noqa: E731
+        out = B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch, render=partial)
+        self.assertEqual((out["via"], len(out["text"])), ("fetch", 900))
+        full = lambda u, a, environ=None: {"ok": True, "partial": True, "text": "y" * 400, "via": "chromium"}  # noqa: E731
+        fetch2 = mock.Mock()
+        self.assertEqual(B.run_browse({"url": "https://e.com", "mode": "render"}, fetch=fetch2, render=full)["via"],
+                         "chromium")
+        fetch2.assert_not_called()  # 충분히 읽혔으면 다시 받지 않는다
+
+    def test_short_static_page_with_an_analytics_script_is_not_an_app_shell(self):
+        page = (b"<!doctype html><html><head><title>Example Domain</title></head><body><p>This domain is for use in "
+                b"documentation examples without needing permission. This is not a service.</p>"
+                b"<script src=/s.js></script></body></html>")
+        res = B.fetch_page("https://e.com/", check=OK, opener=_Opener(_Resp(page)))
+        self.assertFalse(res["app_shell"])
+        self.assertFalse(B.needs_render(res))
+        for shell in (b"<div id=\"__next\"></div><p>Loading your workspace and settings, please wait a moment.</p>"
+                      b"<script src=a.js></script>", b"<body><p>Hi</p><script>boot()</script></body>"):
+            self.assertTrue(B.fetch_page("https://e.com/", check=OK, opener=_Opener(_Resp(shell)))["app_shell"], shell)
 
 
 if __name__ == "__main__":
