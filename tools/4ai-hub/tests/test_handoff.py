@@ -111,6 +111,14 @@ class TestQueue(Base):
         self.assertEqual(items[0]["level"], "warn")  # 경고는 덜지 않는다
         self.assertEqual(HO.listing(self.root)["dropped"], 3)
 
+    def test_nodeless_queue_takes_the_publishing_node(self):
+        HO.push(self.root, "deploy", "d", "selfupdate updated", now=T)  # 분리된 selfupdate — 호기를 모른다
+        with mock.patch.dict(os.environ, {"FOURAI_NODE": "h1"}):
+            self.assertEqual(HO.public(self.root)["node"], "h1")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FOURAI_NODE", None)
+            self.assertIsNone(HO.public(self.root)["node"])
+
     def test_public_is_none_until_something_is_queued(self):
         self.assertIsNone(HO.public(self.root))
 

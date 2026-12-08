@@ -194,7 +194,9 @@ def public(root, environ=None) -> dict | None:
     by_level: dict = {}
     for it in items:
         by_level[it.get("level", "info")] = by_level.get(it.get("level", "info"), 0) + 1
-    return {"node": d.get("node") or None, "pending": len(items), "by_level": by_level,
+    # 호기를 모르는 프로세스(분리돼 뜬 selfupdate)만 쌓았으면 node 가 비어 있다 — 게시하는 회차의 호기로 채워
+    # 피클이 ack_pickle_inbox {node} 를 바로 보낼 수 있게(2026-12-08 첫 배포 항목이 node=null 로 게시됐다).
+    return {"node": d.get("node") or os.environ.get("FOURAI_NODE") or None, "pending": len(items), "by_level": by_level,
             "ack_upto": head[-1]["seq"] if head else None,
             "acked": int(d.get("acked") or 0), "dropped": int(d.get("dropped") or 0),
             "items": [_row(it) for it in head], "urgent": [_row(it) for it in urgent[:URGENT_ITEMS]]}
