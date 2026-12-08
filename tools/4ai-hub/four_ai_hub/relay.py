@@ -350,7 +350,9 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
         log(root, {"event": "connected", "node": node})
         last_ping = last_beat = clock()
         try:
-            ws.send_text(json.dumps(relay.hello()))
+            hello = relay.hello()
+            ws.send_text(json.dumps(hello))
+            sent_caps = hello["caps"]
             while True:
                 relay.handle(ws.recv(timeout=5))
                 t = clock()
@@ -366,6 +368,12 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
                     _write(root / STATE, state)
                 if t - last_reload_check >= RELOAD_EVERY_S and not relay.busy:
                     last_reload_check = t
+                    now_caps = caps(relay.env)
+                    if now_caps != sent_caps:  # 예: 피클이 캐글 키를 넣었다 — 다시 붙지 않고 hello 로 알린다
+                        hello = relay.hello()
+                        ws.send_text(json.dumps(hello))
+                        sent_caps = hello["caps"]
+                        log(root, {"event": "caps", "caps": sent_caps})
                     cur = code_fingerprint(here)
                     if cur == boot:
                         pending_code = None

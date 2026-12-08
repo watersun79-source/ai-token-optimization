@@ -32,7 +32,7 @@
 
 ## 4. 캐글 · 코랩
 - 캐글: 무료 CPU · GPU(주 30시간). 오라클 `~/.4ai-keys.env` 에 `KAGGLE_USERNAME=…` 과 `KAGGLE_API_TOKEN=KGAT_…`
-  (캐글 → Settings → API Tokens → Generate New Token)를 넣으면 다음 회차부터 relay_worker 의 caps 에 kaggle 이 붙는다.
-  캐글 계정 만들기 · 전화 인증(인터넷 켠 노트북에 필요)은 사용자가 직접.
+  (캐글 → Settings → API Tokens → Generate New Token)를 넣으면 1분 안에 relay_worker 가 caps 에 kaggle 을 붙여 알린다(다시 띄울 필요 없음).
+  캐글 계정 만들기 · 토큰 발급은 피클이 사용자 대신(W-0138, 사용자 허락). 전화 인증(인터넷 켠 노트북에 필요) 코드만 사용자에게 슬랙으로 묻는다.
 - 코랩: 무료 런타임은 원격 데스크톱 · SSH · 프록시 · 자동 접속을 금지한다(FAQ). 그래서 서버처럼 쓰지 않고, 사람이 여는 노트북으로만 —
   GitHub 의 노트북은 `https://colab.research.google.com/github/<소유자>/<저장소>/blob/main/<경로>.ipynb` 로 바로 열린다.
