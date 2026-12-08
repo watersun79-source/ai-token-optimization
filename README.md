@@ -29,6 +29,11 @@ GitHub Actions는 설정 파일과 테스트를 검사한다. 이것은 Activepi
 ## 자동 실행
 GitHub Actions는 `main` 브랜치에 변경 사항이 푸시되거나 Pull Request가 열릴 때 정책 테스트를 자동 실행하도록 설정되어 있다. 실행 결과는 저장소의 Actions 탭에서 확인한다.
 
+## 구글 코랩 · 4-AI 허브 러너
+`docs/colab/pickle_hub_runner.ipynb` — 코랩에서 열어 4-AI 허브의 공용 기억(`/memory`)과 허브 요약(`/4ai/brief`)을 읽고, CPU·GPU 무거운 연산을 시험하는 노트북이다. 읽기는 공개 끝점만 쓰고 토큰·개인정보는 파일에 넣지 않는다.
+
+원클릭: <https://colab.research.google.com/github/watersun79-source/ai-token-optimization/blob/main/docs/colab/pickle_hub_runner.ipynb>
+
 ## 병렬 워커 군단 (15종 + 마무리 2종)
 `tools/workers/orchestrator.py`는 지휘자 `Pickle AI (물과태양)` 아래에서 15종 감사 워커를 병렬 실행하고 결과를 한 장으로 모은다. 마지막에 `squad_telemetry_worker` → `dashboard_worker`가 순서대로 마무리한다.
 
