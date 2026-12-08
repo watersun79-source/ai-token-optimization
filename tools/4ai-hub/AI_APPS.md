@@ -1,0 +1,38 @@
+# 4-AI 공용 기억 · 원격 브라우저 — 앱 연결 (ChatGPT · Gemini · Claude · 피클)
+
+목표: 어느 AI · 어느 앱에서 말해도 같은 기억으로 이어지고, 웹 확인은 한도를 덜 쓰는 서버 브라우저로.
+
+## 1. 읽기 — 어느 앱이든(설정 없이)
+- 주소: `https://pickle-fleet-hub.watersun79.workers.dev/memory` (검색: `?q=낱말`)
+- HOT(지금 요약) + 색인(WARM) 검색 + 최근 메모. 인증 없음. 공개 저장소의 HOT.md · WARM.md 를 5분 캐시로 읽는다.
+
+## 2. 앱별 연결
+| 앱 | 연결 | 지침에 넣을 문장 |
+|---|---|---|
+| Claude(웹 · 데스크톱 · 앱) | 설정 → 커넥터 → 사용자 지정 커넥터: `https://pickle-fleet-hub.watersun79.workers.dev/mcp` | 아래 공통 문장 + "remember · browse 의 token 은 claude 슬롯 토큰" |
+| ChatGPT | 설정 → 앱 · 커넥터(개발자 모드) → MCP 서버 URL 같은 주소. 개발자 모드가 없으면 맞춤 지침에 공통 문장만(읽기는 /memory 주소로) | 공통 문장 |
+| Gemini 앱 | MCP 커넥터가 없다 — Gem 지침(또는 저장된 정보)에 공통 문장. 새 지시는 다음 대화에서 피클에게 | 공통 문장 |
+| 피클 | 이미 연결(Pickle Fleet Hub MCP) | 아래 "피클 한도 아끼기" |
+
+공통 문장(복사):
+```
+대화를 시작하면 https://pickle-fleet-hub.watersun79.workers.dev/memory 를 먼저 읽고 그 기억대로 답한다.
+사용자가 새 지시 · 결정을 말하면 MCP remember 로 남긴다(MCP 가 없으면 다음 대화에서 피클에게 전한다).
+웹 확인은 MCP browse 를 쓰고 find 로 필요한 줄만 받는다.
+개인정보(전화 · 주민번호 · 카드 · 이메일 · 주소)는 기억에 쓰지 않는다.
+```
+슬롯 토큰은 피클 작업공간 `recovery/4ai-tokens.md` 에만 있다 — 채팅에 붙이지 말고 앱의 지침 · 커넥터 설정 칸에만 넣는다.
+
+## 3. 피클 한도 아끼기(규칙)
+1. 웹 확인 = MCP `browse {url, find, max_chars}` — 원격 브라우저 화면은 사람이 직접 봐야 하는 일(로그인 · 결제 확인 등)만.
+2. 감시 = `get_4ai_brief` 한 번(≈1KB). `get_4ai_state(include_full_state)` · `get_fleet_status` 는 level 이 ok 가 아닐 때만.
+3. 기억 = 대화 시작 때 `get_shared_memory` 한 번(query 로 좁힘). WARM 전체를 읽지 않는다.
+4. 전화 = 사용자가 시킬 때만(알림은 Slack · 대시보드). 전화 · 문자 · 메일 · 결제는 먼저 사용자 허락.
+5. 계산 · 학습 = MCP `kaggle`(오라클이 캐글 무료 노트북으로).
+
+## 4. 캐글 · 코랩
+- 캐글: 무료 CPU · GPU(주 30시간). 오라클 `~/.4ai-keys.env` 에 `KAGGLE_USERNAME=…` 과 `KAGGLE_API_TOKEN=KGAT_…`
+  (캐글 → Settings → API Tokens → Generate New Token)를 넣으면 다음 회차부터 relay_worker 의 caps 에 kaggle 이 붙는다.
+  캐글 계정 만들기 · 전화 인증(인터넷 켠 노트북에 필요)은 사용자가 직접.
+- 코랩: 무료 런타임은 원격 데스크톱 · SSH · 프록시 · 자동 접속을 금지한다(FAQ). 그래서 서버처럼 쓰지 않고, 사람이 여는 노트북으로만 —
+  GitHub 의 노트북은 `https://colab.research.google.com/github/<소유자>/<저장소>/blob/main/<경로>.ipynb` 로 바로 열린다.

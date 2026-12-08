@@ -97,6 +97,14 @@ def hub_info(store: HubStore | None = None) -> dict | None:
             info["pickle_inbox"] = inbox  # 피클 인수인계 큐(/4ai/brief 의 pickle_inbox) — 쌓이거나 받을 때만 바뀐다
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import relay as RL
+        rp = RL.public(store.root)
+        if rp:
+            # 원격 브라우저 중계 — 연결 여부 · Chromium 만(일 수 · 시각은 상태 지문을 흔들어 게시가 늘어 빼다)
+            info["relay"] = {"node": rp.get("node"), "connected": rp.get("connected"), "browser": rp.get("browser")}
+    except Exception:  # noqa: BLE001
+        pass
     return info
 
 

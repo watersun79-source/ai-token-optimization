@@ -1,0 +1,378 @@
+# -*- coding: utf-8 -*-
+"""원격 브라우저 작업 — Worker 의 MCP `browse` 가 Durable Object(BrowserRelay)를 거쳐 오라클로 보낸 일을 한다.
+
+왜
+  피클의 원격 브라우저는 화면을 통째로 보고 조작해 일일 한도를 크게 쓴다. 웹 확인 대부분은 본문 글만 있으면
+  된다. 그래서 오라클(무료)이 페이지를 열어 글 · 링크만 뽑고, Worker 가 find · max_chars 로 더 줄여 넘긴다.
+
+방법(mode)
+  fetch   urllib 로 받아 HTML 을 글로(가볍다 — 메모리 수 MB)
+  render  헤드리스 Chromium(Playwright, 별도 venv · 하위 프로세스) — JS 로 그리는 페이지 · 클릭 · 입력
+  auto    fetch 해 보고 글이 거의 없거나 JS 가 필요하다고 하면 render
+
+안전
+  · http/https 만. 호스트가 가리키는 주소가 모두 공인(global) IP 여야 한다 — 사설망 · 루프백 · 링크 로컬
+    (클라우드 메타데이터 169.254.169.254) · CGNAT 는 막는다. 리다이렉트도 하나하나 본다.
+    Chromium 은 하위 요청마다 같은 검사를 한다(browser_render.py).
+  · Chromium 은 남은 메모리(MemAvailable)가 RENDER_MIN_MEM_MB 이상일 때만, 시한 안에서, 끝나면 프로세스째 닫는다.
+    oom_score_adj 1000 — 메모리가 모자라면 커널이 허브 대신 브라우저를 먼저 끝낸다.
+  · 이미지 · 영상 · 글꼴은 받지 않는다(데이터 · 메모리 절약).
+"""
+from __future__ import annotations
+
+import html
+import importlib.util
+import ipaddress
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+MAX_TEXT = 30000
+MAX_LINKS = 80
+FETCH_BYTES = 2_000_000
+FETCH_TIMEOUT_S = 20
+RENDER_TIMEOUT_S = 45
+RENDER_MIN_MEM_MB = 220
+MAX_ACTIONS = 8
+JS_HINT = re.compile(r"enable javascript|javascript (is )?(required|disabled)|자바스크립트|you need to enable", re.I)
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 pickle-4ai"
+_OFF = ("0", "false", "no", "off")
+
+
+# ------------------------------------------------------------------ 주소 검사
+
+def _host_ips(host: str) -> list[str]:
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, OSError):
+        return []
+    return sorted({i[4][0] for i in infos})
+
+
+def url_ok(url: str, resolve=_host_ips) -> tuple[bool, str]:
+    """(통과, 까닭). 공인 주소가 아니면 막는다."""
+    try:
+        u = urllib.parse.urlsplit(str(url))
+    except ValueError:
+        return False, "bad_url"
+    if u.scheme not in ("http", "https"):
+        return False, "scheme"
+    if not u.hostname or u.username or u.password:
+        return False, "host"
+    try:
+        port = u.port
+    except ValueError:
+        return False, "port"
+    if port is not None and not (1 <= port <= 65535):
+        return False, "port"
+    host = u.hostname.rstrip(".").lower()
+    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
+        return False, "private_host"
+    try:
+        literal = ipaddress.ip_address(host)
+        ips = [str(literal)]
+    except ValueError:
+        ips = resolve(host)
+        if not ips:
+            return False, "dns"
+    for ip in ips:
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            return False, "dns"
+        if not a.is_global or a.is_multicast:
+            return False, "private_ip"
+    return True, ""
+
+
+# ------------------------------------------------------------------ HTML → 글
+
+_SKIP = {"script", "style", "noscript", "svg", "template", "iframe", "object", "canvas", "head"}
+_BLOCK = {"p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "ul", "ol", "li",
+          "table", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "form", "dl", "dt", "dd",
+          "figure", "figcaption", "details", "summary", "br", "hr"}
+
+
+class _Text(HTMLParser):
+    def __init__(self, base: str):
+        super().__init__(convert_charrefs=True)
+        self.base = base
+        self.out: list[str] = []
+        self.title: list[str] = []
+        self.links: list[tuple[str, str]] = []
+        self._skip = 0
+        self._in_title = False
+        self._a: list | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self._in_title = True
+            return
+        if tag in _SKIP:
+            self._skip += 1
+            return
+        if self._skip:
+            return
+        if tag in _BLOCK:
+            self.out.append("\n")
+        if tag == "li":
+            self.out.append("- ")
+        elif tag in ("h1", "h2", "h3"):
+            self.out.append("# ")
+        elif tag in ("td", "th"):
+            self.out.append(" ")  # 표 칸 — 배치용 표(뉴스 목록 등)에 구분자를 넣으면 토큰만 는다
+        elif tag == "a":
+            href = dict(attrs).get("href") or ""
+            if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                self._a = [urllib.parse.urljoin(self.base, href), []]
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+            return
+        if tag in _SKIP:
+            self._skip = max(0, self._skip - 1)
+            return
+        if self._skip:
+            return
+        if tag in _BLOCK:
+            self.out.append("\n")
+        if tag == "a" and self._a is not None:
+            text = " ".join("".join(self._a[1]).split())[:100]
+            if text and len(self.links) < MAX_LINKS * 3:
+                self.links.append((text, self._a[0]))
+            self._a = None
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in ("br", "hr") and not self._skip:
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title.append(data)
+            return
+        if self._skip:
+            return
+        self.out.append(data)
+        if self._a is not None:
+            self._a[1].append(data)
+
+
+def tidy(text: str) -> str:
+    text = re.sub(r"[ \t\f\v ​]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def html_to_text(src: str, base: str = "") -> dict:
+    p = _Text(base)
+    try:
+        p.feed(src)
+        p.close()
+    except Exception:  # noqa: BLE001 - 깨진 HTML 도 받은 데까지는 쓴다
+        pass
+    seen, links = set(), []
+    for text, href in p.links:
+        if href in seen:
+            continue
+        seen.add(href)
+        links.append([text, href])
+        if len(links) >= MAX_LINKS:
+            break
+    return {"title": " ".join("".join(p.title).split())[:200], "text": tidy("".join(p.out)), "links": links}
+
+
+# ------------------------------------------------------------------ fetch
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, check):
+        super().__init__()
+        self.check = check
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, why = self.check(newurl)
+        if not ok:
+            raise urllib.error.URLError(f"blocked_redirect:{why}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _charset(ctype: str, head: bytes) -> str:
+    m = re.search(r"charset=([\w-]+)", ctype or "", re.I) or re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", head, re.I)
+    if not m:
+        return "utf-8"
+    cs = m.group(1)
+    return (cs.decode("ascii", "ignore") if isinstance(cs, bytes) else cs) or "utf-8"
+
+
+def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES) -> dict:
+    ok, why = check(url)
+    if not ok:
+        return {"ok": False, "error": f"blocked:{why}"}
+    opener = opener or urllib.request.build_opener(_SafeRedirect(check))
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.3",
+        "Accept-Language": "ko,en;q=0.8"})
+    t0 = time.time()
+    try:
+        with opener.open(req, timeout=FETCH_TIMEOUT_S) as resp:
+            status = getattr(resp, "status", 200)
+            final = resp.geturl()
+            ctype = resp.headers.get("content-type", "")
+            body = resp.read(max_bytes + 1)
+    except urllib.error.HTTPError as exc:
+        status, final, ctype = exc.code, url, exc.headers.get("content-type", "") if exc.headers else ""
+        try:
+            body = exc.read(max_bytes + 1)
+        except OSError:
+            body = b""
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return {"ok": False, "error": f"fetch:{str(reason)[:80]}"}
+    truncated = len(body) > max_bytes
+    body = body[:max_bytes]
+    out = {"ok": True, "status": status, "final_url": final, "content_type": ctype.split(";")[0][:60],
+           "bytes": len(body), "via": "fetch", "ms": int((time.time() - t0) * 1000)}
+    low = ctype.lower()
+    text = body.decode(_charset(ctype, body[:2048]), "replace")
+    if "html" in low or (not low and text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))):
+        out.update(html_to_text(text, final))
+        out["js_hint"] = bool(JS_HINT.search(text[:200000])) and len(out["text"]) < 1500
+        out["app_shell"] = len(out["text"]) < 300 and "<script" in text.lower()
+    elif low.startswith("text/") or "json" in low or "xml" in low:
+        out.update({"title": "", "text": tidy(text), "links": []})
+    else:
+        return {"ok": False, "error": f"unsupported_type:{out['content_type'] or '?'}", "status": status,
+                "final_url": final}
+    out["text"] = out["text"][:MAX_TEXT]
+    out["source_truncated"] = truncated
+    return out
+
+
+# ------------------------------------------------------------------ render (Chromium)
+
+def browser_python(environ=None) -> str | None:
+    """Playwright 가 깔린 파이썬. FOURAI_BROWSER_PYTHON > ~/.4ai-browser/bin/python > 지금 파이썬(있으면)."""
+    env = os.environ if environ is None else environ
+    if str(env.get("FOURAI_BROWSER", "1")).strip().lower() in _OFF:
+        return None
+    given = env.get("FOURAI_BROWSER_PYTHON")
+    if given:
+        return given if Path(given).exists() else None
+    venv = Path(env.get("FOURAI_BROWSER_VENV") or "~/.4ai-browser").expanduser() / "bin" / "python"
+    if venv.exists():
+        return str(venv)
+    if importlib.util.find_spec("playwright") is not None:
+        return sys.executable
+    return None
+
+
+def mem_available_mb(meminfo: str | None = None) -> int | None:
+    path = meminfo or os.environ.get("FOURAI_MEMINFO") or "/proc/meminfo"
+    try:
+        with open(path) as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def clean_actions(actions) -> list[dict]:
+    """허용된 동작만(클릭 · 입력 · 키 · 기다림 · 스크롤 · 고르기), 최대 MAX_ACTIONS 개."""
+    out = []
+    for a in actions if isinstance(actions, list) else []:
+        if not isinstance(a, dict) or len(out) >= MAX_ACTIONS:
+            continue
+        if isinstance(a.get("click"), str):
+            out.append({"click": a["click"][:300]})
+        elif isinstance(a.get("fill"), list) and len(a["fill"]) == 2 and all(isinstance(x, str) for x in a["fill"]):
+            out.append({"fill": [a["fill"][0][:300], a["fill"][1][:2000]]})
+        elif isinstance(a.get("press"), str):
+            out.append({"press": a["press"][:40]})
+        elif isinstance(a.get("wait"), (int, float)):
+            out.append({"wait": max(0, min(5000, int(a["wait"])))})
+        elif isinstance(a.get("scroll"), (int, float)):
+            out.append({"scroll": max(1, min(10, int(a["scroll"])))})
+        elif isinstance(a.get("select"), list) and len(a["select"]) == 2 and all(isinstance(x, str) for x in a["select"]):
+            out.append({"select": [a["select"][0][:300], a["select"][1][:200]]})
+    return out
+
+
+def render_page(url: str, actions=None, check=url_ok, environ=None, run=subprocess.run,
+                timeout: float = RENDER_TIMEOUT_S) -> dict:
+    ok, why = check(url)
+    if not ok:
+        return {"ok": False, "error": f"blocked:{why}"}
+    py = browser_python(environ)
+    if not py:
+        return {"ok": False, "error": "browser_missing"}
+    mem = mem_available_mb()
+    if mem is not None and mem < RENDER_MIN_MEM_MB:
+        return {"ok": False, "error": f"low_memory:{mem}MB"}
+    job = {"url": url, "actions": clean_actions(actions), "max_text": MAX_TEXT, "max_links": MAX_LINKS}
+    t0 = time.time()
+    try:
+        cp = run([py, "-I", str(HERE / "browser_render.py")], input=json.dumps(job), capture_output=True,
+                 text=True, timeout=timeout, cwd=str(HERE))
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "render_timeout"}
+    except OSError as exc:
+        return {"ok": False, "error": f"render_spawn:{type(exc).__name__}"}
+    try:
+        out = json.loads((cp.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        tail = (cp.stderr or "").strip().splitlines()[-1:] or [""]
+        return {"ok": False, "error": f"render_failed:{cp.returncode}:{tail[0][:120]}"}
+    if not isinstance(out, dict):
+        return {"ok": False, "error": "render_bad_output"}
+    out.setdefault("via", "chromium")
+    out["ms"] = int((time.time() - t0) * 1000)
+    if isinstance(out.get("text"), str):
+        out["text"] = tidy(out["text"])[:MAX_TEXT]
+    return out
+
+
+def needs_render(res: dict) -> bool:
+    if not res.get("ok"):
+        return False  # 막힌 주소 · 받지 못하는 형식은 Chromium 도 같다
+    # 짧아도 스크립트 없는 정적 페이지는 그대로 — JS 앱 껍데기 · JS 요구 문구만 Chromium 으로
+    return bool(res.get("js_hint")) or bool(res.get("app_shell")) or not (res.get("text") or "").strip()
+
+
+def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page) -> dict:
+    """mode 에 따라 fetch · render. auto 는 fetch 결과가 비었거나 JS 를 요구하면 render 로 넘어간다."""
+    url = str((args or {}).get("url") or "")[:2000]
+    mode = str((args or {}).get("mode") or "auto")
+    actions = (args or {}).get("actions")
+    if actions:
+        mode = "render"
+    if mode == "fetch":
+        return fetch(url)
+    if mode == "render":
+        res = render(url, actions, environ=environ)
+        if not res.get("ok") and res.get("error") in ("browser_missing",) and not actions:
+            alt = fetch(url)
+            alt["note"] = "chromium 미설치 — 가벼운 받기로 대신"
+            return alt
+        return res
+    first = fetch(url)
+    if not needs_render(first):
+        return first
+    second = render(url, None, environ=environ)
+    if second.get("ok"):
+        return second
+    if first.get("ok"):
+        first["note"] = f"render 실패({second.get('error')}) — 가벼운 받기 결과"
+    return first

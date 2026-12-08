@@ -1,0 +1,507 @@
+# -*- coding: utf-8 -*-
+"""오라클 ↔ Worker(Durable Object BrowserRelay) 중계 — 원격 브라우저 · 캐글 · 공용 기억 메모를 오라클이 처리한다.
+
+구조
+  AI 앱(피클 · ChatGPT · Claude · Gemini) ──MCP browse / kaggle / remember──▶ Worker ──▶ Durable Object
+       ▲                                                                                  │ WebSocket(오라클이 밖으로 연 연결)
+       └──────────────── 글 · 링크만(작게) ◀── relay_worker.py(1·2호기 상주) ◀─────────┘
+
+  · 오라클은 인바운드 포트를 열지 않는다 — relay_worker 가 wss://<허브>/relay/connect 로 붙는다(FOURAI_ORACLE_TOKEN).
+  · KV 를 쓰지 않는다(무료 쓰기 1,000/일 보호). 쉬는 동안 DO 는 잠들고(hibernation) ping 은 자동 응답이라 요청으로 세지 않는다.
+  · 한 호기는 한 번에 일 하나(마이크로 인스턴스 1GB). 두 호기가 붙어 있으면 DO 가 메모리가 넉넉한 쪽으로 보낸다.
+  · 메모(remember)는 받는 즉시 피클 인수인계 큐(handoff, kind=memory)에 넣고 DO 에 받았다고 알린다.
+
+지키미(ensure) — 회차마다(1호기 10분 · 2호기 30분) 부른다
+  disabled   FOURAI_RELAY=0
+  no_bridge  ~/.4ai-keys.env 에 FOURAI_BRIDGE_URL · FOURAI_ORACLE_TOKEN 이 없다
+  dead       잠금(relay-worker.lock)을 아무도 쥐지 않았다 → 띄운다
+  hung       박동(relay-worker-state.json last_heartbeat)이 HUNG_S 넘게 없다 → 끝내고 띄운다
+  stale      돌고 있는 코드 지문이 설치본과 다르고 설치본이 STALE_GRACE_S 넘게 그대로다 → 끝내고 띄운다
+  ok
+  Chromium 이 없으면 browser_install.sh 를 하루 한 번까지 분리 실행한다(FOURAI_BROWSER_INSTALL=0 이면 안 한다).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from adapters.base import load_keys  # noqa: E402
+
+from . import browse as B  # noqa: E402
+from . import handoff as HO  # noqa: E402
+from . import kaggle_run as K  # noqa: E402
+from .wsclient import WebSocket, WSClosed, WSError  # noqa: E402
+
+CODE_FILES = ("relay_worker.py", "browser_render.py", "four_ai_hub/*.py", "adapters/base.py")
+STATE = "relay-worker-state.json"
+LOCK = "relay-worker.lock"
+LOG = "relay-worker.log"
+MARK = "relay-watch.json"
+INSTALL_MARK = "browser-install.json"
+INSTALL_LOCK = "browser-install.lock"
+INSTALL_LOG = "browser-install.log"
+PING_S = 40            # DO 의 자동 응답(ping→pong)은 요청으로 세지 않는다
+SILENT_RX_S = 150      # 이만큼 아무것도 못 받으면 연결이 죽은 것으로 보고 다시 붙는다
+BEAT_S = 10
+HUNG_S = 180
+STALE_GRACE_S = 600
+RELOAD_EVERY_S = 60
+RELOAD_SETTLE_S = 60
+COOLDOWN_S = 900
+INSTALL_COOLDOWN_S = 24 * 3600
+INSTALL_MIN_DISK_MB = 1200
+BACKOFF_MIN_S, BACKOFF_MAX_S = 5, 300
+BACKOFF_HARD_S = 900   # 401 · 403 · 404 — 토큰이 틀렸거나 Worker 가 아직 중계를 배포하지 않았다
+LOG_CAP = 2000
+_OFF = ("0", "false", "no", "off")
+
+
+def _now_iso(t: float | None = None) -> str:
+    return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).isoformat(timespec="seconds")
+
+
+def _ts(iso) -> float | None:
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.timestamp()
+
+
+def _read(path: Path) -> dict:
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(path: Path, data: dict) -> None:
+    tmp = Path(path).with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def code_fingerprint(here) -> str:
+    h = hashlib.sha256()
+    here = Path(here)
+    for pattern in CODE_FILES:
+        for path in sorted(here.glob(pattern)):
+            try:
+                h.update(str(path.relative_to(here)).encode() + b"\0" + path.read_bytes() + b"\0")
+            except OSError:
+                continue
+    return h.hexdigest()[:16]
+
+
+def code_settled_for(here, now: float) -> float:
+    newest = 0.0
+    for pattern in CODE_FILES:
+        for path in Path(here).glob(pattern):
+            try:
+                newest = max(newest, path.stat().st_mtime)
+            except OSError:
+                continue
+    return now - newest if newest else 0.0
+
+
+def lock_held(path: Path) -> bool:
+    if not Path(path).exists():
+        return False
+    try:
+        import fcntl
+        with open(path, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    except (OSError, ImportError):
+        return False
+
+
+def bridge(keys: dict | None = None) -> tuple[str, str]:
+    """(wss 주소, 오라클 토큰). 없으면 ("", "")."""
+    keys = load_keys() if keys is None else keys
+    url = (keys.get("FOURAI_BRIDGE_URL") or "").rstrip("/")
+    token = keys.get("FOURAI_ORACLE_TOKEN", "")
+    if not url.startswith("https://") or not token:
+        return "", ""
+    return "wss://" + url[len("https://"):] + "/relay/connect", token
+
+
+def caps(environ=None) -> list[str]:
+    out = ["fetch", "memory"]
+    if B.browser_python(environ):
+        out.append("render")
+    if K._creds()["configured"] and K.cli(environ):
+        out.append("kaggle")
+    return out
+
+
+def _host(url) -> str:
+    try:
+        from urllib.parse import urlsplit
+        return (urlsplit(str(url)).hostname or "")[:80]
+    except ValueError:
+        return ""
+
+
+# ------------------------------------------------------------------ 일 처리
+
+class Relay:
+    """메시지 한 통 → 할 일. 보내기(send)는 밖에서 꽂는다 — 시험은 가짜 send 로 돈다."""
+
+    def __init__(self, root, node: str, send, environ=None, clock=time.time, threaded: bool = True):
+        self.root, self.node, self.send, self.env, self.clock = Path(root), node, send, environ, clock
+        self.threaded = threaded
+        self.busy = False
+        self.last_rx = clock()
+        self.last_job: dict | None = None
+        self.jobs = 0
+        self._lock = threading.Lock()
+
+    def hello(self) -> dict:
+        return {"type": "hello", "node": self.node, "caps": caps(self.env), "mem_mb": B.mem_available_mb(),
+                "code": code_fingerprint(Path(__file__).resolve().parents[1])}
+
+    def handle(self, raw) -> None:
+        if raw is None:  # 받기 시한 — 받은 것이 없다(살았다는 표시가 아니다)
+            return
+        self.last_rx = self.clock()
+        if not isinstance(raw, str) or raw in ("pong", "ping"):
+            return
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(msg, dict):
+            return
+        kind = msg.get("type")
+        if kind == "job":
+            self._job(msg)
+        elif kind == "memory":
+            self._memory(msg.get("notes"))
+
+    def _job(self, msg: dict) -> None:
+        jid = str(msg.get("id") or "")[:64]
+        with self._lock:
+            if self.busy:
+                self.send({"type": "result", "id": jid, "ok": False, "error": "busy", "node": self.node})
+                return
+            self.busy = True
+        if self.threaded:
+            threading.Thread(target=self._run_job, args=(jid, msg), daemon=True).start()
+        else:
+            self._run_job(jid, msg)
+
+    def _run_job(self, jid: str, msg: dict) -> None:
+        t0 = self.clock()
+        kind, args = str(msg.get("job") or ""), msg.get("args") if isinstance(msg.get("args"), dict) else {}
+        try:
+            if kind == "browse":
+                res = B.run_browse(args, environ=self.env)
+            elif kind == "kaggle_run":
+                res = K.run(self.root, args, environ=self.env)
+            elif kind == "kaggle_status":
+                res = K.status(self.root, args, environ=self.env)
+            else:
+                res = {"ok": False, "error": f"unknown_job:{kind[:20]}"}
+        except Exception as exc:  # noqa: BLE001 - 일 하나가 중계를 죽이지 않는다
+            res = {"ok": False, "error": f"exception:{type(exc).__name__}"}
+        ms = int((self.clock() - t0) * 1000)
+        self.last_job = {"type": kind, "ok": bool(res.get("ok")), "ms": ms, "at": _now_iso(self.clock()),
+                         "error": res.get("error"), "via": res.get("via"), "host": _host(args.get("url"))}
+        self.jobs += 1
+        log(self.root, {"event": "job", **self.last_job})
+        try:
+            self.send({"type": "result", "id": jid, "ok": bool(res.get("ok")), "result": res, "node": self.node,
+                       "mem_mb": B.mem_available_mb(), "ms": ms})
+        except WSError:
+            pass
+        finally:
+            with self._lock:
+                self.busy = False
+
+    def _memory(self, notes) -> None:
+        ids = []
+        for n in notes if isinstance(notes, list) else []:
+            if not isinstance(n, dict) or not n.get("id") or not n.get("text"):
+                continue
+            nid = str(n["id"])[:40]
+            agent = str(n.get("agent") or "?")[:12]
+            kind = str(n.get("type") or "note")[:10]
+            text = " ".join(str(n["text"]).split())
+            HO.push(self.root, "memory", f"memory:{nid}",
+                    f"[{agent}·{kind}] {text} (전문: get_shared_memory)", level="warn", node=self.node)
+            ids.append(nid)
+        if ids:
+            log(self.root, {"event": "memory", "n": len(ids)})
+            self.send({"type": "memory_ack", "ids": ids, "node": self.node})
+
+
+def log(root, event: dict) -> None:
+    path = Path(root) / LOG
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": _now_iso(), **event}, ensure_ascii=False) + "\n")
+        if path.stat().st_size > LOG_CAP * 300:
+            lines = path.read_text(encoding="utf-8").splitlines()[-LOG_CAP:]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ 상주 루프
+
+def acquire_lock(root: Path):
+    import fcntl
+    fh = open(Path(root) / LOCK, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    fh.write(str(os.getpid()))
+    fh.flush()
+    return fh
+
+
+def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=time.time, sleep=time.sleep,
+          max_loops: int | None = None, execv=os.execv) -> int:
+    """연결 → 받기 → 일 → 다시 붙기. max_loops 는 시험용(바깥 연결 시도 횟수)."""
+    root, here = Path(root), Path(here)
+    url, token = bridge(keys)
+    if not url:
+        log(root, {"event": "no_bridge"})
+        return 2
+    url = f"{url}?node={node}"
+    boot = code_fingerprint(here)
+    state = {"pid": os.getpid(), "node": node, "started_at": _now_iso(clock()), "code": boot,
+             "last_heartbeat": _now_iso(clock()), "connected": False}
+    _write(root / STATE, state)
+    backoff = BACKOFF_MIN_S
+    loops = 0
+    pending_code, pending_since, last_reload_check = None, 0.0, 0.0
+    while max_loops is None or loops < max_loops:
+        loops += 1
+        try:
+            ws = connect(url, headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        except WSError as exc:
+            hard = exc.status in (401, 403, 404)
+            wait = BACKOFF_HARD_S if hard else backoff
+            backoff = min(BACKOFF_MAX_S, backoff * 2)
+            state.update({"connected": False, "last_error": str(exc)[:80], "last_heartbeat": _now_iso(clock())})
+            _write(root / STATE, state)
+            log(root, {"event": "connect_failed", "error": str(exc)[:80], "wait_s": wait})
+            sleep(wait)
+            continue
+        except OSError as exc:
+            state.update({"connected": False, "last_error": type(exc).__name__, "last_heartbeat": _now_iso(clock())})
+            _write(root / STATE, state)
+            log(root, {"event": "connect_failed", "error": type(exc).__name__, "wait_s": backoff})
+            sleep(backoff)
+            backoff = min(BACKOFF_MAX_S, backoff * 2)
+            continue
+        backoff = BACKOFF_MIN_S
+        relay = Relay(root, node, lambda m: ws.send_text(json.dumps(m, ensure_ascii=False)), clock=clock)
+        state.update({"connected": True, "connected_at": _now_iso(clock()), "last_error": None,
+                      "last_heartbeat": _now_iso(clock())})
+        _write(root / STATE, state)
+        log(root, {"event": "connected", "node": node})
+        last_ping = last_beat = clock()
+        try:
+            ws.send_text(json.dumps(relay.hello()))
+            while True:
+                relay.handle(ws.recv(timeout=5))
+                t = clock()
+                if t - last_ping >= PING_S:
+                    ws.send_text("ping")
+                    last_ping = t
+                if t - relay.last_rx > SILENT_RX_S:
+                    raise WSClosed("silent")
+                if t - last_beat >= BEAT_S:
+                    last_beat = t
+                    state.update({"last_heartbeat": _now_iso(t), "busy": relay.busy, "jobs": relay.jobs,
+                                  "last_job": relay.last_job})
+                    _write(root / STATE, state)
+                if t - last_reload_check >= RELOAD_EVERY_S and not relay.busy:
+                    last_reload_check = t
+                    cur = code_fingerprint(here)
+                    if cur == boot:
+                        pending_code = None
+                    elif cur != pending_code:
+                        pending_code, pending_since = cur, t
+                    elif t - pending_since >= RELOAD_SETTLE_S and not lock_held(here / ".selfupdate" / "lock"):
+                        log(root, {"event": "reload", "from": boot, "to": cur})
+                        ws.close(1012, "reload")
+                        execv(sys.executable, [sys.executable, "-B", str(here / "relay_worker.py"), "--node", node])
+                        return 0
+        except WSError as exc:
+            log(root, {"event": "disconnected", "why": str(exc)[:80]})
+            state.update({"connected": False, "last_error": str(exc)[:80], "last_heartbeat": _now_iso(clock())})
+            _write(root / STATE, state)
+            try:
+                ws.close()
+            except WSError:
+                pass
+            sleep(backoff)
+    return 0
+
+
+# ------------------------------------------------------------------ 지키미
+
+def enabled(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return str(env.get("FOURAI_RELAY", "1")).strip().lower() not in _OFF
+
+
+def check(root, code_dir, now: float | None = None, environ=None, keys=None) -> dict:
+    t = time.time() if now is None else float(now)
+    root, code_dir = Path(root), Path(code_dir)
+    if not enabled(environ):
+        return {"verdict": "disabled"}
+    if not bridge(keys)[0]:
+        return {"verdict": "no_bridge"}
+    if not lock_held(root / LOCK):
+        return {"verdict": "dead"}
+    s = _read(root / STATE)
+    beat = _ts(s.get("last_heartbeat"))
+    if beat is None or t - beat > HUNG_S:
+        return {"verdict": "hung"}
+    cur = code_fingerprint(code_dir)
+    if s.get("code") != cur and code_settled_for(code_dir, t) > STALE_GRACE_S \
+            and not lock_held(code_dir / ".selfupdate" / "lock"):
+        return {"verdict": "stale", "running": str(s.get("code") or "?")[:16], "installed": cur}
+    return {"verdict": "ok", "connected": bool(s.get("connected"))}
+
+
+def _pid_is_worker(pid: int) -> bool:
+    try:
+        return b"relay_worker.py" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def _stop(root: Path, kill=os.kill, sleep=time.sleep) -> str:
+    try:
+        pid = int((root / LOCK).read_text(encoding="utf-8").strip() or 0)
+    except (OSError, ValueError):
+        pid = 0
+    if pid <= 1 or pid == os.getpid() or not _pid_is_worker(pid):
+        return "not_worker"
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            kill(pid, sig)
+        except OSError:
+            pass
+        for _ in range(10):
+            sleep(0.5)
+            if not lock_held(root / LOCK):
+                return "stopped" if sig == signal.SIGTERM else "killed"
+    return "still_held"
+
+
+def _start(root: Path, code_dir: Path, node: str, spawn=None) -> bool:
+    spawn = spawn or subprocess.Popen
+    cmd = [sys.executable, "-B", str(code_dir / "relay_worker.py"), "--node", node]
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "5"] + cmd
+    try:
+        with open(root / LOG, "a", encoding="utf-8") as fh:
+            spawn(cmd, cwd=str(code_dir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                  start_new_session=True, env={**os.environ, "FOURAI_ROOT": str(root), "FOURAI_NODE": node})
+        return True
+    except OSError:
+        return False
+
+
+def ensure_browser(root, code_dir, now: float | None = None, environ=None, spawn=None,
+                   disk_free_mb=None) -> str:
+    """Chromium 이 있으면 ready. 없으면 하루 한 번까지 browser_install.sh 를 분리 실행한다."""
+    env = os.environ if environ is None else environ
+    t = time.time() if now is None else float(now)
+    root, code_dir = Path(root), Path(code_dir)
+    if B.browser_python(env):
+        return "ready"
+    if str(env.get("FOURAI_BROWSER_INSTALL", "1")).strip().lower() in _OFF:
+        return "missing"
+    if lock_held(root / INSTALL_LOCK):
+        return "installing"
+    mark = _read(root / INSTALL_MARK)
+    last = mark.get("at")
+    if isinstance(last, (int, float)) and 0 <= t - last < INSTALL_COOLDOWN_S:
+        return "cooldown"
+    script = code_dir / "browser_install.sh"
+    if not script.is_file():
+        return "no_script"
+    free = disk_free_mb() if disk_free_mb else shutil.disk_usage(Path.home()).free // (1024 * 1024)
+    if free < INSTALL_MIN_DISK_MB:
+        return f"low_disk:{free}MB"
+    _write(root / INSTALL_MARK, {"at": t, "at_iso": _now_iso(t)})
+    cmd = ["flock", "-n", str(root / INSTALL_LOCK), "bash", str(script)]
+    if shutil.which("timeout"):
+        cmd = ["timeout", "2400"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    spawn = spawn or subprocess.Popen
+    try:
+        with open(root / INSTALL_LOG, "a", encoding="utf-8") as fh:
+            spawn(cmd, cwd=str(code_dir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                  start_new_session=True)
+    except OSError:
+        return "spawn_failed"
+    return "install_started"
+
+
+def ensure(root, code_dir, node: str = "h1", now: float | None = None, environ=None, keys=None, spawn=None,
+           kill=os.kill, sleep=time.sleep, browser=True) -> dict:
+    """판정하고 필요하면 다시 띄운다. 실패해도 회차를 막지 않는다."""
+    env = os.environ if environ is None else environ
+    t = time.time() if now is None else float(now)
+    root, code_dir = Path(root), Path(code_dir)
+    try:
+        out: dict = {}
+        if browser and enabled(env):
+            out["browser"] = ensure_browser(root, code_dir, now=t, environ=env, spawn=spawn)
+        if not (code_dir / "relay_worker.py").is_file():
+            return {"action": "not_installed", **out}
+        v = check(root, code_dir, now=t, environ=env, keys=keys)
+        if v["verdict"] in ("ok", "disabled", "no_bridge"):
+            return {"action": "none", **v, **out}
+        mark = _read(root / MARK)
+        last = mark.get("at")
+        if isinstance(last, (int, float)) and 0 <= t - last < COOLDOWN_S:
+            return {"action": "cooldown", **v, **out}
+        stopped = _stop(root, kill=kill, sleep=sleep) if v["verdict"] in ("hung", "stale") else "dead"
+        started = _start(root, code_dir, node, spawn=spawn)
+        _write(root / MARK, {"at": t, "at_iso": _now_iso(t), "verdict": v["verdict"], "stopped": stopped,
+                             "started": started})
+        return {"action": "restarted" if started else "start_failed", **v, "stopped": stopped, **out}
+    except Exception as exc:  # noqa: BLE001 - 지키미가 회차를 막지 않는다
+        return {"action": "error", "error": type(exc).__name__}
+
+
+def public(root) -> dict | None:
+    """hub.relay — 연결 · 마지막 일 · Chromium. 상태 파일이 없으면 None."""
+    s = _read(Path(root) / STATE)
+    if not s:
+        return None
+    lj = s.get("last_job") or {}
+    return {"node": s.get("node"), "connected": bool(s.get("connected")), "jobs": s.get("jobs") or 0,
+            "last_job": {k: lj.get(k) for k in ("type", "ok", "ms", "at", "via")} if lj else None,
+            "browser": "ready" if B.browser_python() else (
+                "installing" if lock_held(Path(root) / INSTALL_LOCK) else "missing")}

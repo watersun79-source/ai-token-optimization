@@ -1,0 +1,298 @@
+# -*- coding: utf-8 -*-
+"""오라클 중계(four_ai_hub/relay.py) — 일 처리 · 메모 인수인계 · 상주 루프 · 지키미 · Chromium 설치. 밖으로 나가지 않는다."""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HUB = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HUB))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import helpers  # noqa: E402,F401
+from four_ai_hub import handoff as HO  # noqa: E402
+from four_ai_hub import relay as R  # noqa: E402
+from four_ai_hub.wsclient import WSClosed, WSError  # noqa: E402
+
+T = 1_800_000_000.0
+KEYS = {"FOURAI_BRIDGE_URL": "https://hub.example.dev/", "FOURAI_ORACLE_TOKEN": "tok-123"}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "hub"
+        self.root.mkdir()
+        self.code = Path(tmp.name) / "code"
+        (self.code / "four_ai_hub").mkdir(parents=True)
+        (self.code / "relay_worker.py").write_text("# worker\n")
+        (self.code / "four_ai_hub" / "x.py").write_text("x = 1\n")
+
+
+class TestRelayMessages(Base):
+    def make(self):
+        sent = []
+        return R.Relay(self.root, "h1", sent.append, threaded=False), sent
+
+    def test_browse_job_result_carries_id_and_node(self):
+        rl, sent = self.make()
+        with mock.patch.object(R.B, "run_browse", return_value={"ok": True, "text": "본문", "via": "fetch"}) as rb:
+            rl.handle(json.dumps({"type": "job", "id": "j1", "job": "browse", "args": {"url": "https://e.com/a"}}))
+        rb.assert_called_once()
+        self.assertEqual(sent[0]["type"], "result")
+        self.assertEqual((sent[0]["id"], sent[0]["ok"], sent[0]["node"]), ("j1", True, "h1"))
+        self.assertEqual(sent[0]["result"]["text"], "본문")
+        self.assertEqual(rl.last_job["host"], "e.com")  # 기록에는 주소 전체가 아니라 호스트만
+        self.assertFalse(rl.busy)
+        log = (self.root / R.LOG).read_text(encoding="utf-8")
+        self.assertNotIn("/a", log)
+
+    def test_kaggle_jobs_and_unknown_job(self):
+        rl, sent = self.make()
+        with mock.patch.object(R.K, "run", return_value={"ok": True, "slug": "s"}), \
+                mock.patch.object(R.K, "status", return_value={"ok": True, "status": "running"}):
+            rl.handle(json.dumps({"type": "job", "id": "a", "job": "kaggle_run", "args": {"code": "print(1)"}}))
+            rl.handle(json.dumps({"type": "job", "id": "b", "job": "kaggle_status", "args": {"slug": "s"}}))
+        rl.handle(json.dumps({"type": "job", "id": "c", "job": "rm_rf"}))
+        self.assertEqual([m["ok"] for m in sent], [True, True, False])
+        self.assertEqual(sent[2]["result"]["error"], "unknown_job:rm_rf")
+
+    def test_busy_node_refuses_second_job(self):
+        rl, sent = self.make()
+        rl.busy = True
+        rl.handle(json.dumps({"type": "job", "id": "j2", "job": "browse", "args": {}}))
+        self.assertEqual(sent, [{"type": "result", "id": "j2", "ok": False, "error": "busy", "node": "h1"}])
+
+    def test_job_exception_is_contained(self):
+        rl, sent = self.make()
+        with mock.patch.object(R.B, "run_browse", side_effect=RuntimeError("x")):
+            rl.handle(json.dumps({"type": "job", "id": "j3", "job": "browse", "args": {}}))
+        self.assertEqual(sent[0]["result"]["error"], "exception:RuntimeError")
+        self.assertFalse(rl.busy)
+
+    def test_memory_notes_go_to_pickle_queue_and_are_acked(self):
+        rl, sent = self.make()
+        rl.handle(json.dumps({"type": "memory", "notes": [
+            {"id": "n1", "agent": "chatgpt", "type": "rule", "text": "앞으로 보고는  짧게"},
+            {"id": "n2", "agent": "gemini", "text": ""},  # 빈 메모는 버린다
+        ]}))
+        items = HO.listing(self.root)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0]["kind"], items[0]["level"]), ("memory", "warn"))
+        self.assertIn("[chatgpt·rule] 앞으로 보고는 짧게", items[0]["text"])
+        self.assertEqual(sent, [{"type": "memory_ack", "ids": ["n1"], "node": "h1"}])
+        rl.handle(json.dumps({"type": "memory", "notes": [{"id": "n1", "agent": "chatgpt", "text": "again"}]}))
+        self.assertEqual(len(HO.listing(self.root)["items"]), 1)  # 같은 메모 id 는 한 항목
+
+    def test_noise_is_ignored_but_counts_as_alive(self):
+        clock = [T]
+        rl = R.Relay(self.root, "h1", lambda m: None, clock=lambda: clock[0], threaded=False)
+        clock[0] = T + 50
+        for raw in ("pong", "{bad json", json.dumps([1, 2])):
+            rl.handle(raw)
+        self.assertEqual(rl.last_rx, T + 50)
+        clock[0] = T + 99
+        rl.handle(None)  # 받기 시한은 살았다는 표시가 아니다
+        self.assertEqual(rl.last_rx, T + 50)
+
+    def test_hello_lists_caps(self):
+        rl, _ = self.make()
+        h = rl.hello()
+        self.assertEqual((h["type"], h["node"]), ("hello", "h1"))
+        self.assertIn("fetch", h["caps"])
+        self.assertNotIn("render", h["caps"])  # 시험 환경은 FOURAI_BROWSER=0
+
+
+class FakeWS:
+    def __init__(self, script):
+        self.script = list(script)
+        self.sent = []
+        self.closed = False
+
+    def send_text(self, text):
+        self.sent.append(text)
+
+    def recv(self, timeout=None):
+        if not self.script:
+            raise WSClosed("closed 1001 going away")
+        item = self.script.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self, *a):
+        self.closed = True
+
+
+class TestServe(Base):
+    def test_no_bridge_exits(self):
+        self.assertEqual(R.serve(self.root, self.code, "h1", keys={}), 2)
+
+    def test_wss_url_from_bridge(self):
+        self.assertEqual(R.bridge(KEYS), ("wss://hub.example.dev/relay/connect", "tok-123"))
+        self.assertEqual(R.bridge({"FOURAI_BRIDGE_URL": "http://x", "FOURAI_ORACLE_TOKEN": "t"}), ("", ""))
+
+    def test_not_deployed_backs_off_hard(self):
+        waits = []
+
+        def connect(url, headers=None, timeout=None):
+            raise WSError("handshake: http 404", status=404)
+        R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, sleep=waits.append, max_loops=2)
+        self.assertEqual(waits, [R.BACKOFF_HARD_S, R.BACKOFF_HARD_S])
+        st = json.loads((self.root / R.STATE).read_text())
+        self.assertFalse(st["connected"])
+        self.assertIn("404", st["last_error"])
+
+    def test_network_errors_back_off_exponentially(self):
+        waits = []
+
+        def connect(url, headers=None, timeout=None):
+            raise ConnectionRefusedError()
+        R.serve(self.root, self.code, "h1", keys=KEYS, connect=connect, sleep=waits.append, max_loops=4)
+        self.assertEqual(waits, [5, 10, 20, 40])
+
+    def test_connect_hello_job_and_reconnect(self):
+        seen = {}
+        ws = FakeWS([None, json.dumps({"type": "job", "id": "j9", "job": "browse", "args": {"url": "https://e.com"}})])
+
+        def connect(url, headers=None, timeout=None):
+            seen.update(url=url, headers=headers)
+            return ws
+        real = R.Relay
+        with mock.patch.object(R.B, "run_browse", return_value={"ok": True, "text": "t"}), \
+                mock.patch.object(R, "Relay", side_effect=lambda *a, **k: real(*a, **{**k, "threaded": False})):
+            R.serve(self.root, self.code, "h2", keys=KEYS, connect=connect, sleep=lambda s: None, max_loops=1)
+        self.assertEqual(seen["url"], "wss://hub.example.dev/relay/connect?node=h2")
+        self.assertEqual(seen["headers"], {"Authorization": "Bearer tok-123"})
+        hello = json.loads(ws.sent[0])
+        self.assertEqual((hello["type"], hello["node"]), ("hello", "h2"))
+        result = json.loads(ws.sent[1])
+        self.assertEqual((result["type"], result["id"], result["ok"]), ("result", "j9", True))
+        log = (self.root / R.LOG).read_text()
+        self.assertIn('"event": "connected"', log)
+        self.assertIn('"event": "disconnected"', log)
+        self.assertNotIn("tok-123", log + (self.root / R.STATE).read_text())  # 토큰은 기록에 남지 않는다
+
+    def test_silent_connection_is_dropped_and_pinged(self):
+        clock = [T]
+
+        class Quiet(FakeWS):
+            def recv(self, timeout=None):
+                clock[0] += 30
+                return None
+        ws = Quiet([])
+        R.serve(self.root, self.code, "h1", keys=KEYS, connect=lambda *a, **k: ws, clock=lambda: clock[0],
+                sleep=lambda s: None, max_loops=1)
+        self.assertIn("ping", ws.sent)
+        self.assertIn("silent", (self.root / R.LOG).read_text())
+
+    def test_reloads_itself_when_code_changes_and_settles(self):
+        clock = [T]
+        calls = []
+
+        class Idle(FakeWS):
+            def recv(inner, timeout=None):
+                clock[0] += 31
+                if clock[0] > T + 100 and not calls and "changed" not in inner.sent:
+                    (self.code / "four_ai_hub" / "x.py").write_text("x = 2\n")
+                    inner.sent.append("changed")
+                return "pong"
+        ws = Idle([])
+        out = R.serve(self.root, self.code, "h1", keys=KEYS, connect=lambda *a, **k: ws, clock=lambda: clock[0],
+                      sleep=lambda s: None, max_loops=1, execv=lambda *a: calls.append(a))
+        self.assertEqual(out, 0)
+        self.assertTrue(ws.closed)
+        self.assertEqual(calls[0][1][-2:], ["--node", "h1"])
+        self.assertIn("relay_worker.py", calls[0][1][2])
+
+
+class TestWatch(Base):
+    env = {"FOURAI_RELAY": "1", "FOURAI_BROWSER_INSTALL": "0", "FOURAI_BROWSER": "0"}
+
+    def test_disabled_and_no_bridge(self):
+        self.assertEqual(R.check(self.root, self.code, environ={"FOURAI_RELAY": "0"}, keys=KEYS)["verdict"],
+                         "disabled")
+        self.assertEqual(R.check(self.root, self.code, environ=self.env, keys={})["verdict"], "no_bridge")
+
+    def test_dead_worker_is_started_detached_with_cooldown(self):
+        spawned = []
+
+        def spawn(cmd, **kw):
+            spawned.append((cmd, kw))
+        out = R.ensure(self.root, self.code, node="h2", now=T, environ=self.env, keys=KEYS, spawn=spawn)
+        self.assertEqual((out["action"], out["verdict"]), ("restarted", "dead"))
+        cmd, kw = spawned[0]
+        self.assertEqual(cmd[-2:], ["--node", "h2"])
+        self.assertTrue(kw["start_new_session"])
+        self.assertEqual(kw["env"]["FOURAI_NODE"], "h2")
+        again = R.ensure(self.root, self.code, node="h2", now=T + 60, environ=self.env, keys=KEYS, spawn=spawn)
+        self.assertEqual(again["action"], "cooldown")
+        self.assertEqual(len(spawned), 1)
+
+    def test_live_worker_ok_then_hung_then_stale(self):
+        import fcntl
+        fh = open(self.root / R.LOCK, "w")
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(fh.close)
+        code = R.code_fingerprint(self.code)
+        R._write(self.root / R.STATE, {"last_heartbeat": R._now_iso(T), "code": code, "connected": True})
+        self.assertEqual(R.check(self.root, self.code, now=T + 30, environ=self.env, keys=KEYS),
+                         {"verdict": "ok", "connected": True})
+        self.assertEqual(R.check(self.root, self.code, now=T + R.HUNG_S + 1, environ=self.env, keys=KEYS)["verdict"],
+                         "hung")
+        R._write(self.root / R.STATE, {"last_heartbeat": R._now_iso(time.time()), "code": "old"})
+        future = time.time() + R.STALE_GRACE_S + 5
+        R._write(self.root / R.STATE, {"last_heartbeat": R._now_iso(future), "code": "old"})
+        self.assertEqual(R.check(self.root, self.code, now=future, environ=self.env, keys=KEYS)["verdict"], "stale")
+
+    def test_watch_never_raises(self):
+        with mock.patch.object(R, "check", side_effect=RuntimeError("x")):
+            self.assertEqual(R.ensure(self.root, self.code, environ=self.env, keys=KEYS),
+                             {"action": "error", "error": "RuntimeError"})
+
+
+class TestBrowserInstall(Base):
+    env = {"FOURAI_BROWSER": "0", "FOURAI_BROWSER_INSTALL": "1"}
+
+    def test_install_spawns_once_a_day(self):
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        spawned = []
+        out = R.ensure_browser(self.root, self.code, now=T, environ=self.env, spawn=lambda c, **k: spawned.append(c),
+                               disk_free_mb=lambda: 5000)
+        self.assertEqual(out, "install_started")
+        self.assertIn("flock", spawned[0])
+        self.assertEqual(spawned[0][-1], str(self.code / "browser_install.sh"))
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T + 3600, environ=self.env,
+                                          spawn=lambda c, **k: spawned.append(c), disk_free_mb=lambda: 5000),
+                         "cooldown")
+        self.assertEqual(len(spawned), 1)
+
+    def test_install_guards(self):
+        self.assertEqual(R.ensure_browser(self.root, self.code, environ={"FOURAI_BROWSER": "0",
+                                                                         "FOURAI_BROWSER_INSTALL": "0"}), "missing")
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T, environ=self.env), "no_script")
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T, environ=self.env, disk_free_mb=lambda: 300),
+                         "low_disk:300MB")
+        py = self.code / "py"
+        py.write_text("")
+        self.assertEqual(R.ensure_browser(self.root, self.code, environ={"FOURAI_BROWSER_PYTHON": str(py)}), "ready")
+
+
+class TestPublic(Base):
+    def test_public_is_small_and_none_without_state(self):
+        self.assertIsNone(R.public(self.root))
+        R._write(self.root / R.STATE, {"node": "h1", "connected": True, "jobs": 3,
+                                       "last_job": {"type": "browse", "ok": True, "ms": 900, "at": "x",
+                                                    "host": "e.com", "error": None, "via": "fetch"}})
+        pub = R.public(self.root)
+        self.assertEqual(pub["browser"], "missing")
+        self.assertNotIn("host", pub["last_job"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -210,6 +210,7 @@ def cmd_round(args) -> int:
     watch = {}
     if args.bridge and args.quiet and getattr(args, "pipeline", False) and not getattr(args, "standby", False):
         watch = _gemini_watch(store, node)
+        watch["relay"] = _relay_watch(store, node)
     if args.bridge and bridge.configured():
         pulled = bridge.pull()
         _pickle_ack(store, bridge.last_health, node)
@@ -242,6 +243,7 @@ def cmd_round(args) -> int:
                           "lease": (lease or {}).get("why"),
                           "doctor": doc.get("level") or doc.get("action"),
                           "gemini_watch": watch.get("action"),
+                          "relay_watch": (watch.get("relay") or {}).get("action"),
                           "healed": doc.get("healed"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
@@ -447,6 +449,26 @@ def _gemini_watch(store, node: str = "h1") -> dict:
     return out
 
 
+def _relay_watch(store, node: str = "h1") -> dict:
+    """회차마다 상주 relay_worker(원격 브라우저 · 캐글 · 공용 기억 메모 중계)를 본다(four_ai_hub.relay.ensure).
+
+    다시 띄웠으면 자가 치유 이력에 relay 로 남긴다. Chromium 이 없으면 하루 한 번까지 설치를 띄운다.
+    """
+    try:
+        from four_ai_hub import relay as R
+        out = R.ensure(store.root, HERE, node=node)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
+    try:
+        from four_ai_hub import heal as H
+        if out.get("action") in ("restarted", "start_failed"):
+            H.on_worker_restart(store.root, str(out.get("verdict") or "dead"), ok=out["action"] == "restarted",
+                                detail=f"relay {out.get('stopped') or ''}".strip(), node=node)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def _get_kv_error(br):
     """Worker /health 의 kv_last_error(KV 무료 쓰기 한도 소진 등) — 읽기 전용, KV 를 읽지도 않는다."""
     if not br.url:
@@ -527,6 +549,7 @@ def cmd_mirror(args) -> int:
     br = B.Bridge(store)
     os.environ.setdefault("FOURAI_NODE", "h2")
     auto = _selfupdate(store)  # Worker 읽기가 실패해도 설치본 갱신은 한다
+    relay = _relay_watch(store, os.environ.get("FOURAI_NODE") or "h2")  # 2호기도 중계를 맡는다(두 호기 중 여유 있는 쪽)
     if not br.url:
         print(json.dumps({"ok": False, "error": "no_bridge_url", "selfupdate": auto.get("action")}))
         return 1
@@ -560,7 +583,7 @@ def cmd_mirror(args) -> int:
     print(json.dumps({"ok": True, "round": state.get("round_id"), "turn": (state.get("pipeline") or {}).get("current"),
                       "reward": state.get("rl_4ai_reward"), "changed": before != after,
                       "lease": standby.get("why"), "doctor": doc.get("level") or doc.get("action"),
-                      "selfupdate": auto.get("action")}, ensure_ascii=False))
+                      "relay_watch": relay.get("action"), "selfupdate": auto.get("action")}, ensure_ascii=False))
     return 0
 
 
@@ -628,6 +651,30 @@ def cmd_heal(args) -> int:
     from four_ai_hub import heal as H
     print(json.dumps(H.public(root_dir(args)) or {}, ensure_ascii=False, indent=1))
     return 0
+
+
+def cmd_relay(args) -> int:
+    """중계(원격 브라우저 · 캐글 · 메모) — 상주 워커 상태와 지키미 판정. --ensure 면 판정대로 띄운다."""
+    from four_ai_hub import relay as R
+    root = root_dir(args)
+    out = {"public": R.public(root), "check": R.check(root, HERE)}
+    if args.ensure:
+        out["ensure"] = R.ensure(root, HERE, node=os.environ.get("FOURAI_NODE") or args.node)
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0
+
+
+def cmd_browse(args) -> int:
+    """이 호기에서 페이지 하나를 직접 읽는다(중계 점검용) — 글 앞부분 · 링크 수 · 방법."""
+    from four_ai_hub import browse as BR
+    res = BR.run_browse({"url": args.url, "mode": args.mode})
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    else:
+        print(json.dumps({k: res.get(k) for k in ("ok", "status", "via", "title", "final_url", "error", "note", "ms")},
+                         ensure_ascii=False))
+        print((res.get("text") or "")[:args.chars])
+    return 0 if res.get("ok") else 1
 
 
 def cmd_verify(args) -> int:
@@ -727,6 +774,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("inbox"); s.add_argument("--ack", type=int, default=0); s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_inbox)
     s = sub.add_parser("heal"); s.set_defaults(fn=cmd_heal)
+    s = sub.add_parser("relay"); s.add_argument("--ensure", action="store_true")
+    s.add_argument("--node", default="h1"); s.set_defaults(fn=cmd_relay)
+    s = sub.add_parser("browse"); s.add_argument("url"); s.add_argument("--mode", default="auto",
+                                                                        choices=["auto", "fetch", "render"])
+    s.add_argument("--json", action="store_true"); s.add_argument("--chars", type=int, default=1500)
+    s.set_defaults(fn=cmd_browse)
     s = sub.add_parser("doctor"); s.add_argument("--node", default="h1", choices=["h1", "h2", "other"]); s.set_defaults(fn=cmd_doctor)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")
