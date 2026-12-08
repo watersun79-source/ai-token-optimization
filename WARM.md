@@ -132,3 +132,9 @@ W-0123|2026-12-08T05:27:17+09:00|event|이번 주 색인: WARM 120항목 · HOT 
 W-0124|2026-12-08T05:40:01+09:00|rule|06:15·06:40 00bbe92 배포 확인 및 06:20 Claude 보고 전 손대지 않기 규칙 #68cf7673b3ad|notes/inbox-2026-12-08.jsonl#L9
 W-0125|2026-12-08T05:44:03+09:00|rule|클로드가 허락을 요청하는 4-AI 허브/PR/코드 작업은 위험 경계(결제·개인정보·데이터삭제·인스턴스중지) 외 자동 승낙 #a96b32db8a1f|notes/inbox-2026-12-08.jsonl#L10
 W-0126|2026-12-08T06:27:24+09:00|rule|Claude에게 4-AI(ChatGPT·Gemini) 연결 및 무료 원격 브라우저(오라클/오픈소스 Playwright 등) 탐색·연동 지시 #924cc78b0f3b|notes/inbox-2026-12-08.jsonl#L11
+W-0127|2026-12-08T20:24:00+09:00|rule|12-08 06:27 이후 4-AI 허브 변경·남은 일을 공유 기억에 기록·배포(Claude 직접, 피클 작업공간에도 같은 6줄 반영) #eabeee16ebc9|notes/inbox-2026-12-08.jsonl#L12
+W-0128|2026-12-08T20:24:01+09:00|state|4-AI 허브 자가 치유 가동(5무늬 1차 복구, 이력 hub.heal→brief auto_healed, 24h 3회 heal_recurring) #f58aadb2cf6a|notes/inbox-2026-12-08.jsonl#L13
+W-0129|2026-12-08T20:24:02+09:00|rule|피클 세션 시작: get_4ai_brief 의 pickle_inbox·auto_healed 읽고 ack_pickle_inbox {node, seq: ack_upto} 로 받기(무손실 큐) #ee762f7650f8|notes/inbox-2026-12-08.jsonl#L14
+W-0130|2026-12-08T20:24:03+09:00|state|Worker 새 기능(/4ai/dash·ack_pickle_inbox·brief 새 필드) 병합 — 배포 대기(임시 CF 토큰 cf_deploy.py --code-only) #6b9a276c8262|notes/inbox-2026-12-08.jsonl#L15
+W-0131|2026-12-08T20:24:04+09:00|state|1호기 claude_fire_watcher 12-08 10:04 뒤 무발사(fire_watcher_silent) — 피클 SSH 확인 대기 #7dcea517f557|notes/inbox-2026-12-08.jsonl#L16
+W-0132|2026-12-08T20:24:05+09:00|state|구글 클라우드 필수 연락처(보안·기술) 검토 12-09 기한 — 사용자가 콘솔에서 직접(Gemini API 키 프로젝트, 메일 주소 기록 안 함) #e67477336b84|notes/inbox-2026-12-08.jsonl#L17
