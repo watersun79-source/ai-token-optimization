@@ -25,6 +25,9 @@
   gemini_worker_stale gemini_worker 가 설치본과 다른 옛 코드로 돈다(지키미가 30분에 한 번 다시 띄운다)
                     → 이 코드가 남아 있으면 다시 띄우기가 실패하는 것 — gemini-worker.log 확인
   bridge_unaccounted 브리지 Worker 의 오늘 LLM 수(/4ai/health)가 허브 장부보다 5 넘게 많다 → 장부 밖 호출자
+  kv_quota          Worker 가 최근 1시간 안에 KV 쓰기를 한도 오류로 실패했다(/health kv_last_error.quota) — 무료
+                    쓰기 1,000/일 소진. 상태 게시 · 호기 기록이 00:00 UTC(09:00 KST)까지 멈춘다 → 위급
+  kv_write_failing  최근 1시간 안에 한도가 아닌 KV 쓰기 오류 → 경고
 
 알림
   SLACK_WEBHOOK_URL(키 파일, https://hooks.slack.com/ 만) 이 있으면 경고 · 위급 목록이 바뀔 때 한 번,
@@ -74,6 +77,8 @@ FIX = {
     "gemini_worker_stale": "지키미(four_ai_hub/gemini_watch.py)가 자동으로 다시 띄운다. 남아 있으면 1호기 tail -20 ~/4ai-hub/gemini-worker.log",
     "gemini_failing": "오류 코드로 판단: http_400/404 = 모델 이름, http_401/403 = 키(~/.gemini_api_key), http_429 = 한도",
     "bridge_unaccounted": "허브 장부에 안 잡힌 /4ai/llm 호출 — 2호기 대신 돌기 · 다른 스크립트가 같은 토큰으로 부르는지 확인",
+    "kv_quota": "Cloudflare KV 무료 쓰기(1,000/일) 소진 — 09:00 KST 에 풀린다. 잦은 쓰기(호기 push 주기 · 회차 게시) 줄이기",
+    "kv_write_failing": "Worker 의 KV 쓰기 오류 — /health 의 kv_last_error 확인, 이어지면 Cloudflare 상태 확인",
     "render_stale": "사람용 상태판만 영향(4-AI 연동과 무관). Worker 의 RENDER_URL · Render 서비스 정지 여부 확인",
 }
 
@@ -123,10 +128,30 @@ def _bridge_gap(state, llm, now: float) -> str:
     return f"worker={int(w)};hub={int(h)}"
 
 
+KV_ERROR_RECENT_S = 3600
+
+
+def _kv_finding(kv, now: float) -> dict | None:
+    """/health 의 kv_last_error(그 isolate 가 본 마지막 KV 쓰기 오류) — 1시간 안의 것만."""
+    if not isinstance(kv, dict) or not isinstance(kv.get("ts"), (int, float)):
+        return None
+    age = now - float(kv["ts"])
+    if not 0 <= age < KV_ERROR_RECENT_S:
+        return None
+    key = str(kv.get("key") or "?")
+    key = key if key.replace("_", "").replace("-", "").isalnum() and len(key) <= 24 else "other"
+    if kv.get("quota"):
+        return _f("kv_quota", "critical", "worker", f"key={key};age_s={int(age)}")
+    return _f("kv_write_failing", "warn", "worker", f"key={key};age_s={int(age)}")
+
+
 def diagnose(*, state, status, now: float, local: dict | None = None,
-             turn_timeout_s: float = 1800.0, llm: dict | None = None) -> list[dict]:
+             turn_timeout_s: float = 1800.0, llm: dict | None = None, kv: dict | None = None) -> list[dict]:
     """순수 함수 — 공개 상태와 이 호기 정보로 발견 목록을 만든다."""
     out: list[dict] = []
+    kvf = _kv_finding(kv, now)
+    if kvf:
+        out.append(kvf)
     gap = _bridge_gap(state, llm, now)
     if gap:
         out.append(_f("bridge_unaccounted", "warn", "worker", gap))
@@ -300,7 +325,8 @@ def read_mark(root) -> dict:
 
 
 def run(store, *, node: str, state, status, keys_path=None, now=None, force=False,
-        opener=None, git=None, turn_timeout_s: float = 1800.0, llm: dict | None = None) -> dict:
+        opener=None, git=None, turn_timeout_s: float = 1800.0, llm: dict | None = None,
+        kv: dict | None = None) -> dict:
     """한 번 살핀다(30분에 한 번). 돌려주는 값은 크론 출력용 짧은 요약."""
     t = time.time() if now is None else float(now)
     if not enabled():
@@ -313,7 +339,7 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
         local = local_copy(store.repo(), published, mark, t, node, git=git)
     except Exception:  # noqa: BLE001
         local = {"node": node}
-    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm)
+    findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm, kv=kv)
     h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
     h1_silent = not h1 or float(h1.get("age_s") or 0) > NODE_SILENT_S
     holder = (((state or {}).get("hub") or {}).get("lease") or {}).get("holder")

@@ -110,6 +110,21 @@ class TestDiagnose(unittest.TestCase):
                          codes(D.diagnose(state=st, status=healthy_status(), now=T0,
                                           llm={"day": "2000-01-01", "used": 30})))
 
+    def test_kv_write_errors_from_worker_health(self):
+        """Worker /health 의 kv_last_error — KV 무료 쓰기 1,000/일 소진은 위급, 그 밖의 쓰기 오류는 경고(2026-12-08)."""
+        ok = dict(state=healthy_state(), status=healthy_status(), now=T0)
+        quota = {"ts": T0 - 120, "op": "put", "key": "4ai", "detail": "KV put() limit exceeded for the day.", "quota": True}
+        found = D.diagnose(**ok, kv=quota)
+        self.assertIn("critical:kv_quota:worker", codes(found))
+        self.assertNotIn("limit exceeded", json.dumps(found))  # 원문은 싣지 않는다
+        self.assertIn("warn:kv_write_failing:worker",
+                      codes(D.diagnose(**ok, kv={**quota, "quota": False})))
+        self.assertEqual(D.diagnose(**ok, kv={**quota, "ts": T0 - 7200}), [])  # 1시간 지난 오류는 끝난 일
+        self.assertEqual(D.diagnose(**ok, kv=None), [])
+        odd = D.diagnose(**ok, kv={**quota, "key": "https://x.example/?token=abc"})
+        self.assertIn("key=other", odd[0]["detail"])
+        self.assertIn("kv_quota", D.FIX)
+
     def test_turn_age_falls_back_to_pipeline_start(self):
         pl = {"id": "p-" + iso(4000), "turns": [{"agent": "chatgpt"}]}
         self.assertAlmostEqual(D._turn_age(pl, T0), 4000, delta=1)

@@ -383,6 +383,17 @@ def _gemini_watch(store) -> dict:
         return {"action": "error", "error": type(exc).__name__}
 
 
+def _get_kv_error(br):
+    """Worker /health 의 kv_last_error(KV 무료 쓰기 한도 소진 등) — 읽기 전용, KV 를 읽지도 않는다."""
+    if not br.url:
+        return None
+    try:
+        out = _get_public(f"{br.url}/health")
+        return out.get("kv_last_error") if isinstance(out, dict) and isinstance(out.get("kv_last_error"), dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _doctor(store, br, node: str, state=None, status=None) -> dict:
     """허브 의사 — 30분에 한 번(four_ai_hub.doctor). 실패해도 회차 · 베끼기를 막지 않는다.
 
@@ -401,7 +412,7 @@ def _doctor(store, br, node: str, state=None, status=None) -> dict:
         if state is None and br.url:
             state = _get_state(br)
         return D.run(store, node=node, state=state, status=status,
-                     turn_timeout_s=service.turn_timeout_s() or 1800.0, llm=_get_llm(br))
+                     turn_timeout_s=service.turn_timeout_s() or 1800.0, llm=_get_llm(br), kv=_get_kv_error(br))
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
 
