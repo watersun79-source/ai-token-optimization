@@ -138,3 +138,8 @@ W-0129|2026-12-08T20:24:02+09:00|rule|피클 세션 시작: get_4ai_brief 의 pi
 W-0130|2026-12-08T20:24:03+09:00|state|Worker 새 기능(/4ai/dash·ack_pickle_inbox·brief 새 필드) 병합 — 배포 대기(임시 CF 토큰 cf_deploy.py --code-only) #6b9a276c8262|notes/inbox-2026-12-08.jsonl#L15
 W-0131|2026-12-08T20:24:04+09:00|state|1호기 claude_fire_watcher 12-08 10:04 뒤 무발사(fire_watcher_silent) — 피클 SSH 확인 대기 #7dcea517f557|notes/inbox-2026-12-08.jsonl#L16
 W-0132|2026-12-08T20:24:05+09:00|state|구글 클라우드 필수 연락처(보안·기술) 검토 12-09 기한 — 사용자가 콘솔에서 직접(Gemini API 키 프로젝트, 메일 주소 기록 안 함) #e67477336b84|notes/inbox-2026-12-08.jsonl#L17
+W-0133|2026-12-09T04:45:00+09:00|rule|무료 원격 브라우저·캐글/코랩 최대 활용·피클 일일 한도 절약·연결된 모든 AI 앱이 공용 기억을 읽고 쓰게(어느 앱에서든 기억) #1fb424229aa7|notes/inbox-2026-12-09.jsonl#L1
+W-0134|2026-12-09T04:45:01+09:00|rule|피클 일일 한도 절약 5규칙(browse·brief 하나·기억 한 번·전화는 요청 때만·계산은 kaggle) #de7a0d819256|notes/inbox-2026-12-09.jsonl#L2
+W-0135|2026-12-09T04:45:02+09:00|decision|원격 브라우저 = Worker 엣지 읽기 + DO 중계 + 오라클 Chromium(무료), 캐글 CLI 커널, 코랩은 사람이 여는 노트북만 #8222b2c5113f|notes/inbox-2026-12-09.jsonl#L3
+W-0136|2026-12-09T04:45:03+09:00|rule|모든 AI 앱 공용 기억 규칙: 시작 때 /memory 한 번, 새 지시는 remember, 피클이 큐에서 HOT/WARM 으로 들임 #ffcf7a5e37fb|notes/inbox-2026-12-09.jsonl#L4
+W-0137|2026-12-09T04:45:04+09:00|state|원격 브라우저·공용 기억·캐글: 코드 병합·오라클 설치 완료, Worker 배포(CF 임시 토큰)·캐글 토큰(사용자) 대기 #3097ea2bbd64|notes/inbox-2026-12-09.jsonl#L5
