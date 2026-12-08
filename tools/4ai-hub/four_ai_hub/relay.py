@@ -545,10 +545,13 @@ def public(root) -> dict | None:
 
 # ------------------------------------------------------------------ 스스로 시험
 # "원격 브라우저 · 캐글이 되는가"를 사람 · 피클이 슬롯 토큰을 들고 매번 불러 보지 않아도 공개 상태(hub.relay.selftest)로
-# 보이게 한다. 회차(10분)가 부르고, 때가 된 것만 한다: Chromium 6시간 · 캐글 24시간에 한 번. 느림 모드(steal)면 미룬다.
+# 보이게 한다. 회차(10분)가 부르고, 때가 된 것만 한다: Chromium 6시간 · 캐글 24시간에 한 번.
+# 느림 모드(steal)면 Chromium 은 24시간에 한 번으로 늦춘다 — 상태를 게시하는 1호기가 거의 늘 느림 모드라 아예 미루면
+# 결과가 영영 안 보인다. 캐글은 계산이 캐글에서 돌므로(여기서는 CLI 한 번) 미루지 않는다.
 SELFTEST = "relay-selftest.json"
 SELFTEST_URL = "https://example.com/"
 SELFTEST_RENDER_EVERY_S = 6 * 3600
+SELFTEST_RENDER_SLOW_EVERY_S = 24 * 3600
 SELFTEST_KAGGLE_EVERY_S = 24 * 3600
 SELFTEST_KAGGLE_WAIT_S = 45 * 60
 SELFTEST_CODE = "print(6 * 7)"
@@ -577,8 +580,9 @@ def selftest(root, now: float | None = None, environ=None, slow: bool | None = N
     did = {}
 
     r = st.get("render") or {}
-    if t - (_ts(r.get("at")) or 0) >= SELFTEST_RENDER_EVERY_S:
-        if slow:
+    age = t - (_ts(r.get("at")) or 0)
+    if age >= SELFTEST_RENDER_EVERY_S:
+        if slow and age < SELFTEST_RENDER_SLOW_EVERY_S:
             did["render"] = "deferred_slow"
         elif not B.browser_python(environ):
             st["render"] = {"at": _now_iso(t), "ok": False, "error": "browser_missing"}
@@ -617,8 +621,6 @@ def selftest(root, now: float | None = None, environ=None, slow: bool | None = N
     elif t - (_ts(k.get("at")) or 0) >= SELFTEST_KAGGLE_EVERY_S:
         if not ready:
             did["kaggle"] = "not_configured"
-        elif slow:
-            did["kaggle"] = "deferred_slow"
         else:
             res = (kaggle_run or K.run)(root, {"code": SELFTEST_CODE, "internet": False}, environ=environ)
             if res.get("ok"):
