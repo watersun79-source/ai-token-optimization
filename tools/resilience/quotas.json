@@ -10,6 +10,7 @@
     "claude_routine_runs": {"limit": 22, "window": "day_kst", "warn": 0.8, "reported": "오라클 claude_fire_watcher CLAUDE_FIRE_DAILY_CAP 24(00:00 KST 초기화). 실행마다 Claude 구독 사용량을 쓴다"},
     "copilot_claude": {"limit": 45, "window": "month_utc", "warn": 0.8, "reported": "Copilot Free 월 약 50회(크레딧 전환 뒤 불확실)"},
     "cf_requests": {"limit": 90000, "window": "day_utc", "warn": 0.8, "reported": "Workers Free 하루 100,000 요청"},
+    "cf_kv_reads": {"limit": 90000, "window": "day_utc", "warn": 0.8, "reported": "KV Free 하루 100,000 읽기"},
     "cf_kv_writes": {"limit": 900, "window": "day_utc", "warn": 0.7, "reported": "KV Free 하루 1,000 쓰기(2026-12-07 소진 사고)"},
     "neon_cu_hours": {"limit": 90, "window": "month_utc", "warn": 0.8, "reported": "Neon Free 프로젝트당 월 100 CU-시간"},
     "kaggle_gpu_hours": {"limit": 27, "window": "week_utc", "warn": 0.8, "reported": "Kaggle 주 약 30 GPU 시간(초기화 요일 미확인)"}

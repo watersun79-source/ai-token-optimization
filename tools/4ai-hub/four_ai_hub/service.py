@@ -126,6 +126,17 @@ def hub_info(store: HubStore | None = None) -> dict | None:
     return info
 
 
+def _attach_usage(store: HubStore, state: dict) -> None:
+    """모든 AI · 서버 사용량(four_ai_hub/usage.py)을 맨 위 usage 로 — 상태 지문에는 들지 않는다."""
+    try:
+        from . import usage as U
+        snap = U.snapshot(store)
+        if snap:
+            state["usage"] = snap
+    except Exception:  # noqa: BLE001
+        pass
+
+
 FIRE_STATS = "fire-stats.json"
 # claude 차례가 열렸는데 감시가 이만큼(회차 한 번) Fire 를 보내지 않으면 30분 시한을 기다리지 않고 넘긴다.
 # 2026-12-08 10:04~12:40 KST: 허브 장부는 '몫 안'(12/22 + 여유 3)이라 차례를 열었지만 감시는 자기 규칙으로
@@ -459,6 +470,7 @@ def run_round(store: HubStore, question: str | None = None, allow_mock: bool = T
             state["pipeline_handoff"] = None
         state["state_sha16"] = sha256_hex(json.dumps(state, ensure_ascii=False, sort_keys=True))[:16]
         state["hub"] = hub_info(store)  # 지문 계산 뒤에 붙인다 — 배포 정보가 회차 내용 지문을 바꾸지 않게
+        _attach_usage(store, state)
         store.write_state(state)
         _merge_fleet(store, state)
 
@@ -627,6 +639,7 @@ def _publish_pipeline_state(store: HubStore, p: dict) -> dict:
         st["pipeline_handoff"] = None
     st["pipeline_at"] = now_iso()
     st["hub"] = hub_info(store)
+    _attach_usage(store, st)
     store.write_state(st)
     _merge_fleet(store, st)
     return st
