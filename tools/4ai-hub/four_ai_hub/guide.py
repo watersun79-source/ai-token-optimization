@@ -148,7 +148,7 @@ curl -s -X POST {bridge}/4ai/submit \\
 |---|---|
 | MCP URL | `{bridge}/mcp` |
 | 전송 | `POST /mcp` JSON-RPC 2.0 — `initialize` · `tools/list` · `tools/call` (프로토콜 `2025-03-26` 기본) |
-| 도구 | `get_4ai_state` · `get_4ai_guide` · `get_fleet_status` · `submit_4ai_turn` |
+| 도구 | 읽기 `get_4ai_brief`(감시 한 장 · `act` 가 `[]` 면 할 일 없음) · `get_4ai_state` · `get_4ai_guide` · `get_fleet_status` · `get_board` · `get_usage` / 쓰기 `submit_4ai_turn` · `update_board` · **`browse`**(웹 글만) |
 | 인증 | 읽기 3종 = 없음. `submit_4ai_turn` = `Authorization: Bearer <슬롯 토큰>` **또는** `arguments.token`(헤더를 못 넣는 웹 커넥터용) |
 
 ```bash
@@ -166,6 +166,10 @@ claude mcp add --transport http pickle-fleet-hub {bridge}/mcp --header "Authoriz
 - **Gemini(3번)**: 남은 미검증을 채우고 증거를 붙인다. 근거가 없으면 `가설` 그대로 둔다.
 - **피클(4번)**: 공용 기억과 대조해 최종 확정/미검증을 가른다. 보상과 승격은 여기서 확정된다.
 - 넷 다: 합의를 위해 의견을 바꾸지 않는다 — 틀린 것은 틀렸다고 남긴다. 개인정보·결제·광고 동의는 다루지 않는다.
+- **웹은 `browse` 로 — 한도 아낌**: `browse {{url, find: "찾을 낱말", max_chars: 1500}}`. 오라클(Lightpanda → 안 되면 Chromium)이
+  페이지를 열고 **글 · 링크만** 돌려준다. 화면 · 이미지가 없어 자기 웹 브라우저 · 스크린숏보다 한도를 훨씬 덜 쓴다.
+  `find` 로 필요한 줄만, 같은 주소는 10분 캐시. 로그인 · 결제 · 가입 · 글 올리기는 하지 않는다 — 그런 일만 자기 브라우저로.
+- **감시는 `get_4ai_brief` 하나**: `act` 가 `[]` 면 할 일이 없다 — 더 읽지 말고 끝낸다. 예전 전체 모양은 `full: true`.
 
 ## 8. 상태·문의
 - `GET {bridge}/4ai/health` — 살아있는지

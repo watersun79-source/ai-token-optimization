@@ -446,3 +446,78 @@ def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page, c
     if first.get("ok"):
         first["note"] = f"render 실패({second.get('error')}) — 가벼운 받기 결과"
     return first
+
+
+# ── 글 줄이기 · 원격 browse(Claude 세션용, 2026-12-10) ──────────────────────────────
+# 사용자: "클로드는 효율적인 원격 웹브라우저 있으면 적용해줘" — Claude Code 세션은 이 CLI 하나로 웹을 글만 읽는다.
+# find · max_chars 는 Worker browseResult 와 같은 규칙(일치 줄 앞뒤 한 줄, OR 낱말). 이 호기에 render 가 없고
+# 슬롯 · 오라클 토큰이 있으면 Worker MCP browse(오라클 Lightpanda → Chromium)로 넘긴다.
+
+def find_lines(text: str, find: str) -> tuple[str, int | None, list[str]]:
+    """find 낱말(공백 · 쉼표 · | 로 OR)이 든 줄과 앞뒤 한 줄만. (글, 일치 줄 수, 낱말들)."""
+    terms = [t for t in re.split(r"\s*[|,]\s*|\s+", str(find or "").lower()) if t][:10]
+    if not terms:
+        return text, None, []
+    lines = text.split("\n")
+    keep, matched = set(), 0
+    for i, ln in enumerate(lines):
+        low = ln.lower()
+        if any(t in low for t in terms):
+            matched += 1
+            keep.update(j for j in (i - 1, i, i + 1) if 0 <= j < len(lines))
+    out, prev = [], -2
+    for i in sorted(keep):
+        if i != prev + 1 and out:
+            out.append("…")
+        if lines[i].strip():
+            out.append(lines[i])
+        prev = i
+    return "\n".join(out), matched, terms
+
+
+def filter_result(res: dict, find: str = "", max_chars: int = 1500, links: bool = False) -> dict:
+    """run_browse 결과를 find · max_chars 로 줄인다(본문 text · 링크 links · 일치 수 find_matched · 잘림 cut)."""
+    body = res.get("text") or ""
+    total = len(body)
+    matched, terms = None, []
+    if find:
+        body, matched, terms = find_lines(body, find)
+    max_chars = max(200, min(int(max_chars or 1500), 12000))
+    out = {k: res.get(k) for k in ("ok", "status", "via", "title", "final_url", "error", "note", "fallback", "peak_mb", "ms")}
+    out.update(text=body[:max_chars], total_chars=total, cut=len(body) > max_chars, find_matched=matched)
+    if links:
+        ls = res.get("links") or []
+        if terms:
+            ls = [x for x in ls if any(t in f"{x[0]} {x[1]}".lower() for t in terms)]
+        out["links"] = ls[:30]
+    return out
+
+
+def needs_remote(res: dict) -> bool:
+    """이 호기에서 render 를 못 해 JS 페이지를 다 읽지 못했다(원격 browse 로 넘길 때)."""
+    note = str(res.get("note") or "") + " " + str(res.get("error") or "")
+    return "browser_missing" in note or "chromium 미설치" in note or (not res.get("ok") and "render" in note)
+
+
+def remote_browse(bridge: str, token: str, args: dict, timeout: float = 60, opener=None) -> tuple[bool, str]:
+    """Worker MCP browse 를 부른다 — (성공, 글). 토큰은 헤더로만, 글에 되돌리지 않는다."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "browse", "arguments": {k: v for k, v in args.items() if v not in (None, "", False)}}}).encode()
+    req = urllib.request.Request(f"{bridge.rstrip('/')}/mcp", data=body, method="POST", headers={
+        "content-type": "application/json", "accept": "application/json, text/event-stream",
+        "authorization": f"Bearer {token}", "User-Agent": "pickle-4ai-hub/1.0"})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as resp:
+            raw = resp.read(400_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return False, f"remote_http_{exc.code}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"remote_unreachable: {type(exc).__name__}"
+    if raw.lstrip().startswith("event:") or "\ndata:" in raw:
+        raw = "\n".join(ln[5:].strip() for ln in raw.splitlines() if ln.startswith("data:"))
+    try:
+        r = json.loads(raw).get("result") or {}
+    except ValueError:
+        return False, "remote_bad_json"
+    text = "\n".join(c.get("text", "") for c in r.get("content") or [] if isinstance(c, dict))
+    return (not r.get("isError")), text
