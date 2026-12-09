@@ -59,6 +59,11 @@ class TestVerify(unittest.TestCase):
         self.assertEqual(subprocess.run(["git", "-C", str(self.repo), "worktree", "list"], capture_output=True,
                                         text=True).stdout.count("\n"), 1)
 
+    def test_commands_run_in_bash(self):
+        self.branch("w4", {"a.py": "A = 4\n"})
+        res = V.verify(self.repo, "w4", ["a.py"], ["true | false; exit ${PIPESTATUS[0]}"], fetch=False)
+        self.assertTrue(res["ok"], res)  # 2026-12-10 시범: /bin/sh 는 PIPESTATUS 를 몰라 통과한 시험을 실패로 봤다
+
     def test_cli_requires_allow(self):
         with self.assertRaises(SystemExit):
             V.main(["--branch", "x", "--no-fetch"])
