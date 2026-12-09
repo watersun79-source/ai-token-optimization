@@ -33,6 +33,7 @@ if str(HERE) not in sys.path:
 from four_ai_hub import bridge as B  # noqa: E402
 from four_ai_hub import guide as G  # noqa: E402
 from four_ai_hub import pipeline as PL  # noqa: E402
+from four_ai_hub import solo as SOLO  # noqa: E402
 from four_ai_hub import memory, service  # noqa: E402
 from adapters.base import load_keys  # noqa: E402
 from four_ai_hub.schema import AGENTS, validate_submission  # noqa: E402
@@ -222,6 +223,10 @@ def cmd_round(args) -> int:
     pushed = None
     if args.bridge and bridge.configured():
         pushed = bridge.publish(result.get("state"))
+    solo = {}
+    if args.bridge and args.quiet and getattr(args, "pipeline", False) and not getattr(args, "standby", False):
+        # 판에서 ChatGPT 하나에게 맡긴 일(폰 /m · 다른 AI) — 회차 뒤에, 장부 · 고르게 쓰기 안에서 하나만.
+        solo = SOLO.chatgpt_tick(store)
     _steal(store, ticks0, node)
     auto = _selfupdate(store)
     doc = {}
@@ -245,6 +250,7 @@ def cmd_round(args) -> int:
                           "gemini_watch": watch.get("action"),
                           "relay_watch": (watch.get("relay") or {}).get("action"),
                           "healed": doc.get("healed"),
+                          "solo": solo.get("action"),
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
