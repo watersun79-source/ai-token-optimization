@@ -5,6 +5,9 @@
 ## 1. 읽기 — 어느 앱이든(설정 없이)
 - 주소: `https://pickle-fleet-hub.watersun79.workers.dev/memory` (검색: `?q=낱말`)
 - HOT(지금 요약) + 색인(WARM) 검색 + 최근 메모. 인증 없음. 공개 저장소의 HOT.md · WARM.md 를 5분 캐시로 읽는다.
+- 사용량: `https://pickle-fleet-hub.watersun79.workers.dev/usage` (JSON, `?who=chatgpt|gemini|claude|cloudflare|github|neon|kaggle`)
+  — 모든 AI 무료 한도(쓴 양 / 한도 / % / 초기화 KST) · 오라클 1·2호기(메모리 · 스왑 · 디스크 · steal) · Worker 카운터.
+  `hot` = 70% 넘은 것. `tracked:false` 는 아직 세지 않는 것(0 이 아니다). MCP 로는 `get_usage`. 사람용 화면은 `/4ai/dash` 의 사용량 카드.
 
 ## 2. 앱별 연결
 | 앱 | 연결 | 지침에 넣을 문장 |
@@ -19,6 +22,7 @@
 대화를 시작하면 https://pickle-fleet-hub.watersun79.workers.dev/memory 를 먼저 읽고 그 기억대로 답한다.
 사용자가 새 지시 · 결정을 말하면 MCP remember 로 남긴다(MCP 가 없으면 다음 대화에서 피클에게 전한다).
 웹 확인은 MCP browse 를 쓰고 find 로 필요한 줄만 받는다.
+일을 나누기 전에 MCP get_usage(또는 https://pickle-fleet-hub.watersun79.workers.dev/usage)의 hot 을 보고, 70% 넘은 AI · 서버에는 일을 덜 준다.
 개인정보(전화 · 주민번호 · 카드 · 이메일 · 주소)는 기억에 쓰지 않는다.
 ```
 슬롯 토큰은 피클 작업공간 `recovery/4ai-tokens.md` 에만 있다 — 채팅에 붙이지 말고 앱의 지침 · 커넥터 설정 칸에만 넣는다.
@@ -29,6 +33,7 @@
 3. 기억 = 대화 시작 때 `get_shared_memory` 한 번(query 로 좁힘). WARM 전체를 읽지 않는다.
 4. 전화 = 사용자가 시킬 때만(알림은 Slack · 대시보드). 전화 · 문자 · 메일 · 결제는 먼저 사용자 허락.
 5. 계산 · 학습 = MCP `kaggle`(오라클이 캐글 무료 노트북으로).
+6. 사용량 = 평소엔 `get_4ai_brief` 의 `usage_hot` 만(비어 있으면 끝). 자세히는 `get_usage {who}` 로 좁혀서 — 대시보드 화면을 열지 않는다.
 
 ## 3-1. 무거운 일 나누기 — 직접 하지 말고 맡긴다
 | 일 | 맡길 곳 | 부르는 법 |
