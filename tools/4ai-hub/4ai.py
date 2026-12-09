@@ -659,6 +659,20 @@ def cmd_heal(args) -> int:
     return 0
 
 
+def cmd_usage(args) -> int:
+    """모든 AI · 서버 사용량 한 장(four_ai_hub/usage.py). --json 이면 JSON, --cf-check 면 Cloudflare 분석을 지금 묻는다."""
+    from four_ai_hub import usage as U
+    store = HubStore(root_dir(args))
+    if args.cf_check:
+        from adapters.base import load_keys
+        cf = U.cf_usage(store.root, __import__("time").time(), load_keys(), force=True)
+        print(json.dumps(cf if cf is not None else {"error": "cf_not_configured"}, ensure_ascii=False, indent=1))
+        return 0 if cf and not cf.get("error") else 1
+    snap = U.snapshot(store, node=os.environ.get("FOURAI_NODE", ""))
+    print(json.dumps(snap, ensure_ascii=False, indent=1) if args.json else U.render_text(snap), end="" if not args.json else "\n")
+    return 0
+
+
 def cmd_copilot(args) -> int:
     """claude 칸 대체 경로(Copilot CLI) — 상태. --check 면 실제로 한 번 불러 설치를 확인한다(요청 1회)."""
     from adapters import copilot_adapter
@@ -792,6 +806,8 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_inbox)
     s = sub.add_parser("heal"); s.set_defaults(fn=cmd_heal)
     s = sub.add_parser("copilot"); s.add_argument("--check", action="store_true"); s.set_defaults(fn=cmd_copilot)
+    s = sub.add_parser("usage"); s.add_argument("--json", action="store_true"); s.add_argument("--cf-check", action="store_true")
+    s.set_defaults(fn=cmd_usage)
     s = sub.add_parser("relay"); s.add_argument("--ensure", action="store_true")
     s.add_argument("--node", default="h1"); s.set_defaults(fn=cmd_relay)
     s = sub.add_parser("browse"); s.add_argument("url"); s.add_argument("--mode", default="auto",

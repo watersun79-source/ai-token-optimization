@@ -28,7 +28,8 @@ TIMEOUT = 20
 # 바뀐 것이 없어도 이 간격마다 한 번은 올린다 — 보는 쪽이 허브가 살아 있는지 `pipeline_at` 으로 안다.
 HEARTBEAT_S = 30 * 60
 # 올릴 때마다 바뀌지만 내용은 아닌 필드 — 지문에서 뺀다.
-VOLATILE_FIELDS = ("pipeline_at",)
+# usage(four_ai_hub/usage.py): 숫자만 바뀌었다고 다시 올리지 않는다 — 다른 내용 · 30분 심장 박동 때 함께 간다.
+VOLATILE_FIELDS = ("pipeline_at", "usage")
 
 
 def state_fingerprint(state: dict | None) -> str:
