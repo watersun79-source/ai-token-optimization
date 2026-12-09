@@ -460,6 +460,34 @@ def handle_turn(store: HubStore, key: str) -> dict:
     return {"action": "submitted", **event}
 
 
+# ---------------------------------------------------------------- 단독 일(협업 판)
+
+def gemini_solo(store: HubStore, key: str, now: float | None = None) -> dict:
+    """쉬는 틈에 Gemini 하나에게 맡긴 일(폰 /m · 다른 AI) 하나 — 판 · 10분 간격 · 쉼은 four_ai_hub.solo 가 본다.
+
+    한도 장부를 그대로 쓴다: 모든 모델이 쉬면 부르지 않고 todo 로 둔다. 실패해도 워커는 계속 돈다.
+    """
+    try:
+        from four_ai_hub import solo as S
+        if not S.enabled():
+            return {"action": "off"}
+        ledger = L.open_ledger(store.root, store.repo())
+
+        def models():
+            return (ledger.usable(MODELS) if ledger else list(MODELS)) or []
+
+        def ready():
+            return None if models() else "quota_cooldown"
+
+        def ask(prompt: str):
+            model, text, _usage, attempts = call_gemini(key, prompt, models(), ledger)
+            return (text, "") if model else (None, fail_code(attempts))
+
+        return S.run(store.root, "gemini", ready, ask, now=now)
+    except Exception as exc:  # noqa: BLE001 - 워커는 죽지 않는다
+        return {"action": "error", "error": type(exc).__name__}
+
+
 # ---------------------------------------------------------------- 본체
 
 def acquire_lock():
@@ -513,6 +541,11 @@ def main() -> int:
                                             "sec": adv.get("sec"), "error": adv.get("error")}
                 if out.get("action") == "submitted":
                     state["last_turn_at"] = now_iso()
+                if out.get("action") == "idle" and not (adv and adv.get("action") not in ("idle", "busy")):
+                    solo = gemini_solo(store, key)
+                    if solo.get("action") in ("done", "blocked", "deferred", "error"):
+                        state["last_solo"] = {**solo, "at": now_iso()}
+                        log({"event": "solo", **solo})
                 if adv and adv.get("action") == "completed":
                     state["last_4of4_at"] = now_iso()
                 ledger = L.open_ledger(store.root, store.repo())
