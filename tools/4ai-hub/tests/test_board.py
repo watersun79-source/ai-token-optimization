@@ -210,5 +210,12 @@ class TestCli(unittest.TestCase):
         self.assertEqual(B.cli_body("update", args), {"action": "update", "state": "done", "id": "T3", "note": "끝", "as": "gemini"})
 
 
+class TestDeployed(unittest.TestCase):
+    def test_board_files_ship_to_oracle(self):
+        from four_ai_hub import selfupdate as SU
+        self.assertIn("four_ai_hub/board.py", SU.DEPLOY_FILES)
+        self.assertIn("tests/test_board.py", SU.DEPLOY_FILES)
+
+
 if __name__ == "__main__":
     unittest.main()
