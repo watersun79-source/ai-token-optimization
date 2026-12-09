@@ -142,7 +142,7 @@ class TestRender(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.py = self.tmp / "python"
         self.py.write_text("")
-        self.env = {"FOURAI_BROWSER": "1", "FOURAI_BROWSER_PYTHON": str(self.py)}
+        self.env = {"FOURAI_BROWSER": "1", "FOURAI_BROWSER_PYTHON": str(self.py), "FOURAI_LIGHTPANDA": "0"}
         mem = self.tmp / "meminfo"
         mem.write_text("MemTotal: 960000 kB\nMemAvailable: 600000 kB\n")
         p = mock.patch.dict(os.environ, {"FOURAI_MEMINFO": str(mem)})
@@ -183,6 +183,61 @@ class TestRender(unittest.TestCase):
         bad = lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Traceback\nboom")  # noqa: E731
         self.assertEqual(B.render_page("https://e.com/", check=OK, environ=self.env, run=bad)["error"],
                          "render_failed:1:boom")
+
+    def lp(self):
+        exe = self.tmp / "lightpanda"
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        return {**self.env, "FOURAI_LIGHTPANDA": "1", "FOURAI_LIGHTPANDA_BIN": str(exe)}, str(exe)
+
+    def test_lightpanda_first_then_chromium(self):
+        env, exe = self.lp()
+        run, calls = self.fake_run({"ok": True, "text": "본문", "via": "lightpanda", "peak_mb": 30})
+        out = B.render_page("https://example.com/", check=OK, environ=env, run=run)
+        self.assertEqual((out["via"], out["peak_mb"]), ("lightpanda", 30))
+        job = calls[0][1]
+        self.assertEqual((job["engines"], job["lightpanda"]), (["lightpanda", "chromium"], exe))
+        # 꺼 두면 예전처럼 Chromium 만
+        run, calls = self.fake_run({"ok": True, "text": "본문"})
+        B.render_page("https://example.com/", check=OK, environ=self.env, run=run)
+        self.assertEqual(calls[0][1]["engines"], ["chromium"])
+        self.assertNotIn("lightpanda", calls[0][1])
+
+    def test_low_memory_leaves_only_lightpanda(self):
+        env, _ = self.lp()
+        mid = self.tmp / "mid"
+        mid.write_text("MemAvailable: 153600 kB\n")  # 150MB — Chromium 은 못 띄우고 Lightpanda 는 된다
+        run, calls = self.fake_run({"ok": True, "text": "본문", "via": "lightpanda"})
+        with mock.patch.dict(os.environ, {"FOURAI_MEMINFO": str(mid)}):
+            self.assertTrue(B.render_page("https://e.com/", check=OK, environ=env, run=run)["ok"])
+            self.assertEqual(calls[0][1]["engines"], ["lightpanda"])
+        low = self.tmp / "low"
+        low.write_text("MemAvailable: 100000 kB\n")
+        with mock.patch.dict(os.environ, {"FOURAI_MEMINFO": str(low)}):
+            self.assertEqual(B.render_page("https://e.com/", check=OK, environ=env, run=run)["error"],
+                             "low_memory:97MB")
+
+    def test_lightpanda_state(self):
+        venv = self.tmp / "venv"
+        (venv / "bin").mkdir(parents=True)
+        env = {"FOURAI_BROWSER_VENV": str(venv)}
+        self.assertEqual(B.lightpanda_state({**env, "FOURAI_LIGHTPANDA": "0"}), "off")
+        self.assertEqual(B.lightpanda_state(env), "missing")
+        (venv / "lightpanda.status").write_text("unsupported:glibc_2.31<2.35\n")
+        self.assertEqual(B.lightpanda_state(env), "unsupported:glibc_2.31<2.35")
+        (venv / "lightpanda.status").write_text("ok 1.0.7\n")  # 됐다더니 파일이 없다 — 다시 깔아야 한다
+        self.assertEqual(B.lightpanda_state(env), "missing")
+        exe = venv / "bin" / "lightpanda"
+        exe.write_text("")
+        self.assertEqual(B.lightpanda_state(env), "missing")  # 실행 권한이 없으면 없는 것
+        exe.chmod(0o755)
+        self.assertEqual(B.lightpanda_state(env), "ready")
+        self.assertEqual(B.lightpanda_bin(env), str(exe))
+
+    def test_install_script_pins_the_same_version(self):
+        sh = (Path(B.__file__).resolve().parents[1] / "browser_install.sh").read_text(encoding="utf-8")
+        self.assertIn(f'LP_VERSION="{B.LIGHTPANDA_VERSION}"', sh)
+        self.assertEqual(sh.count("sha="), 2)  # x86_64 · aarch64 둘 다 해시로 확인
 
     def test_clean_actions_limits(self):
         acts = [{"click": "a"}] * 20
@@ -288,3 +343,40 @@ class TestRunBrowse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRenderEnginePick(unittest.TestCase):
+    """browser_render.py 의 엔진 고르기 규칙 — Playwright 없이 import 된다."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib
+        cls.R = importlib.import_module("browser_render")
+
+    def test_fallback_reason(self):
+        f = self.R.fallback_reason
+        self.assertEqual(f({"ok": False, "error": "lightpanda_start:1:"}, False), "error")
+        self.assertEqual(f({"ok": True, "partial": True, "text": "x" * 500}, False), "partial")
+        self.assertEqual(f({"ok": True, "text": "  짧다 "}, False), "empty")
+        self.assertIsNone(f({"ok": True, "text": "x" * 500}, False))
+        # 동작을 이미 했으면(보내기가 두 번 될 수 있다) 실패여도 다시 열지 않는다
+        self.assertIsNone(f({"ok": False, "error": "x"}, True))
+
+    def test_better(self):
+        b = self.R.better
+        ok_short, ok_long, bad = {"ok": True, "text": "ab"}, {"ok": True, "text": "abcd"}, {"ok": False}
+        self.assertIs(b(None, bad), bad)
+        self.assertIs(b(bad, ok_short), ok_short)
+        self.assertIs(b(ok_short, bad), ok_short)
+        self.assertIs(b(ok_long, ok_short), ok_long)
+        self.assertIs(b(ok_short, ok_long), ok_long)
+
+    def test_lightpanda_cmd(self):
+        cmd = self.R.lightpanda_cmd("/x/lightpanda", 9333, 30, environ={}, which=lambda n: "/usr/bin/timeout")
+        self.assertEqual(cmd[:4], ["timeout", "-k", "2", "30"])  # 이 프로세스가 죽어도 고아로 남지 않는다
+        for flag in ("--block-private-networks", "--host", "127.0.0.1", "--port", "9333", "serve"):
+            self.assertIn(flag, cmd)
+        bare = self.R.lightpanda_cmd("/x/lightpanda", 9333, 1, environ={"FOURAI_LIGHTPANDA_ARGS": "--http-proxy p"},
+                                     which=lambda n: None)
+        self.assertEqual(bare[0], "/x/lightpanda")
+        self.assertEqual(bare[-2:], ["--http-proxy", "p"])

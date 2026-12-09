@@ -271,7 +271,8 @@ class TestCapsRefresh(Base):
 
 
 class TestSelftest(Base):
-    env = {"FOURAI_RELAY": "1", "FOURAI_RELAY_SELFTEST": "1", "FOURAI_BROWSER_PYTHON": sys.executable}
+    env = {"FOURAI_RELAY": "1", "FOURAI_RELAY_SELFTEST": "1", "FOURAI_BROWSER_PYTHON": sys.executable,
+           "FOURAI_LIGHTPANDA": "0"}
 
     def run_once(self, now, slow=False, browse=None, kstatus=None, krun=None, ready=True):
         return R.selftest(self.root, now=now, environ=self.env, slow=slow,
@@ -334,6 +335,30 @@ class TestSelftest(Base):
         self.run_once(T)
         R._write(self.root / R.STATE, {"node": "h2", "connected": True})
         self.assertTrue(R.public(self.root)["selftest"]["render"]["ok"])
+
+    def test_new_lightpanda_is_tested_at_once_even_in_slow_mode_then_on_schedule(self):
+        venv = self.root / "venv"
+        (venv / "bin").mkdir(parents=True)
+        lp = venv / "bin" / "lightpanda"
+        lp.write_text("#!/bin/sh\n")
+        lp.chmod(0o755)
+        self.env = {**self.env, "FOURAI_LIGHTPANDA": "1", "FOURAI_BROWSER_VENV": str(venv)}
+        old = {"render": {"at": R._now_iso(T - 600), "ok": True, "ms": 9000}, "kaggle": {"at": R._now_iso(T - 600)}}
+        R._write(self.root / R.SELFTEST, old)
+        lp_res = lambda a, environ=None: {"ok": True, "via": "lightpanda", "title": "Example Domain",  # noqa: E731
+                                          "text": "x", "peak_mb": 26}
+        self.assertEqual(self.run_once(T, slow=True, browse=lp_res), {"render": "ok"})
+        pub = R.selftest_public(self.root)["render"]
+        self.assertEqual((pub["ok"], pub["via"], pub["peak_mb"]), (True, "lightpanda", 26))
+        self.assertNotIn("lp", pub)
+        # 한 번 시험했으면 원래 주기(느림 모드 24시간)로
+        self.assertEqual(self.run_once(T + 7 * 3600, slow=True, browse=lp_res), {"render": "deferred_slow"})
+
+    def test_chromium_fallback_is_still_ok_and_noted(self):
+        res = lambda a, environ=None: {"ok": True, "via": "chromium", "title": "Example Domain", "text": "x",  # noqa: E731
+                                       "fallback": "lightpanda:error:lightpanda_start:1:"}
+        self.assertEqual(self.run_once(T, browse=res)["render"], "ok")
+        self.assertEqual(R.selftest_public(self.root)["render"]["fallback"], "lightpanda:error:lightpanda_start:1:")
 
 
 class TestWatch(Base):
@@ -406,7 +431,52 @@ class TestBrowserInstall(Base):
                          "low_disk:300MB")
         py = self.code / "py"
         py.write_text("")
-        self.assertEqual(R.ensure_browser(self.root, self.code, environ={"FOURAI_BROWSER_PYTHON": str(py)}), "ready")
+        self.assertEqual(R.ensure_browser(self.root, self.code, environ={"FOURAI_BROWSER_PYTHON": str(py),
+                                                                         "FOURAI_LIGHTPANDA": "0"}), "ready")
+
+    def lp_env(self):
+        py = self.code / "py"
+        py.write_text("")
+        venv = self.code / "venv"
+        (venv / "bin").mkdir(parents=True, exist_ok=True)
+        return {"FOURAI_BROWSER_PYTHON": str(py), "FOURAI_BROWSER_VENV": str(venv)}, venv
+
+    def test_lightpanda_only_install_once_a_day_when_chromium_ready(self):
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        env, venv = self.lp_env()
+        spawned = []
+        out = R.ensure_browser(self.root, self.code, now=T, environ=env, spawn=lambda c, **k: spawned.append(c),
+                               disk_free_mb=lambda: 600)
+        self.assertEqual(out, "lightpanda_install_started")
+        self.assertEqual(spawned[0][-2:], [str(self.code / "browser_install.sh"), "lightpanda"])
+        # 하루 안에는 다시 띄우지 않는다 — Chromium 은 그대로 쓸 수 있다
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T + 3600, environ=env,
+                                          spawn=lambda c, **k: spawned.append(c), disk_free_mb=lambda: 600), "ready")
+        self.assertEqual(len(spawned), 1)
+        # 못 쓰는 호기(glibc)는 까닭만 남고 다시 받지 않는다
+        (venv / "lightpanda.status").write_text("unsupported:glibc_2.31<2.35\n")
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T + 2 * 86400, environ=env,
+                                          spawn=lambda c, **k: spawned.append(c), disk_free_mb=lambda: 600), "ready")
+        self.assertEqual(len(spawned), 1)
+        self.assertEqual(R.B.lightpanda_state(env), "unsupported:glibc_2.31<2.35")
+        # 깔렸으면 ready
+        lp = venv / "bin" / "lightpanda"
+        lp.write_text("#!/bin/sh\n")
+        lp.chmod(0o755)
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T + 3 * 86400, environ=env,
+                                          spawn=lambda c, **k: spawned.append(c), disk_free_mb=lambda: 600), "ready")
+        self.assertEqual(len(spawned), 1)
+
+    def test_lightpanda_install_respects_switches_and_disk(self):
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        env, _ = self.lp_env()
+        boom = lambda c, **k: self.fail("spawned")  # noqa: E731
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T, environ={**env, "FOURAI_LIGHTPANDA": "0"},
+                                          spawn=boom), "ready")
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T,
+                                          environ={**env, "FOURAI_BROWSER_INSTALL": "0"}, spawn=boom), "ready")
+        self.assertEqual(R.ensure_browser(self.root, self.code, now=T, environ=env, spawn=boom,
+                                          disk_free_mb=lambda: 100), "low_disk:100MB")
 
 
 class TestPublic(Base):
@@ -416,7 +486,7 @@ class TestPublic(Base):
                                        "last_job": {"type": "browse", "ok": True, "ms": 900, "at": "x",
                                                     "host": "e.com", "error": None, "via": "fetch"}})
         pub = R.public(self.root)
-        self.assertEqual(pub["browser"], "missing")
+        self.assertEqual((pub["browser"], pub["lightpanda"]), ("missing", "off"))
         self.assertNotIn("host", pub["last_job"])
 
 
