@@ -24,7 +24,7 @@
 | 1 계약 | 지휘 | 여러 일꾼이 같이 기대는 것(타입 · 형식 · 공용 함수)은 지휘가 먼저 고쳐 main 에 넣는다 |
 | 2 카드 | 지휘 | 일마다 아래 카드를 다 쓴다. 파일 소유권이 겹치면 순서를 나눈다 |
 | 3 보내기 | 지휘 | `create_session`: `source_url`, `outcome_branch: claude/orch-<날짜>-<w번호>`, `model: "sonnet"`, `prompt`=카드 |
-| 4 감독 | 지휘 | 일꾼 세션에는 `send_message` 가 없을 수 있다(2026-12-10 시범). 브랜치 push(`git ls-remote`)와 `get_session` 의 `post_turn_summary.status_category: completed` 로 본다. 막힘은 `list_events kinds:["result"]` |
+| 4 감독 | 지휘 | 일꾼은 `send_message` 로 알린다 — 지휘 세션에는 알림 대기열로 와서, 지휘가 다른 일을 하는 동안엔 늦게 보인다(`ReadNotifications`). 그래서 브랜치 push(`git ls-remote`)와 `get_session` 의 `post_turn_summary.status_category: completed` 도 함께 본다. 막힘은 `list_events kinds:["result"]` |
 | 5 확인 | 지휘 | `python3 tools/4ai-hub/orchestra_verify.py --branch <일꾼 브랜치> --allow <파일>... --cmd <완료 조건>...` |
 | 6 합치기 | 지휘 | 통과한 브랜치만 PR · 머지(일꾼은 PR · 머지 안 함). 실패면 까닭을 `send_message` 로 돌려보낸다 |
 | 7 정리 | 지휘 | 끝난 일꾼 세션은 `archive_session`. 결과 · 한도 쓴 양을 사용자에게 표로 |
@@ -40,7 +40,7 @@
 끝 상태: <리터럴 · 줄 위치로 — "어디쯤" 말고>
 금지: 새 의존성 · 비밀 값 · 기억 파일(HOT/WARM/MANIFEST) · docs/index.html · AskUserQuestion(지휘가 못 본다)
 완료 조건(모두 통과해야): <명령들>
-끝나면 마지막 답에 브랜치, 커밋 sha, 완료 조건 명령별 결과 한 줄씩(send_message 가 있으면 지휘에게도). 그다음 멈춘다.
+끝나면 send_message 로 지휘에게: 브랜치, 커밋 sha, 완료 조건 명령별 결과 한 줄씩. 그다음 멈춘다.
 ```
 
 ## 시범(2026-12-10)
@@ -50,7 +50,7 @@
 | W1 sonnet | ai-token-optimization | CLI browse 출력 · 사용량 procs 에 Lightpanda | 약 1분 | 허용 4파일만 · 시험 715 통과 |
 | W2 sonnet | fleet-hub | MCP browse 설명 · 결과에 via · MB · 넘김 | 약 1분 | 허용 3파일만 · 시험 242 + render 통과 |
 
-배운 것: 일꾼은 `send_message` 가 없었다(→ 4단계). 완료 조건 명령은 bash 로 돈다(`orchestra_verify.py`).
+배운 것: 일꾼 보고(`send_message`)는 1분 안에 보냈지만 지휘가 일하는 동안 알림 대기열에 머물렀다 — 브랜치 · 세션 상태로도 본다(→ 4단계). 완료 조건 명령은 bash 로 돈다(`orchestra_verify.py`).
 
 ## 규칙
 
