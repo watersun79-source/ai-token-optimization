@@ -150,3 +150,22 @@ class Preferred:
     def propose(self, question: str, canonical: str, snippets: list[dict], handoff=None):
         chosen = self._pick()
         return chosen.propose(question, canonical, snippets, handoff=handoff) if chosen else None
+
+
+class Chain:
+    """앞에서부터 켜진 첫 어댑터를 쓴다 — 예: claude 칸 = Anthropic API 키 → Copilot CLI."""
+
+    def __init__(self, *adapters):
+        self.adapters = adapters
+        self.name = getattr(adapters[0], "name", "")
+        self.kind = "live"
+
+    def _pick(self):
+        return next((a for a in self.adapters if a.available()), None)
+
+    def available(self) -> bool:
+        return self._pick() is not None
+
+    def propose(self, question: str, canonical: str, snippets: list[dict], handoff=None):
+        chosen = self._pick()
+        return chosen.propose(question, canonical, snippets, handoff=handoff) if chosen else None

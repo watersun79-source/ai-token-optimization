@@ -50,7 +50,7 @@ DEPLOY_FILES = [
     "four_ai_hub/gemini_watch.py", "four_ai_hub/heal.py", "four_ai_hub/handoff.py",
     "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
     "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
-    "adapters/relay_adapter.py",
+    "adapters/relay_adapter.py", "adapters/copilot_adapter.py",
     # 상주 워커 — gemini(3/4) 즉시 제출과 pickle(4/4) 즉시 완주. 예전에는 목록에 없어 오라클 사본이
     # 갱신되지 않았다. 워커는 코드가 바뀌면 스스로 다시 뜬다(gemini_worker.Reloader).
     "gemini_worker.py", "pickle_turn.py",
@@ -64,6 +64,7 @@ DEPLOY_FILES = [
     "tests/test_pickle_turn.py", "tests/test_gemini_worker.py", "tests/test_ledger.py", "tests/test_lease.py", "tests/test_doctor.py", "tests/test_digest.py", "tests/test_slot_health.py", "tests/test_gemini_watch.py",
     "tests/test_heal.py", "tests/test_handoff.py",
     "tests/test_wsclient.py", "tests/test_browse.py", "tests/test_relay.py", "tests/test_kaggle_run.py",
+    "tests/test_copilot.py",
 ]
 
 STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게
