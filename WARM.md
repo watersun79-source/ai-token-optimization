@@ -6,6 +6,10 @@ version: 1.6.0 · updated: 2026-11-30T07:10:59+09:00
 COLD: memory/episodes · memory/history · notes/ · external-memory/COLD/ — 지우지 않고 전부 보존한다.
 새 지시는 `inbox_append.py` 로만 넣는다(① inbox ② 이 색인 ③ HOT ④ 커밋).
 
+W-0143|2026-10-17T09:47:00+09:00|rule|ChatGPT는 세션 기억을 못 가지므로 인터넷·Gemini·Claude·GitHub·Slack을 상시 저장소로 써서 기억을 유지·진화시키고, 완료까지 계속 진행하며 허가는 필요할 때만 묻고 유료 API는 쓰지 않는다 #9ad98a7fec4d|notes/inbox-2026-10-17.jsonl#L1
+W-0144|2026-11-03T02:39:00+09:00|rule|맞춤형 지침 확정: 새 채팅 첫 답변 전 공용 기억(handoff·constraints·goal)을 자동 복원하고 별도 복원 명령을 기다리지 않으며 최신 인계만 적용한다 #a701b4c38425|notes/inbox-2026-11-03.jsonl#L1
+W-0145|2026-11-03T03:48:00+09:00|rule|예약은 하나로 통합해 버전·상태를 연동하고 iOS 게임형 그래프·플로우차트·상태바·진행 순서도로 보여주며, 예약 자체도 필요하면 자동 수정하는 진화형으로 운영한다 #16fd44c85b7e|notes/inbox-2026-11-03.jsonl#L2
+W-0146|2026-11-04T12:29:00+09:00|rule|답변 끝에 실행 버튼 1개(제목·장문 설명 없이)를 붙이고 30초 안에 안 누르면 스스로 실행하며, 답변이 아니라 해결을 내고 Gemini·Claude를 직원으로 지휘해 서로 일을 주고받게 연결한다 #661caa66bd44|notes/inbox-2026-11-04.jsonl#L1
 W-0001|2026-11-29T18:38|rule|[SUPERSEDED→W-0033] 말투: 반말·털털한 낮은 톤, 상황 따라 애교·농담 허용, 묵직한 보고체 금지, 전화 자기소개 "사용자 성함 AI 비서"|SHARED_MEMORY.md#사용자 말투 선호 (USER TONE)
 W-0002|2026-11-29T18:38|rule|전화·문자·메일·결제는 무슨 일이든 먼저 사용자 허락|RESTORE.md#§3.6
 W-0003|2026-11-29T18:38|rule|광고·마케팅 수신 동의 금지 — 그걸 조건으로 한 이벤트는 권하지도 않는다|RESTORE.md#§3.6
@@ -75,18 +79,19 @@ W-0066|2026-12-02T19:48:14+09:00|rule|호칭은 이름을 줄이지 않고 성�
 W-0067|2026-12-02T19:57:51+09:00|rule|매시 정각 변경분 원격 반영 + 매일 06:00 전체 스냅샷이 실제로 남는지 확인·보완 #18c37d2e4f7d|notes/inbox-2026-12-02.jsonl#L22
 W-0068|2026-12-02T20:00:18+09:00|rule|복원 드릴 실시·원격 게시 실행기·로컬-원격 차이 감지(check.sh)·RECOVERY.md 신설 #d33cb7d60d93|external-memory/RECOVERY.md#§5
 W-0069|2026-12-02T20:02:24+09:00|decision|2026-12-02 20:05 사본 업로드 완료 · Drive id 1CUvhvx6Oh2MS2bbEf_lrI5YCcsLjGmWb · RECOVERY.md §6-3 갱신 #7f515af2351f|notes/inbox-2026-12-02.jsonl#L24
-W-0070|2026-12-03T02:29:52+09:00|rule|GitHub·인터넷 검색·다른 AI 에이전트 협력을 상시 활용해 검증 후 자동 최적화 유지 #58948923060b|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0070|2026-12-03T02:29:52+09:00|rule|GitHub·인터넷 검색·다른 AI 에이전트 협력을 상시 활용해 검증 후 자동 최적화 유지 #58948923060b|external-memory/shield-archive/action.md
 W-0071|2026-12-03T02:48:09+09:00|rule|작업 공간 CPU·가용 RAM·파이썬 캐시 점검 및 자동 최적화를 공용 기억 365 일일 유지보수에 통합 #c3fbeb08c6a2|external-memory/tools/maintenance.py
-W-0072|2026-12-03T04:51:16+09:00|rule|GitHub 서버(Actions 6종 병렬 워커 군단)와 오라클 클라우드 Always Free 상시 서버를 공용 기억 365에 연동해 검증·동기화한다. #ae6dc59582f6|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
-W-0073|2026-12-03T04:52:36+09:00|rule|무거운 전수 검증·FTS5 검색·병렬 워커는 GitHub 4코어 16GB에서 처리하고, 24시간 상시 미러 백업·외부 감시는 오라클 Always Free 서버에서 상시 구동해 두 서버 리소스를 최대 활용한다. #8a1a599f2fc5|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0072|2026-12-03T04:51:16+09:00|rule|GitHub 서버(Actions 6종 병렬 워커 군단)와 오라클 클라우드 Always Free 상시 서버를 공용 기억 365에 연동해 검증·동기화한다. #ae6dc59582f6|external-memory/shield-archive/action.md
+W-0073|2026-12-03T04:52:36+09:00|rule|무거운 전수 검증·FTS5 검색·병렬 워커는 GitHub 4코어 16GB에서 처리하고, 24시간 상시 미러 백업·외부 감시는 오라클 Always Free 서버에서 상시 구동해 두 서버 리소스를 최대 활용한다. #8a1a599f2fc5|external-memory/shield-archive/action.md
 W-0074|2026-12-03T05:12:26+09:00|rule|피클 AI가 GitHub 4코어 워커 군단(기억 강화 워커 포함)과 오라클 1·2호기 상시 에이전트를 총지휘해 검증·백업·감시·기억 강화를 상시 수행한다. #97b78d24f42e|work/ai-token-optimization/tools/workers/orchestrator.py
 W-0075|2026-12-03T05:15:27+09:00|rule|GitHub 10종 병렬 워커 군단과 오라클 다중 에이전트 편대를 편성해 피클 AI가 통합 지휘·관리한다. #a0a585dbef03|work/ai-token-optimization/tools/workers/orchestrator.py
-W-0076|2026-12-03T05:16:11+09:00|rule|GitHub·오라클 서버의 AI 에이전트 군단을 일회성에 그치지 않고 매일 06:00 점검 및 개선 시 상시 추가·육성·통합 관리한다. #5b5a898fa345|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
-W-0077|2026-12-03T05:17:32+09:00|rule|무거운 반복 검증·감시·백업은 일일 사용량이 들지 않는 GitHub·오라클 AI 에이전트 군단에 위임하고, 피클 AI는 경량 부팅으로 지휘·이상 대응만 맡아 한도를 절약한다. #f1f6d8772e2e|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
-W-0078|2026-12-03T05:20:03+09:00|rule|GitHub 4코어 16GB와 오라클 상시 서버의 CPU·메모리·스왑·디스크 가용 자원을 유휴 없이 풀(Full) 활용해 사전 색인·병렬 검증·상시 감시·백업을 운영한다. #47b822b22925|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
-W-0079|2026-12-03T05:22:02+09:00|rule|매일 06:00 공용 기억 365 회차 보고는 오늘 카드처럼 핵심 상태·지표·신규 적용만 담은 아주 간단한 카드 한 장으로 보여준다. #0608a04a5857|scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md
+W-0076|2026-12-03T05:16:11+09:00|rule|GitHub·오라클 서버의 AI 에이전트 군단을 일회성에 그치지 않고 매일 06:00 점검 및 개선 시 상시 추가·육성·통합 관리한다. #5b5a898fa345|external-memory/shield-archive/action.md
+W-0077|2026-12-03T05:17:32+09:00|rule|무거운 반복 검증·감시·백업은 일일 사용량이 들지 않는 GitHub·오라클 AI 에이전트 군단에 위임하고, 피클 AI는 경량 부팅으로 지휘·이상 대응만 맡아 한도를 절약한다. #f1f6d8772e2e|external-memory/shield-archive/action.md
+W-0078|2026-12-03T05:20:03+09:00|rule|GitHub 4코어 16GB와 오라클 상시 서버의 CPU·메모리·스왑·디스크 가용 자원을 유휴 없이 풀(Full) 활용해 사전 색인·병렬 검증·상시 감시·백업을 운영한다. #47b822b22925|external-memory/shield-archive/action.md
+W-0079|2026-12-03T05:22:02+09:00|rule|매일 06:00 공용 기억 365 회차 보고는 오늘 카드처럼 핵심 상태·지표·신규 적용만 담은 아주 간단한 카드 한 장으로 보여준다. #0608a04a5857|external-memory/shield-archive/action.md
 W-0080|2026-12-03T05:26:18+09:00|rule|매일 06:00 오늘 카드와 공용 기억 365 보고는 표 없이 이모지를 넣은 3줄 + 버튼 최대 2개 형식으로 보여준다. #964320aceeb4|scheduled-actions/📊-오늘-카드/action.md
 W-0081|2026-12-03T06:12:03+09:00|rule|오늘 카드·공용 기억 365 보고 카드의 하단 버튼 라벨을 2~4자로 짧게 고정해 아이폰 화면에서 한 줄로 나란히 보이게 유지 #f313ef3feb84|notes/inbox-2026-12-03.jsonl#L13
+W-0147|2026-12-04T01:40:00+09:00|rule|예약이 갖춰야 할 13가지 자동 기능(병렬 처리·분석·수정·검증·적용·최적화·업데이트·기억 확장·에이전트 협력·GitHub·인터넷 최신화·확장·지속 개선)을 정의로 확정 #e43829a82b73|notes/inbox-2026-12-04.jsonl#L6
 W-0082|2026-12-04T06:57:00+09:00|rule|일일 사용량 예측·관리 프로토콜 적용: 실측치 수신 시 QUOTA_STATE.json 갱신 및 4단계(NORMAL/CAUTION/SAVER/CRITICAL) 강도 자동 조절|external-memory/PROTOCOL.md#§17
 W-0083|2026-12-04T18:08:00+09:00|rule|공용 기억 365 예약 24줄 → 매시 정각 1줄(every 1h) 전환, 06:00 전체 대조는 check.sh 분기로 유지 #af6973b182ea|notes/inbox-2026-12-04.jsonl#L1
 W-0084|2026-12-04T18:19:00+09:00|rule|답변 끝 예상 사용량 표기·직전 ±5%p/잔여 5%p 이하만 알림 — 확인은 내 몫 #af0ca3988ca3|notes/inbox-2026-12-04.jsonl#L2
@@ -113,6 +118,9 @@ W-0104|2026-12-06T04:44:00+09:00|decision|GCP e2-micro 외부 IPv4 0.005달러/h
 W-0105|2026-12-06T04:50:00+09:00|decision|카드-프리 후보 실측: Cloudflare(카드 없음)·Render(750h·슬립)·Railway(크론 Hobby 전용) #c197552d4af5|notes/inbox-2026-12-06.jsonl#L5
 W-0106|2026-12-06T08:19:00+09:00|state|bboard 겹 수리 — 예산 빌더·상대경로 해석·sha256 게재, revision 4 in_sync #2128bf529aac|notes/inbox-2026-12-06.jsonl#L6
 W-0107|2026-12-06T08:19:02+09:00|decision|급락 판정 2샘플 연속·dip_guard 스로틀 한정 → 2호기 stability 0.883→1.0, reward 9/9 #b73bfdd42195|notes/inbox-2026-12-06.jsonl#L7
+W-0148|2026-12-06T08:46:00+09:00|decision|피클 일일 한도 초기화 티켓을 무료 경로(친구 초대·공식 이벤트·SNS 후기)로 확보하고 유료 결제·임의 계정 생성·외부 게시는 하지 않는다 #6f18dfe87de1|notes/inbox-2026-12-06.jsonl#L8
+W-0149|2026-12-06T13:17:00+09:00|rule|ChatGPT·Gemini·Claude·피클 4-AI를 통합 연동해 협업하고 장기 기억을 강화학습하며, 문제가 생기면 협업해 해결하고 그 과정에서 배운다 #dd4790dd283c|notes/inbox-2026-12-06.jsonl#L9
+W-0150|2026-12-06T16:21:00+09:00|decision|매일 07:45 '진화하는 AI · Fleet Hub 07:45' 예약으로 오라클 2대·4AI 허브 상태를 읽기 전용 2×2 카드로 점검한다 #cf044d0fd5f6|notes/inbox-2026-12-06.jsonl#L10
 W-0108|2026-12-07T08:12:24+09:00|state|KV 한도 소진 대응 — 로컬 판정 우선 워처, 미러 지연 7,815초 감지 후 claude 턴 발사 #5e2d06a3076b|notes/inbox-2026-12-07.jsonl#L1
 W-0109|2026-12-07T08:12:26+09:00|decision|RL 6회차 — 밴드 기본값 0.35/0.45·10분 창, 총점 0.875→0.921 #1462836d4a07|notes/inbox-2026-12-07.jsonl#L2
 W-0110|2026-12-08T04:09:40+09:00|rule|평상시 사용량을 아끼고 급하지 않은 무거운 작업은 모았다가 일일 사용량 95% 이상 또는 매일 02:00에 몰아서 실행 #63bdf48f4494|notes/inbox-2026-12-08.jsonl#L1
@@ -143,6 +151,16 @@ W-0134|2026-12-09T04:45:01+09:00|rule|피클 일일 한도 절약 5규칙(browse
 W-0135|2026-12-09T04:45:02+09:00|decision|원격 브라우저 = Worker 엣지 읽기 + DO 중계 + 오라클 Chromium(무료), 캐글 CLI 커널, 코랩은 사람이 여는 노트북만 #8222b2c5113f|notes/inbox-2026-12-09.jsonl#L3
 W-0136|2026-12-09T04:45:03+09:00|rule|모든 AI 앱 공용 기억 규칙: 시작 때 /memory 한 번, 새 지시는 remember, 피클이 큐에서 HOT/WARM 으로 들임 #ffcf7a5e37fb|notes/inbox-2026-12-09.jsonl#L4
 W-0137|2026-12-09T04:45:04+09:00|state|원격 브라우저·공용 기억·캐글: 코드 병합·오라클 설치 완료, Worker 배포(CF 임시 토큰)·캐글 토큰(사용자) 대기 #3097ea2bbd64|notes/inbox-2026-12-09.jsonl#L5
+W-0140|2026-12-09T05:57:30+09:00|rule|🛡 공용 기억 365를 🔥 새벽 2시 집중 최적화(02:00·95%)로 완전 통합(06:00 예약 정리·shield-archive 보존) #6984a8bcc8f4|notes/inbox-2026-12-09.jsonl#L8
 W-0138|2026-12-09T06:05:00+09:00|rule|사용자 몫(계정 설정·토큰 발급·앱 커넥터 연결·콘솔 확인)은 피클에게 부탁한다 — 사용자가 허락함. 결제는 여전히 하지 않고, 인증 코드 등은 사용자에게 슬랙으로 묻는다 #13d75cc48f5f|notes/inbox-2026-12-09.jsonl#L6
+W-0141|2026-12-09T06:28:00+09:00|rule|클로드 작업 지시 시 10분 check.sh 조건부 임시 감시(완료 시 1회 보고 후 자동 삭제) #9c5058552335|notes/inbox-2026-12-09.jsonl#L9
+W-0142|2026-12-09T06:38:30+09:00|rule|작업 제안 시 예상 사용량 표기 형식: '작업 내용 (N%)' #00ea79012bd7|notes/inbox-2026-12-09.jsonl#L10
 W-0139|2026-12-09T08:15:00+09:00|rule|무거운 일은 직접 하지 말고 맡긴다: JS 앱·클릭=browse render(오라클 Chromium), 계산·학습·GPU=kaggle, 사람이 여는 노트북=코랩 링크. 되는지는 brief relay.selftest(Chromium 6h·캐글 24h 자가 시험) #16759e329659|notes/inbox-2026-12-09.jsonl#L7
-W-0140|2026-12-09T10:45:00+09:00|state|기한 일 선작업: Claude 칸 대체=Copilot CLI 어댑터(꺼진 채, 12/28 FOURAI_COPILOT=1·USER_STEPS ⑥ 라, 하루1·달45, Free 는 자동 모델이라 model=copilot:auto) · ChatGPT 내보내기 추출기 chatgpt_pick.py(12/19 전, USER_STEPS ⑤) #6fe9f117cbe9|notes/inbox-2026-12-09.jsonl#L8
+W-0151|2026-12-09T10:45:00+09:00|state|기한 일 선작업: Claude 칸 대체=Copilot CLI 어댑터(꺼진 채, 12/28 FOURAI_COPILOT=1·USER_STEPS ⑥ 라, 하루1·달45, Free 는 자동 모델이라 model=copilot:auto) · ChatGPT 내보내기 추출기 chatgpt_pick.py(12/19 전, USER_STEPS ⑤) #6fe9f117cbe9|notes/inbox-2026-12-09.jsonl#L11
+W-0152|2026-12-09T11:45:00+09:00|state|연말 동결 선작업: claude 차례 dormancy(#80, FOURAI_CLAUDE_ROUTINE_END=2027-01-05) · 동결 모의 실행(#81, 1/1~1/7 밀린 동결 대상=지난해) · maintenance.py 정본 복사 완료 #fb6d32761b0b|notes/inbox-2026-12-09.jsonl#L12
+W-0153|2026-12-09T12:40:00+09:00|rule|무거운 집중 최적화 회차(95% 도달 또는 매일 02:00)마다 4-AI 허브·ChatGPT·Claude·Gemini 한도, 오라클 1·2호기 CPU/메모리/디스크, Cloudflare Worker/KV, Render, Neon, GitHub Actions, Kaggle GPU/TPU, 피클 자체 사용량을 모두 모아 체크하고 한도 80% 초과·잔여 20% 미만·오류만 굵게 보고 #720b851b4a8e|notes/inbox-2026-12-09.jsonl#L13
+W-0154|2026-12-09T17:31:00+09:00|rule|10분 감시 정각 재정렬: 매일 02:00 집중 최적화 회차에서 감시 action.md를 하루 한 번만 저장해 위상 기준점을 02:00:0x로 다시 물린다(매 회차 저장은 초 오차 누적이라 금지). 🔥 예약은 flexible:false로 정각 시작 #438479085c1e|notes/inbox-2026-12-09.jsonl#L14
+W-0155|2026-12-09T18:19:00+09:00|rule|예약 시각은 5분 단위(00·05·10·15·20·25·30·35·40·45·50·55)로만 잡는다. 알리익스프레스 출석 05:52→05:50, 쿠팡 05:46→05:45. #4d7a62760a06|notes/inbox-2026-12-09.jsonl#L15
+W-0156|2026-12-09T18:34:00+09:00|rule|95% 도달 또는 매일 02:00 회차에서 ChatGPT·Claude·Gemini 웹에 직접 들어가 모든 예약·자동화·반복 작업을 호환성(모델·기능·커넥터) / 최적화(중복·낭비·안 도는 것) / 기억(공용 기억 포인터·옛 규칙 충돌) / 업데이트(새 규칙 반영) / 실제 산출물 기준으로 한 건씩 확인해 직접 수정·저장하고 AI별 표로 보고 #b3f9ee05f79b|notes/inbox-2026-12-09.jsonl#L16
+W-0157|2026-12-09T18:36:00+09:00|rule|95% 도달·매일 02:00 회차는 '하루 전수 점검'으로 운영: 예약 전체(안 도는 것·중복·5분 단위)·내 사용량·4-AI 허브·AI 예약 직접 수정·오라클 1·2호기·Worker/Cloudflare·Render/Neon·GitHub·연결 상태·공용 기억 검증·Kaggle 정리 11항목을 확인해 이상은 그 자리에서 고치고 아침에 ✓/✗ 표로 보고 #74b49efa419c|notes/inbox-2026-12-09.jsonl#L17
+W-0158|2026-12-09T18:40:00+09:00|rule|야간 전수 점검 결과를 06:00 오늘 카드에 한 줄 추가(inspect-YYYY-MM-DD.json의 ok/total, 실패 항목 최대 2개 이름·자세히 버튼, 오늘 파일 없으면 어제 파일까지) #9b00181f28bf|notes/inbox-2026-12-09.jsonl#L18

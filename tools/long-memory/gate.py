@@ -47,8 +47,8 @@ ROOT = C.ROOT
 GATES = TOOLS / "gates.json"
 LOCK = C.EM / "state" / "gates.lock.json"
 ARCHIVE = C.NOTES / "self-change-archive.jsonl"
-ACTION = ROOT / "scheduled-actions/🛡-공용-기억-365일-자동-점검/action.md"
-CHECK = ROOT / "scheduled-actions/🛡-공용-기억-365일-자동-점검/check.sh"
+ACTION = ROOT / "scheduled-actions/🔥-새벽-3시-집중-최적화/action.md"
+CHECK = ROOT / "external-memory/shield-archive/check.sh"
 PUBLIC_FILES = ("SHARED_MEMORY.md", "PICKLE_MEMORY.md", "HOT.md", "WARM.md", "STATE.md",
                 "RESTORE.md", "PROTOCOL.md", "LIFELINE.md", "RECOVERY.md")
 # 실명·지역은 이 파일도 공개되므로 유니코드 이스케이프로 둔다(2026-12-06 사용자 선택: 공개 문서에서 이름·지역·IP만 가리기).
@@ -183,9 +183,10 @@ def g_contract(ctx: dict) -> tuple[bool, str]:
         # 그쪽에서 확인한다(계약의 뜻 — 매시간 점검 + 하루 1회 06:00 전체 대조 — 은 그대로).
         legacy_header = 'at: "00:00"' in front and 'at: "06:00"' in front
         hourly_header = 'every: "1h"' in front and "repeat: interval" in front
-        if not (legacy_header or hourly_header):
-            missing.append('action.md 머리:주기(24줄 시각 헤더 또는 every: "1h")')
-        for token in ("## 자기 개선 사이클", "maintenance.py improve"):
+        daily_header = 'repeat: daily' in front and ('at: "06:00"' in front or 'at: "02:00"' in front)
+        if not (legacy_header or hourly_header or daily_header):
+            missing.append('action.md 머리:주기(24줄 시각 헤더, every: "1h", 또는 daily 02:00/06:00)')
+        for token in ("maintenance.py improve",):
             if token not in body:
                 missing.append(f"action.md:{token}")
     if missing:

@@ -11,10 +11,12 @@ STATE_PATH = Path("/workspace/external-memory/QUOTA_STATE.json")
 COSTS_15X = {
     "chat": 0.15,       # 툴 없는 짧은 대화
     "read": 0.30,       # 파일 읽기/검색 1회
+    "edit": 0.40,       # 파일 수정 1회
     "shell": 0.50,      # 가벼운 shell/API 1회
     "image": 0.60,      # 이미지 첨부 턴
     "hourly": 1.00,     # 매시 정각 경량 점검 1회 (12:40~18:07 실측 검증)
-    "heavy": 2.00,      # 무거운 브라우저/서브에이전트
+    "heavy": 3.00,      # 무거운 브라우저/작업
+    "subagent": 3.50,   # 브라우저 서브에이전트 1회 (12-09 2회 실측 보정)
 }
 COSTS_10X = {k: round(v * 1.5, 2) for k, v in COSTS_15X.items()}
 
