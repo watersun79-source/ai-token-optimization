@@ -53,6 +53,11 @@
 - 캐글: 무료 CPU · GPU(주 30시간). 오라클 `~/.4ai-keys.env` 에 `KAGGLE_USERNAME=…` 과 `KAGGLE_API_TOKEN=KGAT_…`
   (캐글 → Settings → API Tokens → Generate New Token)를 넣으면 1분 안에 relay_worker 가 caps 에 kaggle 을 붙여 알린다(다시 띄울 필요 없음).
   캐글 계정 만들기 · 토큰 발급은 피클이 사용자 대신(W-0138, 사용자 허락). 전화 인증(인터넷 켠 노트북에 필요) 코드만 사용자에게 슬랙으로 묻는다.
+- 캐글 사용량: 캐글은 남은 GPU 시간을 API 로 주지 않는다. 허브가 올린 코드는 끝날 때 돈 초를 남기고(첫 줄 한 줄 — 오류 줄 번호 +1),
+  Worker 가 GPU 실행분을 모아 `get_usage {who: "kaggle"}` 의 `kaggle_gpu_hours`(최근 7일, 허브가 돌린 몫)로 보인다. 캐글 웹에서 직접 쓴 시간은
+  빠지니 남은 시간은 캐글 노트북 설정 화면이 정답이다. GPU 실행은 `status` 로 끝을 확인해야 셈에 들어간다(안 하면 open_runs 로 남는다).
+  하루 실행 수(20) · 상태 확인 수(300)도 같은 표에 나온다.
+- 코랩 사용량: 구글이 무료 한도를 공개하지 않고 API 도 없다 — 표에는 '미측정'(colab)으로만 둔다. 무거운 GPU 일은 캐글로.
 - 코랩: 무료 런타임은 원격 데스크톱 · SSH · 프록시 · 자동 접속을 금지한다(FAQ). 그래서 서버처럼 쓰지 않고, 사람이 여는 노트북으로만 —
   GitHub 의 노트북은 `https://colab.research.google.com/github/<소유자>/<저장소>/blob/main/<경로>.ipynb` 로 바로 열린다.
 - 코랩 러너(공용 기억 읽기 · 무거운 연산 · GPU 확인): `docs/colab/pickle_hub_runner.ipynb`

@@ -9,6 +9,11 @@
   · ~/.4ai-keys.env 에 KAGGLE_USERNAME=... 와 KAGGLE_KEY=...              (옛 방식)
   · ~/.kaggle/kaggle.json                                                (옛 방식 파일, chmod 600)
 CLI 는 browser_install.sh 가 같은 venv(~/.4ai-browser)에 깐다. 하루 RUN_DAILY_CAP 번까지.
+
+사용량(2026-12-10): 캐글은 남은 GPU 시간을 API 로 주지 않는다. 그래서 올리는 코드 맨 앞에 한 줄(PRELUDE)을 붙여
+끝날 때 실제로 돈 초를 로그에 남기고(__PK_RUN_SECS__=N), status 가 그것을 run_secs 로 돌려준다.
+Worker 중계(BrowserRelay)가 GPU 실행의 run_secs 를 모아 /usage 의 kaggle_gpu_hours(허브가 돌린 몫)로 보인다.
+붙인 한 줄 때문에 오류 줄 번호가 1 늘어난다(line_shift). `from __future__` 가 있는 코드에는 붙이지 않는다.
 """
 from __future__ import annotations
 
@@ -32,6 +37,24 @@ CODE_MAX = 100_000
 TAIL = 4000
 CLI_TIMEOUT_S = 120
 SLUG_RE = re.compile(r"^pickle-run-\d{8}-\d{6}$")  # 이 실행기가 만든 커널만 본다
+RUN_MARK = "__PK_RUN_SECS__"
+PRELUDE = ("import atexit as _pk_a, time as _pk_t; _pk_t0 = _pk_t.time(); "
+           f"_pk_a.register(lambda: print('\\n{RUN_MARK}=%d' % (_pk_t.time() - _pk_t0), flush=True))\n")
+RUN_SECS_RE = re.compile(RUN_MARK + r"=(\d+)")
+
+
+def with_prelude(code: str) -> tuple[str, int]:
+    """돈 시간을 남기는 한 줄을 붙인 코드와 밀린 줄 수. __future__ import 는 맨 앞이어야 해서 그때는 그대로."""
+    if "__future__" in code:
+        return code, 0
+    return PRELUDE + code, 1
+
+
+def run_secs(log: str) -> tuple[int | None, str]:
+    """로그에서 마지막 실행 초를 꺼내고 그 표시 줄은 지운 글을 돌려준다."""
+    found = RUN_SECS_RE.findall(log)
+    clean = re.sub(r"\n?" + RUN_MARK + r"=\d+\n?", "\n", log) if found else log
+    return (int(found[-1]) if found else None), clean
 
 
 def _creds(keys: dict | None = None, home: Path | None = None) -> dict:
@@ -114,7 +137,8 @@ def run(root, args: dict, keys=None, home=None, environ=None, runner=subprocess.
     slug = "pickle-run-" + datetime.fromtimestamp(t, timezone.utc).strftime("%Y%m%d-%H%M%S")
     work = Path(root) / DIR / slug
     work.mkdir(parents=True, exist_ok=True)
-    (work / "run.py").write_text(code, encoding="utf-8")
+    body, shift = with_prelude(code)
+    (work / "run.py").write_text(body, encoding="utf-8")
     meta = {"id": f"{c['user']}/{slug}", "title": slug, "code_file": "run.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": bool((args or {}).get("gpu")),
             "enable_internet": (args or {}).get("internet", True) is not False,
@@ -128,7 +152,7 @@ def run(root, args: dict, keys=None, home=None, environ=None, runner=subprocess.
     count_path.parent.mkdir(parents=True, exist_ok=True)
     count_path.write_text(json.dumps(counts), encoding="utf-8")
     return {"ok": True, "slug": slug, "kernel": meta["id"], "gpu": meta["enable_gpu"],
-            "url": f"https://www.kaggle.com/code/{meta['id']}", "runs_today": counts["n"],
+            "url": f"https://www.kaggle.com/code/{meta['id']}", "runs_today": counts["n"], "line_shift": shift,
             "next": "몇 분 뒤 kaggle {action: status, slug} 로 상태 · 출력을 본다"}
 
 
@@ -170,7 +194,9 @@ def status(root, args: dict, keys=None, home=None, environ=None, runner=subproce
         folder = Path(root) / DIR / slug / "output"
         folder.mkdir(parents=True, exist_ok=True)
         rc2, out2 = _run([exe, "kernels", "output", kid, "-p", str(folder), "-o"], c["env"], run=runner)
-        log = _log_text(folder)
+        secs, log = run_secs(_log_text(folder))
+        if secs is not None:
+            res["run_secs"] = secs   # Worker 중계가 GPU 시간으로 센다
         res["output_tail"] = log[-TAIL:]
         res["files"] = sorted(p.name for p in folder.iterdir() if p.is_file())[:30]
         if rc2 != 0:
