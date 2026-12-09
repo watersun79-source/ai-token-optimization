@@ -207,6 +207,7 @@ def summary(pipeline: dict | None) -> dict | None:
         "current": cur,
         "current_role": ROLES.get(cur) if cur else None,
         "turns": [_public_turn(t) for t in pipeline.get("turns", [])],
+        **({"board_task": pipeline["board_task"]} if pipeline.get("board_task") else {}),
     }
 
 
