@@ -466,5 +466,27 @@ class TestCliTarget(unittest.TestCase):
             self.assertEqual([p.name for p in target.iterdir()], [".selfupdate"])  # 파일은 그대로
 
 
+class TestDeployList(unittest.TestCase):
+    """설치 목록에 빠진 모듈이 있으면 오라클 자기 갱신이 임시 트리 시험에서 막힌다(2026-12-10 board.py 로 rejected)."""
+
+    def test_every_package_module_is_deployed(self):
+        for sub in ("four_ai_hub", "adapters"):
+            for p in sorted((HUB / sub).glob("*.py")):
+                self.assertIn(f"{sub}/{p.name}", SU.DEPLOY_FILES, f"{sub}/{p.name} 가 DEPLOY_FILES 에 없다")
+
+    def test_deploy_list_alone_imports(self):
+        """목록 파일만 옮긴 임시 트리에서 허브가 불러와지는가 — 오라클 staging 과 같은 조건."""
+        import shutil
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            for f in SU.DEPLOY_FILES:
+                if (HUB / f).exists():
+                    (Path(d) / f).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(HUB / f, Path(d) / f)
+            r = subprocess.run([sys.executable, "-c", SU.SMOKE + ", four_ai_hub.server, four_ai_hub.board"], cwd=d,
+                               capture_output=True, text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            self.assertEqual(r.returncode, 0, r.stderr[-800:])
+
+
 if __name__ == "__main__":
     unittest.main()
