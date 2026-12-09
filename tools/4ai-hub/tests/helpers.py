@@ -34,6 +34,7 @@ def recent(minutes: float = -1) -> str:
 (SANDBOX / "keys.env").write_text("", encoding="utf-8")
 os.environ["FOURAI_KEYS"] = str(SANDBOX / "keys.env")
 os.environ["FOURAI_RELAY_STATE"] = str(SANDBOX / "relay-state.json")
+os.environ["FOURAI_COPILOT_STATE"] = str(SANDBOX / "copilot-state.json")  # Copilot 하루 · 달 수도 임시 파일에
 os.environ["FOURAI_SELFUPDATE"] = "0"  # 시험 중 `round` · `mirror` 가 실제 selfupdate 를 띄우지 않게
 os.environ["FOURAI_GEMINI_WATCH"] = "0"  # 시험 중 `round` 가 실제 gemini_worker 를 끄거나 띄우지 않게
 os.environ["GEMINI_KEY_FILE"] = str(SANDBOX / "no-gemini-key")  # 지키미 판정도 키가 없는 호기로

@@ -5,7 +5,7 @@ Claude 가 자동으로 할 수 없는 단계만 모았다: 가입 · 비밀값 
 서버 키 파일(`~/.4ai-keys.env`, 권한 600)에만 적는다. 저장소 · 허브 상태 · 로그에는 남지 않는다.
 
 순서(급한 것부터): ① 1호기 시험 실패 확인 → ② 2호기 키 맞추기 → ③ Neon → ④ Slack → ⑤ ChatGPT 내보내기(12/19 전)
-→ ⑥ Claude 차례 정하기(2027-01-05 전). 예비: ⑦ 배포가 멈췄을 때.
+→ ⑥ Claude 차례 정하기(2027-01-05 전, 라. Copilot 켜기 추천). 예비: ⑦ 배포가 멈췄을 때.
 
 ---
 
@@ -101,6 +101,37 @@ Pro 가 끝나면 이 세션 같은 Claude 예약 작업(점검 · PR)이 멈춘
 - 가. Pro 갱신 — 유료라 사용자 결정. 지금처럼 Claude 가 점검 · 수정 · PR 을 계속 맡는다.
 - 나. claude.ai 무료 + Pickle Fleet Hub 커넥터 — 가끔 손으로 `submit_4ai_turn` 차례를 낸다.
 - 다. 그대로 둔다 — claude 차례는 건너뛰기로 닫히고 3-AI 로 돈다.
+- 라. (추천 · 가~다와 같이) GitHub Copilot CLI — 무료 · 자동. 허브 코드는 준비돼 있고 꺼져 있다
+  (`adapters/copilot_adapter.py`). 켜면 claude 차례를 하루 1번(달 45번 상한) Copilot 이 채우고,
+  상한 · 실패 때는 예전 경로(예약 작업 Fire)로 돌아간다. Pro 가 끝나도 바꿀 것이 없다.
+  주의: Copilot Free 는 모델을 고를 수 없고 자동 선택만 된다 — 그래서 답한 모델이 Claude 가 아닐 수 있다.
+  제출에 `model: copilot:auto` 로 남는다. 유료 플랜이면 `FOURAI_COPILOT_MODEL=claude-haiku-4.5` 로 고정할 수 있다.
+
+### 라. 켜는 법 (12/28 쯤 · 사용자 1분 + 피클 10분)
+
+1. **사용자** — GitHub 계정에서 Copilot Free 를 켠다(무료지만 가입 성격이라 직접): github.com → Settings → Copilot.
+2. **피클** — 아래 프롬프트를 그대로 준다.
+
+> GitHub 에서 fine-grained personal access token 을 하나 만들어 줘. 소유자는 내 개인 계정, 만료 90일,
+> 저장소 권한은 없음, Account permissions 에서 "Copilot Requests" 만 Read-only 로. classic 토큰(ghp_)은 안 된다.
+> 토큰 값은 화면 · 채팅 · GitHub 어디에도 붙이지 말고 1호기 키 파일에만 넣어 줘. 그다음 1호기에서:
+>
+> ```bash
+> command -v copilot >/dev/null || curl -fsSL https://gh.io/copilot-install | bash
+> B=$(command -v copilot || ls ~/.local/bin/copilot 2>/dev/null); echo "bin=$B"
+> f=$HOME/.4ai-keys.env; chmod 600 "$f"
+> grep -q '^FOURAI_COPILOT_BIN=' "$f" || echo "FOURAI_COPILOT_BIN=$B" >> "$f"
+> grep -q '^FOURAI_COPILOT=' "$f" || echo "FOURAI_COPILOT=1" >> "$f"
+> read -rs -p "token: " T && echo && { grep -v '^COPILOT_GITHUB_TOKEN=' "$f"; echo "COPILOT_GITHUB_TOKEN=$T"; } > "$f.new" && mv "$f.new" "$f" && chmod 600 "$f"; unset T
+> cd ~/4ai-hub && python3 4ai.py copilot --check
+> ```
+>
+> 마지막 줄의 JSON(토큰은 없다)만 Claude 에게 전해 줘. `"ok": true` 면 끝.
+> `why_not`/`err` 가 있으면: `no_cli` 설치 경로, `copilot_auth` 토큰 권한, `copilot_args` CLI 버전, `low_mem` 메모리.
+
+- 끄기: 키 파일의 `FOURAI_COPILOT=1` 을 지우거나 0 으로. 상태는 `/4ai/brief` · `hub.copilot`
+  (하루 · 달 사용 수, 마지막 결과)에 보인다.
+- 2호기가 대신 돌 때도 쓰려면 2호기에서 같은 단계를 한 번 더(토큰은 같은 것).
 
 ## ⑦ 예비 — 배포가 멈췄을 때만 (피클 · SSH 1호기)
 

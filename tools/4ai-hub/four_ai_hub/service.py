@@ -107,6 +107,15 @@ def hub_info(store: HubStore | None = None) -> dict | None:
                 info["relay"]["selftest"] = rp["selftest"]
     except Exception:  # noqa: BLE001
         pass
+    try:
+        if str(HUB_DIR) not in sys.path:
+            sys.path.insert(0, str(HUB_DIR))
+        from adapters import copilot_adapter
+        cp = copilot_adapter.CopilotAdapter().public()
+        if cp:
+            info["copilot"] = cp  # claude 칸 대체 경로(Copilot CLI) — 켰을 때만. 하루 · 달 수와 마지막 결과
+    except Exception:  # noqa: BLE001
+        pass
     return info
 
 
@@ -258,7 +267,7 @@ def _adapters(keys_path=None, root=None):
     hub_dir = Path(__file__).resolve().parents[1]
     if str(hub_dir) not in sys.path:
         sys.path.insert(0, str(hub_dir))
-    from adapters import (anthropic_adapter, gemini_adapter, openai_adapter,
+    from adapters import (anthropic_adapter, copilot_adapter, gemini_adapter, openai_adapter,
                           pickle_adapter, relay_adapter)
 
     def slot(native, name):
@@ -269,7 +278,10 @@ def _adapters(keys_path=None, root=None):
         "pickle": pickle_adapter.PickleAdapter(root or hub_dir),
         "chatgpt": slot(openai_adapter.OpenAIAdapter(keys_path), "chatgpt"),
         "gemini": slot(gemini_adapter.GeminiAdapter(keys_path), "gemini"),
-        "claude": slot(anthropic_adapter.AnthropicAdapter(keys_path), "claude"),
+        # claude 칸: API 키 → Copilot CLI(FOURAI_COPILOT=1, 하루 상한) → 중계. 셋 다 꺼지면 예전처럼
+        # 오라클 감시가 Claude 예약 작업을 Fire 로 깨워 채운다(Pro 가 끝나면 no_fire 로 건너뛴다).
+        "claude": slot(relay_adapter.Chain(anthropic_adapter.AnthropicAdapter(keys_path),
+                                           copilot_adapter.CopilotAdapter(keys_path)), "claude"),
         "mocks": {
             "chatgpt": openai_adapter.mock_proposal,
             "gemini": gemini_adapter.mock_proposal,

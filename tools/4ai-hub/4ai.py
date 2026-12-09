@@ -659,6 +659,17 @@ def cmd_heal(args) -> int:
     return 0
 
 
+def cmd_copilot(args) -> int:
+    """claude 칸 대체 경로(Copilot CLI) — 상태. --check 면 실제로 한 번 불러 설치를 확인한다(요청 1회)."""
+    from adapters import copilot_adapter
+    ad = copilot_adapter.CopilotAdapter()
+    out = {"why_not": ad.why_not(), "public": ad.public()}
+    if args.check:
+        out["check"] = ad.check()
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0 if not args.check or out["check"].get("ok") else 1
+
+
 def cmd_relay(args) -> int:
     """중계(원격 브라우저 · 캐글 · 메모) — 상주 워커 상태와 지키미 판정. --ensure 면 판정대로 띄운다."""
     from four_ai_hub import relay as R
@@ -780,6 +791,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("inbox"); s.add_argument("--ack", type=int, default=0); s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_inbox)
     s = sub.add_parser("heal"); s.set_defaults(fn=cmd_heal)
+    s = sub.add_parser("copilot"); s.add_argument("--check", action="store_true"); s.set_defaults(fn=cmd_copilot)
     s = sub.add_parser("relay"); s.add_argument("--ensure", action="store_true")
     s.add_argument("--node", default="h1"); s.set_defaults(fn=cmd_relay)
     s = sub.add_parser("browse"); s.add_argument("url"); s.add_argument("--mode", default="auto",

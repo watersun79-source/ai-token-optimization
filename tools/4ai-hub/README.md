@@ -48,6 +48,7 @@ python3 pickle_turn.py                    # 열려 있으면 즉시 채워 4/4 �
 |---|---|---|
 | 차례 시한 | 지금 차례가 시한 안에 안 내면 그 차례만 `skipped`(mode `timeout`)로 닫고 다음 AI 로 넘긴다. 피클(최종 합의) 차례는 건너뛰지 않는다. 건너뛴 차례는 합의·보상·승격에 세지 않는다. 뒤 AI 가 직접 제출하면 시한 넘긴 앞 차례를 그 자리에서 닫는다. 브리지 Worker 의 Workers AI 하루 상한(429 → error `daily_cap`)은 09:00 KST 에야 풀리므로 시한을 기다리지 않고 바로 건너뛴다(reason `daily_cap;skip_now`). | `FOURAI_TURN_TIMEOUT_MIN=30` (0 이면 끔) |
 | 중계 슬롯 | 그 AI 의 직접 API 키가 없으면 같은 프롬프트를 중계 흐름(Activepieces 웹훅 `/sync`)에 보내 실제 모델 답(mode `live`)으로 차례를 채운다. 공유 비밀은 `X-4AI-Relay-Key` 헤더로만 보낸다. 성공 뒤 최소 간격·실패 뒤 재시도 간격으로 비용을 묶는다. | `FOURAI_RELAY_URL` · `FOURAI_RELAY_SECRET` (둘 다 비밀값 — 저장소에 적지 않는다), `FOURAI_RELAY_AGENTS=chatgpt,claude`, `FOURAI_RELAY_MIN_INTERVAL_MIN=60`, `FOURAI_RELAY_RETRY_MIN=10` |
+| claude 칸 대체(Copilot CLI) | `adapters/copilot_adapter.py`. Pro 가 끝나도(2027-01-05) claude 차례를 무료로 채운다: claude 칸 = Anthropic API 키 → Copilot CLI(`copilot -p … -s --no-ask-user`, `--deny-tool` 로 shell · write · url 거부, 빈 임시 폴더, 최소 환경) → 중계. 셋 다 꺼져 있으면(상한 · 쉼 포함) 예전처럼 예약 작업 Fire 경로로 돈다. 하루(KST) 1번 · 달(UTC) 45번, 부르기 전에 센다(실패도 요청을 썼을 수 있다). 하루 상한이 2 이상이면 하루에 고르게. 실패하면 6시간, 한도 · 크레딧 오류는 그날 끝까지, 인증 오류는 24시간 쉰다. 남은 메모리 300MB 미만이면 부르지 않는다. 설치 검증 회차(`FOURAI_RELAY_OFF=1`)에서는 부르지 않는다. Copilot Free 는 모델 자동 선택만 돼 Claude 가 아닐 수 있다 — 제출 `model` 에 `copilot:auto`. 상태 `hub.copilot` = `{day_used, daily, month_used, monthly, model, last?, last_at?, blocked?}`. 설치 확인(요청 1회): `4ai.py copilot --check`. 켜는 법: USER_STEPS ⑥ 라. | `FOURAI_COPILOT=1`, `COPILOT_GITHUB_TOKEN`(비밀값 — fine-grained PAT, Copilot Requests) 또는 `FOURAI_COPILOT_AUTH=login`, `FOURAI_COPILOT_BIN`, `FOURAI_COPILOT_MODEL`, `FOURAI_COPILOT_DAILY=1`, `FOURAI_COPILOT_MONTHLY=45`, `FOURAI_COPILOT_TIMEOUT=120` |
 | 자동 업데이트 | `4ai.py selfupdate` — 저장소 사본(main) 의 허브 파일 중 바뀐 것만 임시 트리에서 단위 시험(빈 키 파일) → 통과 시 백업 후 원자적 교체 → import 확인 실패 시 되돌림. 기록 `selfupdate.jsonl`. 크론 `20,50 * * * *`. | 없음 (`config.json` 의 repo 사용) |
 | SSH 없는 첫 배포 · 상시 갱신 | 오라클 동기화(1호기 :05 · 2호기 :35)가 돌리는 저장소 워커 군단의 `hub_selfupdate_worker` 가 설치본(`~/4ai-hub`)과 저장소 사본의 허브 지문을 비교한다. 다르면 저장소 사본의 `4ai.py selfupdate --target ~/4ai-hub --restart-serve` 를 분리된 백그라운드(`nice 19` · `timeout 900`)로 띄운다. 교체 · 시험 · 되돌림은 위 자동 업데이트와 같다. 교체되면 상주 로컬 서버를 `ensure-serve.sh` 로 다시 띄운다. 설치본이 없는 곳(GitHub 러너 · 개발 PC)에서는 아무것도 하지 않는다. 끄기: `FOURAI_SELFUPDATE=0`, 또는 설치본에 `STOPPED` · `NO_SELFUPDATE` 파일. | 없음 |
 | 10분 크론 자동 배포 | 2026-12-07 06:38 KST 실측: 저장소 사본은 PR #40(`e45ab37`)인데 설치본은 그 전 빌드였다 — 동기화 스크립트(`pickle-sync.sh` · `pickle-fastpull.sh`)는 selfupdate 를 부르지 않아 **동기화 ≠ 배포**. 그래서 10분 크론 `4ai.py round`(1호기) · `4ai.py mirror`(2호기)도 끝에 `selfupdate.auto_spawn` 을 부른다: 설치본 지문이 저장소 사본과 다르면 위와 같은 `selfupdate --restart-serve` 를 백그라운드로 띄운다. 이미 돌고 있으면 `busy`, 같은 원본 지문은 1시간에 한 번만(`cooldown` — 시험 실패가 10분마다 되풀이되지 않게). 결과는 크론 출력의 `selfupdate` 필드(`none` · `started` · `busy` · `cooldown` · `disabled` · `not_installed`). 끄기는 위와 같다. | 없음 |
@@ -104,6 +105,8 @@ FOURAI_LIVE=0
 GEMINI_API_KEY=
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
+FOURAI_COPILOT=0
+COPILOT_GITHUB_TOKEN=
 FOURAI_BRIDGE_URL=https://pickle-fleet-hub.watersun79.workers.dev
 FOURAI_ORACLE_TOKEN=
 FOURAI_LOCAL_TOKEN=
