@@ -6,6 +6,7 @@ Claude 가 자동으로 할 수 없는 단계만 모았다: 가입 · 비밀값 
 
 순서(급한 것부터): ① 1호기 시험 실패 확인 → ② 2호기 키 맞추기 → ③ Neon → ④ Slack → ⑤ ChatGPT 내보내기(12/19 전)
 → ⑥ Claude 차례 정하기(2027-01-05 전, 라. Copilot 켜기 추천). 예비: ⑦ 배포가 멈췄을 때.
+선택: ⑧ Cloudflare 사용량 숫자(Workers 요청 · KV 읽기/쓰기)까지 보기.
 
 ---
 
@@ -155,6 +156,30 @@ Pro 를 갱신하지 않기로 했으면(나 · 다 · 라) 피클이 1 · 2호�
 > ```bash
 > git -C ~/pickle-memory/repo pull --ff-only -q && cd ~/4ai-hub && timeout 900 python3 4ai.py selfupdate --restart-serve; tail -2 ~/4ai-hub/selfupdate.jsonl
 > ```
+
+## ⑧ Cloudflare 사용량 숫자 켜기 — 선택 (피클 · 대시보드 3분 + SSH 1호기 2분)
+
+허브가 모든 AI · 서버 사용량을 `…/usage` · MCP `get_usage` · `/4ai/dash` 사용량 카드에 올린다. Cloudflare 숫자
+(Workers 요청 · KV 읽기 · KV 쓰기 — 2026-12-07 KV 쓰기 소진 사고가 난 곳)는 **읽기 전용 분석 토큰**이 있어야 잰다.
+없으면 "미측정"으로 둔다(0 으로 지어내지 않는다). 허브는 1시간에 한 번만 묻는다.
+
+피클에게 줄 프롬프트:
+
+> 1. Cloudflare 대시보드 → 오른쪽 위 프로필 → **My Profile → API Tokens → Create Token → Create Custom Token**.
+>    이름 `4ai-usage-read`, 권한은 **Account · Account Analytics · Read 하나만**, Account Resources 는 이 계정만.
+>    Edit 권한은 하나도 넣지 않는다(Worker 배포용 임시 토큰과 다른 것 — 이건 오래 둬도 되는 읽기 전용).
+> 2. **Workers & Pages** 첫 화면 오른쪽의 **Account ID** 를 복사해 둔다.
+> 3. 1호기에 SSH 로 들어가서 아래를 실행. 커서가 멈추면 첫 줄에 토큰, 둘째 줄에 Account ID 를 붙여 넣고 각각 Enter.
+>
+> ```bash
+> read -rs T; read -rs A; f=$HOME/.4ai-keys.env; sed -i '/^CF_ANALYTICS_TOKEN=/d;/^CF_ACCOUNT_ID=/d' "$f"; printf 'CF_ANALYTICS_TOKEN=%s\nCF_ACCOUNT_ID=%s\n' "$T" "$A" >> "$f"; chmod 600 "$f"; unset T A; cd ~/4ai-hub && python3 4ai.py usage --cf-check
+> ```
+>
+> `"requests"` 와 `"kv"` 숫자가 나오면 끝. `"error"` 가 `cf_graphql` · `cf_http_403` 이면 토큰 권한(Account Analytics Read)을,
+> `cf_shape` 면 Account ID 를 다시 본다. 토큰 · Account ID 는 채팅 · 슬랙 · 저장소에 쓰지 않는다.
+
+- 확인(SSH 없이): `…/usage?who=cloudflare` 에서 `cf_requests` · `cf_kv_reads` · `cf_kv_writes` 가 `tracked: true`.
+- 끄기: 키 파일에서 두 줄을 지운다. 사용량 수집 전체를 끄려면 `FOURAI_USAGE=0`.
 
 ---
 
