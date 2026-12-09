@@ -51,6 +51,11 @@ class TestGuide(unittest.TestCase):
         self.assertIsNone(re.search(r"01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}", self.text))
         self.assertNotIn("watersun79@gmail.com", self.text)
 
+    def test_web_goes_through_browse(self):
+        # 2026-12-10 사용자: 피클 · Claude 는 원격 브라우저(browse)로 웹을 읽어 한도를 아낀다
+        for token in ("`browse`", "max_chars", "find", "act", "get_4ai_brief"):
+            self.assertIn(token, self.text)
+
     def test_all_agents_listed(self):
         for agent in ("pickle", "chatgpt", "gemini", "claude"):
             self.assertIn(f"`{agent}`", self.text)

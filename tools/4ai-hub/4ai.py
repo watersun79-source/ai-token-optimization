@@ -702,15 +702,45 @@ def cmd_relay(args) -> int:
 
 
 def cmd_browse(args) -> int:
-    """이 호기에서 페이지 하나를 직접 읽는다(중계 점검용) — 글 앞부분 · 링크 수 · 방법."""
+    """페이지 하나를 글만 읽는다 — 첫 줄 JSON(via · 상태), 다음은 본문(find 로 일치 줄만 · --chars 로 길이).
+
+    Claude Code 세션도 이것으로 웹을 읽는다(웹 도구보다 글자 수가 적다). 이 호기에 render 가 없어 JS 페이지를 다 못 읽었고
+    슬롯(FOURAI_BOARD_TOKEN) · 오라클 토큰이 있으면 Worker MCP browse 로 넘긴다(--remote 면 처음부터).
+    """
+    from four_ai_hub import board as BD
     from four_ai_hub import browse as BR
-    res = BR.run_browse({"url": args.url, "mode": args.mode})
+    find = args.find if isinstance(getattr(args, "find", None), str) else ""
+    links = getattr(args, "links", False) is True
+    remote = getattr(args, "remote", False) is True
+    chars = args.chars if isinstance(args.chars, int) else 1500
+    res = None
+    if not remote:
+        res = BR.run_browse({"url": args.url, "mode": args.mode})
+    if remote or BR.needs_remote(res):
+        bridge, token, _who = BD.cli_target()
+        if token:
+            ok, text = BR.remote_browse(bridge, token, {"url": args.url, "mode": args.mode, "find": find,
+                                                        "max_chars": chars, "links": links})
+            if ok or remote:
+                print(json.dumps({"ok": ok, "via": "remote"}, ensure_ascii=False))
+                print(text)
+                return 0 if ok else 1
+        elif remote:
+            print(json.dumps({"ok": False, "error": "no_token", "hint": "FOURAI_BOARD_TOKEN(슬롯 토큰) 또는 ~/.4ai-keys.env"}, ensure_ascii=False))
+            return 2
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
-    else:
-        print(json.dumps({k: res.get(k) for k in ("ok", "status", "via", "peak_mb", "fallback", "title", "final_url", "error", "note", "ms")},
-                         ensure_ascii=False))
-        print((res.get("text") or "")[:args.chars])
+        return 0 if res.get("ok") else 1
+    out = BR.filter_result(res, find, chars, links)
+    head = {k: out.get(k) for k in ("ok", "status", "via", "peak_mb", "fallback", "title", "final_url", "error", "note", "ms")}
+    if find:
+        head["find"] = out["find_matched"]
+    if out["cut"]:
+        head["cut"] = f"{chars}/{len(BR.find_lines(res.get('text') or '', find)[0]) if find else out['total_chars']}"
+    print(json.dumps(head, ensure_ascii=False))
+    print(out["text"] or ("(일치하는 줄 없음)" if find else ""))
+    for t, h in out.get("links") or []:
+        print(f"- {t} → {h}")
     return 0 if res.get("ok") else 1
 
 
@@ -845,7 +875,10 @@ def main(argv=None) -> int:
     s.add_argument("--node", default="h1"); s.set_defaults(fn=cmd_relay)
     s = sub.add_parser("browse"); s.add_argument("url"); s.add_argument("--mode", default="auto",
                                                                         choices=["auto", "fetch", "render"])
-    s.add_argument("--json", action="store_true"); s.add_argument("--chars", type=int, default=1500)
+    s.add_argument("--json", action="store_true"); s.add_argument("--chars", "--max-chars", type=int, default=1500)
+    s.add_argument("--find", default="", help="이 낱말이 든 줄(앞뒤 한 줄)만 — 공백 · 쉼표 · | 로 OR")
+    s.add_argument("--links", action="store_true", help="링크도(find 가 있으면 일치하는 것만)")
+    s.add_argument("--remote", action="store_true", help="처음부터 Worker MCP browse(오라클)로 — 슬롯 · 오라클 토큰 필요")
     s.set_defaults(fn=cmd_browse)
     s = sub.add_parser("board", help="협업 판 읽기 · 쓰기(서버 · 모든 AI · 할 일)")
     s.add_argument("action", nargs="?", choices=["show", "status", "add", "update"], default="show")
