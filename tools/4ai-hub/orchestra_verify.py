@@ -56,7 +56,8 @@ def verify(repo, branch: str, allow: list[str], cmds: list[str], base: str = "ma
         for cmd in cmds:
             t0 = time.time()
             try:
-                cp = subprocess.run(cmd, shell=True, cwd=str(wt), capture_output=True, text=True, timeout=timeout)
+                cp = subprocess.run(cmd, shell=True, executable=shutil.which("bash"), cwd=str(wt), capture_output=True,
+                                    text=True, timeout=timeout)  # bash — 완료 조건에 PIPESTATUS 같은 것을 써도 된다
                 rc, text = cp.returncode, (cp.stdout or "") + (cp.stderr or "")
             except subprocess.TimeoutExpired:
                 rc, text = 124, "timeout"
