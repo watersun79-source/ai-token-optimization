@@ -39,7 +39,8 @@ class Tmp(unittest.TestCase):
                               ("12", "python3 gemini_worker.py", 30720),
                               ("13", "/opt/chromium/chrome --headless", 102400),
                               ("14", "/opt/chromium/chrome --type=renderer", 51200),
-                              ("15", "sshd: ubuntu", 9999)):
+                              ("15", "sshd: ubuntu", 9999),
+                              ("16", "/home/u/.4ai-browser/bin/lightpanda serve --host 127.0.0.1", 30720)):
             d = proc / pid
             d.mkdir(parents=True)
             (d / "cmdline").write_bytes(cmd.replace(" ", "\0").encode())
@@ -68,7 +69,7 @@ class TestServer(Tmp):
         self.assertEqual(first["uptime_d"], 10.0)
         self.assertIn("disk_pct", first)
         self.assertNotIn("steal_pct", first)  # 앞 표본이 없다
-        self.assertEqual(first["procs_mb"], {"chromium": 150, "gemini_worker": 30, "relay_worker": 50})
+        self.assertEqual(first["procs_mb"], {"chromium": 150, "gemini_worker": 30, "lightpanda": 30, "relay_worker": 50})
         stat.write_text("cpu 150 0 150 800 0 0 0 200 0 0\n", encoding="utf-8")  # 300 중 steal 100
         self.assertEqual(U.server(self.root, T0 + 600, env)["steal_pct"], 33.3)
 

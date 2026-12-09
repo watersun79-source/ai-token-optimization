@@ -702,7 +702,7 @@ def cmd_browse(args) -> int:
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
     else:
-        print(json.dumps({k: res.get(k) for k in ("ok", "status", "via", "title", "final_url", "error", "note", "ms")},
+        print(json.dumps({k: res.get(k) for k in ("ok", "status", "via", "peak_mb", "fallback", "title", "final_url", "error", "note", "ms")},
                          ensure_ascii=False))
         print((res.get("text") or "")[:args.chars])
     return 0 if res.get("ok") else 1

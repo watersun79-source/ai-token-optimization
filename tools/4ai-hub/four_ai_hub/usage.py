@@ -44,7 +44,8 @@ CF_STALE_S = 3 * 3600
 CF_GQL = "https://api.cloudflare.com/client/v4/graphql"
 HOT_PCT = 70
 PROCS = (("relay_worker", "relay_worker.py"), ("gemini_worker", "gemini_worker.py"),
-         ("chromium", "chrom"), ("copilot", "copilot"), ("hub_round", "4ai.py"))
+         ("chromium", "chrom"), ("lightpanda", "lightpanda"),
+         ("copilot", "copilot"), ("hub_round", "4ai.py"))
 _OFF = ("0", "false", "no", "off")
 
 # 자원 → (누구 몫, 사람이 읽는 이름). quotas.json 에 새 자원이 생기면 이름 없이도 실린다.
