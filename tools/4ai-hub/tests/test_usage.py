@@ -149,6 +149,21 @@ class TestAi(Tmp):
         flags = [i["tracked"] for i in items]
         self.assertEqual(flags, sorted(flags, reverse=True))  # 잰 것이 먼저
         self.assertFalse(next(i for i in items if i["id"] == "cf_kv_writes")["tracked"])
+        why = {i["id"]: i.get("why") for i in items}
+        self.assertIsNone(why["workers_ai_gpt_oss"])  # 잰 것에는 까닭이 없다
+        self.assertEqual(why["cf_kv_writes"], "분석 토큰 없음(USER_STEPS ⑧)")
+        self.assertEqual(why["copilot_claude"], "Copilot 안 켬")
+        self.assertEqual(why["kaggle_gpu_hours"], "캐글 API 가 남은 시간을 안 줌")
+        self.assertTrue(all(why[i["id"]] for i in items if not i["tracked"]))  # 미측정은 모두 까닭이 있다
+        self.assertIn("캐글 API", U.render_text({"ai": items}))
+
+    def test_untracked_cloudflare_says_what_went_wrong(self):
+        keys = {"CF_ANALYTICS_TOKEN": "x" * 8, "CF_ACCOUNT_ID": "y" * 8}
+        bad = {"day": "x", "checked_at": T0, "error": "cf_http_403"}
+        items = {i["id"]: i for i in U.ai(self.store.root, self.store.repo(), T0, keys, bad)}
+        self.assertEqual(items["cf_requests"]["why"], "분석 오류 cf_http_403")
+        items = {i["id"]: i for i in U.ai(self.store.root, self.store.repo(), T0, keys, None)}
+        self.assertEqual(items["cf_requests"]["why"], "분석 3시간 넘게 못 받음")
 
     def test_cloudflare_numbers_land_in_the_ledger(self):
         cf = {"day": "x", "at": T0, "requests": 4000, "kv": {"read": 10, "write": 450, "delete": 0, "list": 0}}
