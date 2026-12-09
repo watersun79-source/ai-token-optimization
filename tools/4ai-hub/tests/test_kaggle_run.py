@@ -30,6 +30,7 @@ class Base(unittest.TestCase):
         exe.write_text("")
         self.env = {"FOURAI_KAGGLE_CLI": str(exe)}
         self.calls = []
+        self.mark = False
 
     def runner(self, outputs):
         outputs = list(outputs)
@@ -41,7 +42,8 @@ class Base(unittest.TestCase):
                 folder = Path(cmd[cmd.index("-p") + 1])
                 (folder / "pickle-run-x.log").write_text(json.dumps(
                     [{"stream_name": "stdout", "time": 1, "data": "step 1\n"},
-                     {"stream_name": "stdout", "time": 2, "data": "done 42\n"}]))
+                     {"stream_name": "stdout", "time": 2, "data": "done 42\n"}]
+                    + ([{"stream_name": "stdout", "time": 3, "data": "\n" + K.RUN_MARK + "=754\n"}] if self.mark else [])))
                 (folder / "result.csv").write_text("a\n1\n")
             return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
         return run
@@ -81,7 +83,13 @@ class TestRun(Base):
         self.assertEqual(kw["env"]["KAGGLE_API_TOKEN"], SECRET)  # 토큰은 환경 변수로만 넘긴다
         meta = json.loads((self.root / "kaggle" / out["slug"] / "kernel-metadata.json").read_text())
         self.assertEqual((meta["is_private"], meta["enable_gpu"], meta["kernel_type"]), (True, True, "script"))
-        self.assertEqual((self.root / "kaggle" / out["slug"] / "run.py").read_text(), "print(42)")
+        body = (self.root / "kaggle" / out["slug"] / "run.py").read_text()
+        self.assertEqual(body, K.PRELUDE + "print(42)")  # 돈 시간을 남기는 한 줄 + 원래 코드
+        self.assertEqual(out["line_shift"], 1)
+        printed = subprocess.run([sys.executable, "-c", body], capture_output=True, text=True, timeout=30)
+        self.assertEqual(printed.returncode, 0, printed.stderr)
+        self.assertEqual(printed.stdout.splitlines()[0], "42")
+        self.assertEqual(K.run_secs(printed.stdout)[0], 0)  # 끝날 때 __PK_RUN_SECS__=0
         self.assertNotIn(SECRET, json.dumps(out))
 
     def test_push_failure_hides_secret_and_daily_cap(self):
@@ -93,6 +101,10 @@ class TestRun(Base):
         (self.root / "kaggle" / "runs.json").write_text(json.dumps({"day": "2027-01-15", "n": K.RUN_DAILY_CAP}))
         self.assertEqual(K.run(self.root, {"code": "x"}, keys=KEYS, home=self.home, environ=self.env,
                                now=T)["error"], "daily_cap")
+
+    def test_future_import_keeps_code_as_is(self):
+        code = "from __future__ import annotations\nprint(1)"
+        self.assertEqual(K.with_prelude(code), (code, 0))
 
     def test_bad_code(self):
         self.assertEqual(K.run(self.root, {"code": "  "}, keys=KEYS, home=self.home, environ=self.env)["error"],
@@ -110,6 +122,14 @@ class TestStatus(Base):
         self.assertEqual(out["status"], "complete")
         self.assertEqual(out["output_tail"], "step 1\ndone 42\n")
         self.assertIn("result.csv", out["files"])
+        self.assertNotIn("run_secs", out)  # 표시가 없으면(옛 실행 · __future__) 지어내지 않는다
+        self.mark = True
+        run = self.runner([(0, 'picklebot/pickle-run-20270115-080000 has status "complete"'), (0, "Output file downloaded")])
+        out = K.status(self.root, {"slug": "pickle-run-20270115-080000"}, keys=KEYS, home=self.home, environ=self.env,
+                       runner=run)
+        self.assertEqual(out["run_secs"], 754)
+        self.assertNotIn(K.RUN_MARK, out["output_tail"])  # 표시 줄은 출력에서 지운다
+        self.assertIn("done 42", out["output_tail"])
 
     def test_bad_slug_is_refused(self):
         for slug in ("../etc", "A B", "", "someone-elses-kernel"):
