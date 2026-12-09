@@ -23,6 +23,7 @@ from . import pipeline as P
 from . import reward as R
 from . import selfupdate as SU
 from . import heal as H
+from . import routine as RT
 from .schema import AGENTS, KST, now_iso, parse_iso, scrub, sha256_hex, validate_submission
 from .store import HubStore
 
@@ -105,6 +106,12 @@ def hub_info(store: HubStore | None = None) -> dict | None:
             info["relay"] = {"node": rp.get("node"), "connected": rp.get("connected"), "browser": rp.get("browser")}
             if rp.get("selftest"):
                 info["relay"]["selftest"] = rp["selftest"]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        rt = RT.public(store.root, time.time(), _keys())
+        if rt:
+            info["claude_routine"] = rt  # claude 예약 작업 경로가 꺼짐(off) · 잠듦(dormant) — 평소에는 없다
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -229,8 +236,19 @@ DEFAULT_TURN_TIMEOUT_MIN = 30.0
 # quota_exhausted: 한도 장부(four_ai_hub/ledger.py)가 그 차례의 무료 모델이 모두 오래(L.SKIP_AFTER_S 이상)
 # 쉬어야 한다고 적었다(제공자 429 · 브리지 daily_cap). 부르지도 기다리지도 않고 바로 넘긴다.
 # quota_paced: 브리지 하루 상한(30)을 하루에 고르게 쓴다(L.paced) — 몫을 넘으면 부르지 않고 바로 넘긴다.
-SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced", "backoff")  # backoff: 자가 치유가 중계를 쉬게 했다
+SKIP_NOW_ERRORS = ("daily_cap", "quota_exhausted", "quota_paced", "backoff",  # backoff: 자가 치유가 중계를 쉬게 했다
+                   "routine_off", "routine_dormant")  # claude 예약 작업 경로가 꺼짐 · 잠듦(four_ai_hub.routine)
 BRIDGE_ERROR = "bridge_error"  # 브리지가 몫을 센 실패 — 바로 건너뛴다(이유에 오류 종류를 남긴다)
+
+
+def _keys(keys_path=None) -> dict:
+    try:
+        if str(HUB_DIR) not in sys.path:
+            sys.path.insert(0, str(HUB_DIR))
+        from adapters import base
+        return base.load_keys(keys_path)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def turn_timeout_s(keys_path=None) -> float:
@@ -779,7 +797,12 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                                       canonical, p["question"])
             snippets = memory.search(store.repo(), p["question"], limit=3)
             res = _slot_resources(adapters, agent, keys_path) if ledger else []
-            if res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
+            routine_skip = (RT.decide(store.root, t_now, _keys(keys_path))
+                            if agent == "claude" and not adapters["claude"].available() else None)
+            if routine_skip:
+                # Pro 만료 · 감시 침묵 — 열어 봐야 Fire 가 세션을 못 띄운다. 9~30분 서 있지 않고 바로 넘긴다.
+                proposal, mode = {"agent": agent, "mode": "live", "error": routine_skip}, "live"
+            elif res and ledger.blocked_all(res, now=t_now) >= L.SKIP_AFTER_S:
                 # 장부가 '오늘(이 창)은 안 풀린다'고 한다 — 부르지 않는다(토큰 · 요청 0).
                 proposal, mode = {"agent": agent, "mode": "live", "error": "quota_exhausted"}, "live"
             elif agent == "chatgpt" and H.backing_off(store.root, t_now):

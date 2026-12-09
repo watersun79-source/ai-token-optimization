@@ -114,6 +114,14 @@ Pro 가 끝나면 이 세션 같은 Claude 예약 작업(점검 · PR)이 멈춘
   주의: Copilot Free 는 모델을 고를 수 없고 자동 선택만 된다 — 그래서 답한 모델이 Claude 가 아닐 수 있다.
   제출에 `model: copilot:auto` 로 남는다. 유료 플랜이면 `FOURAI_COPILOT_MODEL=claude-haiku-4.5` 로 고정할 수 있다.
 
+Pro 를 갱신하지 않기로 했으면(나 · 다 · 라) 피클이 1 · 2호기 키 파일에 끝나는 날을 한 줄 넣는다.
+안 넣어도 허브가 Fire 없는 claude 차례를 6시간 보고 스스로 '잠듦'으로 넘기지만(그동안 9분씩 서고 경고가 뜬다),
+넣으면 그날부터 경고 없이 바로 넘긴다. 갱신했으면 넣지 않는다(넣었으면 지운다).
+
+> ```bash
+> for h in h1 h2; do ssh $h 'f=$HOME/.4ai-keys.env; grep -q "^FOURAI_CLAUDE_ROUTINE_END=" "$f" || echo "FOURAI_CLAUDE_ROUTINE_END=2027-01-05" >> "$f"; grep -c "^FOURAI_CLAUDE_ROUTINE_END=" "$f"'; done
+> ```
+
 ### 라. 켜는 법 (12/28 쯤 · 사용자 1분 + 피클 10분)
 
 1. **사용자** — GitHub 계정에서 Copilot Free 를 켠다(무료지만 가입 성격이라 직접): github.com → Settings → Copilot.
