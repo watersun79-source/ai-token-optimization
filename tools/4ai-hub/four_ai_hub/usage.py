@@ -292,6 +292,24 @@ def _tracked(name: str, keys: dict, cf: dict | None, now: float, copilot_on: boo
     return False
 
 
+def _why(name: str, keys: dict, cf: dict | None) -> str:
+    """세지 못하는 까닭 한 마디 — 상태판 · 브리핑이 '0' 으로 읽지 않고 무엇을 하면 되는지 알게(비밀값 없음)."""
+    if name == "copilot_claude":
+        return "Copilot 안 켬"
+    if name.startswith("cf_"):
+        if not (_configured(keys, "CF_ANALYTICS_TOKEN") and _configured(keys, "CF_ACCOUNT_ID")):
+            return "분석 토큰 없음(USER_STEPS ⑧)"
+        err = str((cf or {}).get("error") or "")[:24]
+        return f"분석 오류 {err}" if err else "분석 3시간 넘게 못 받음"
+    if name == "neon_cu_hours":
+        return "Neon 안 씀"
+    if name.startswith("github_models"):
+        return "허브가 안 씀"
+    if name == "kaggle_gpu_hours":
+        return "캐글 API 가 남은 시간을 안 줌"
+    return "세는 곳 없음"
+
+
 def ai(root, repo, now: float, keys: dict, cf: dict | None = None) -> list[dict]:
     from . import ledger as L
     led = L.open_ledger(root, repo)
@@ -334,6 +352,8 @@ def ai(root, repo, now: float, keys: dict, cf: dict | None = None) -> list[dict]
             item["state"] = row.get("state")
             if row.get("cooling_s"):
                 item["state"] = "resting"
+        else:
+            item["why"] = _why(name, keys, cf)
         out.append(item)
     order = {"chatgpt": 0, "gemini": 1, "claude": 2, "cloudflare": 3, "github": 4, "neon": 5, "kaggle": 6}
     out.sort(key=lambda i: (not i["tracked"], order.get(i["who"], 9), i["id"]))
@@ -388,7 +408,8 @@ def render_text(snap: dict | None) -> str:
             lines.append(f"- {i['label']}: {i['used']}/{i['limit']} ({i.get('pct')}%) {i.get('state', '')}"
                          f" · {i['window']} · 초기화 {i['resets_at'][5:16].replace('T', ' ')}")
         else:
-            lines.append(f"- {i['label']}: 미측정(한도 {i['limit']}, {i['window']})")
+            why = f" · {i['why']}" if i.get("why") else ""
+            lines.append(f"- {i['label']}: 미측정(한도 {i['limit']}, {i['window']}{why})")
     s = snap.get("server") or {}
     if s:
         parts = [(f"메모리 {{}}%" + (f" (여유 {s['mem_avail_mb']}MB)" if s.get("mem_avail_mb") is not None else ""), "mem_pct"),
