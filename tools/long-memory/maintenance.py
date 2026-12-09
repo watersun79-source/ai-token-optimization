@@ -13,6 +13,7 @@
   python3 external-memory/tools/maintenance.py monthly      # 매월 1일 — 기록 1건 평균 바이트 → metrics
   python3 external-memory/tools/maintenance.py year-end     # 매년 12/31 — 그 해 동결 + md5 → COLD/YEARS.tsv
   python3 external-memory/tools/maintenance.py year-start   # 매년 1/1 — 프로토콜 감사 5항 + 꺼내기 시험
+  (12/31 · 1/1 회차를 놓치면 1월 1~7일 안의 회차가 밀린 것을 돌린다 — 동결은 지난해 것으로)
   python3 external-memory/tools/maintenance.py due          # 지금 무엇이 밀렸는지(쓰지 않음)
   python3 external-memory/tools/maintenance.py run --dry-run
 
@@ -296,9 +297,18 @@ def task_monthly(dry: bool) -> list[dict]:
                     + (" [dry-run]" if dry else " → metrics.jsonl")}]
 
 
+YEAR_CATCHUP_DAYS = 7  # 12/31 · 1/1 회차를 놓쳐도 1월 첫 주 안에는 밀린 것으로 돌린다
+
+
+def year_end_target(now: datetime) -> int:
+    """동결할 해 — 12월이면 올해, 1월 밀린 회차면 지난해(올해를 동결하면 안 된다)."""
+    return now.year if now.month == 12 else now.year - 1
+
+
 def task_year_end(dry: bool) -> list[dict]:
-    res = py("year_freeze.py", *(["--dry-run"] if dry else []))
-    return [{"step": "year-freeze", **res}]
+    year = year_end_target(C.now_kst())
+    res = py("year_freeze.py", "--year", str(year), *(["--dry-run"] if dry else []))
+    return [{"step": f"year-freeze:{year}", **res}]
 
 
 # ---------------------------------------------------------------- 자기 개선 사이클(매일 1회)
@@ -492,11 +502,16 @@ def due(now: datetime | None = None) -> list[str]:
     lm = parse_stamp(st.get("monthly", {}).get("last_ok") or st.get("monthly", {}).get("last_run"))
     if lm is None or lm.strftime("%Y-%m") != now.strftime("%Y-%m"):
         out.append("monthly")
-    if (now.month, now.day) == (12, 31):
+    catchup = now.month == 1 and now.day <= YEAR_CATCHUP_DAYS
+    if (now.month, now.day) == (12, 31) or catchup:
+        # 그 해 동결이 끝났나 — 12월(제때) 또는 다음 해 1월(밀린 회차)의 성공 기록. 2026-12 점검: 예전에는
+        # 12/31 회차가 열리지 않으면(피클 PC 꺼짐 등) 그 해 동결이 영영 빠졌다.
+        target = year_end_target(now)
         ly = st.get("year-end", {}).get("last_ok") or ""
-        if not ly.startswith(str(now.year)):
+        # 12/31 전에 손으로 돌린 시험(예: 12/15)은 그 해 동결로 치지 않는다 — 마지막 날 것이어야 한다.
+        if not f"{target}-12-31" <= ly[:10] <= f"{target + 1}-01-{YEAR_CATCHUP_DAYS:02d}":
             out.append("year-end")
-    if (now.month, now.day) == (1, 1):
+    if catchup:
         ly = st.get("year-start", {}).get("last_ok") or ""
         if not ly.startswith(str(now.year)):
             out.append("year-start")
