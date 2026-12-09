@@ -45,11 +45,11 @@
 | 일 | 맡길 곳 | 부르는 법 |
 |---|---|---|
 | 웹 읽기 · 찾기 | 엣지(Worker) → 오라클 | MCP `browse {url, find}` |
-| JS 앱 · 클릭 · 입력 | 오라클 Chromium | `browse {url, mode:"render", actions}` |
+| JS 앱 · 클릭 · 입력 | 오라클 Lightpanda(가벼움) → 안 되면 Chromium | `browse {url, mode:"render", actions}` |
 | 계산 · 학습 · 대량 처리(GPU 주 30시간) | 캐글 비공개 커널 | `kaggle {action:"run", code, gpu}` → `kaggle {action:"status", slug}` |
 | 사람이 열어야 하는 노트북(구글 로그인 · 드라이브 · 대화형 GPU) | 코랩 | `https://colab.research.google.com/github/watersun79-source/ai-token-optimization/blob/main/docs/colab/pickle_hub_runner.ipynb` |
 
-되는지는 `get_4ai_brief` 의 `relay.selftest`(오라클이 Chromium 6시간 · 캐글 24시간마다 스스로 시험)로 본다 — 슬롯 토큰 없이.
+되는지는 `get_4ai_brief` 의 `relay.selftest`(오라클이 브라우저 6시간 · 캐글 24시간마다 스스로 시험, `via` 가 lightpanda 면 가벼운 쪽으로 열린 것)로 본다 — 슬롯 토큰 없이.
 
 ## 4. 캐글 · 코랩
 - 캐글: 무료 CPU · GPU(주 30시간). 오라클 `~/.4ai-keys.env` 에 `KAGGLE_USERNAME=…` 과 `KAGGLE_API_TOKEN=KGAT_…`

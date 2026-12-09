@@ -102,8 +102,9 @@ def hub_info(store: HubStore | None = None) -> dict | None:
         from . import relay as RL
         rp = RL.public(store.root)
         if rp:
-            # 원격 브라우저 중계 — 연결 여부 · Chromium 만(일 수 · 시각은 상태 지문을 흔들어 게시가 늘어 빼다)
-            info["relay"] = {"node": rp.get("node"), "connected": rp.get("connected"), "browser": rp.get("browser")}
+            # 원격 브라우저 중계 — 연결 여부 · Chromium · Lightpanda 만(일 수 · 시각은 상태 지문을 흔들어 게시가 늘어 빼다)
+            info["relay"] = {"node": rp.get("node"), "connected": rp.get("connected"), "browser": rp.get("browser"),
+                             "lightpanda": rp.get("lightpanda")}
             if rp.get("selftest"):
                 info["relay"]["selftest"] = rp["selftest"]
     except Exception:  # noqa: BLE001

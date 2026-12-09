@@ -19,6 +19,7 @@
   stale      돌고 있는 코드 지문이 설치본과 다르고 설치본이 STALE_GRACE_S 넘게 그대로다 → 끝내고 띄운다
   ok
   Chromium 이 없으면 browser_install.sh 를 하루 한 번까지 분리 실행한다(FOURAI_BROWSER_INSTALL=0 이면 안 한다).
+  Chromium 은 있고 Lightpanda 만 없으면 browser_install.sh lightpanda 로 그것만 하루 한 번까지 깐다(FOURAI_LIGHTPANDA=0 이면 안 쓴다).
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ MARK = "relay-watch.json"
 INSTALL_MARK = "browser-install.json"
 INSTALL_LOCK = "browser-install.lock"
 INSTALL_LOG = "browser-install.log"
+LP_INSTALL_MARK = "lightpanda-install.json"
 PING_S = 40            # DO 의 자동 응답(ping→pong)은 요청으로 세지 않는다
 SILENT_RX_S = 150      # 이만큼 아무것도 못 받으면 연결이 죽은 것으로 보고 다시 붙는다
 BEAT_S = 10
@@ -61,6 +63,7 @@ RELOAD_SETTLE_S = 60
 COOLDOWN_S = 900
 INSTALL_COOLDOWN_S = 24 * 3600
 INSTALL_MIN_DISK_MB = 1200
+LP_INSTALL_MIN_DISK_MB = 400
 BACKOFF_MIN_S, BACKOFF_MAX_S = 5, 300
 BACKOFF_HARD_S = 900   # 401 · 403 · 404 — 토큰이 틀렸거나 Worker 가 아직 중계를 배포하지 않았다
 NAP_S = 30             # 긴 쉼도 이 조각마다 심장박동을 남긴다(HUNG_S 보다 한참 짧게)
@@ -470,24 +473,28 @@ def ensure_browser(root, code_dir, now: float | None = None, environ=None, spawn
     env = os.environ if environ is None else environ
     t = time.time() if now is None else float(now)
     root, code_dir = Path(root), Path(code_dir)
-    if B.browser_python(env):
+    ready = bool(B.browser_python(env))
+    # Chromium 이 이미 있는 호기에는 Lightpanda 만 더 깐다(가볍다 — 받기 한 번 · 77MB). 못 쓰는 호기는 까닭만 남는다.
+    lp_only = ready and B.lightpanda_state(env) == "missing"
+    if ready and not lp_only:
         return "ready"
     if str(env.get("FOURAI_BROWSER_INSTALL", "1")).strip().lower() in _OFF:
-        return "missing"
+        return "ready" if ready else "missing"
     if lock_held(root / INSTALL_LOCK):
         return "installing"
-    mark = _read(root / INSTALL_MARK)
+    mark_name = LP_INSTALL_MARK if lp_only else INSTALL_MARK
+    mark = _read(root / mark_name)
     last = mark.get("at")
     if isinstance(last, (int, float)) and 0 <= t - last < INSTALL_COOLDOWN_S:
-        return "cooldown"
+        return "ready" if lp_only else "cooldown"
     script = code_dir / "browser_install.sh"
     if not script.is_file():
-        return "no_script"
+        return "ready" if lp_only else "no_script"
     free = disk_free_mb() if disk_free_mb else shutil.disk_usage(Path.home()).free // (1024 * 1024)
-    if free < INSTALL_MIN_DISK_MB:
+    if free < (LP_INSTALL_MIN_DISK_MB if lp_only else INSTALL_MIN_DISK_MB):
         return f"low_disk:{free}MB"
-    _write(root / INSTALL_MARK, {"at": t, "at_iso": _now_iso(t)})
-    cmd = ["flock", "-n", str(root / INSTALL_LOCK), "bash", str(script)]
+    _write(root / mark_name, {"at": t, "at_iso": _now_iso(t)})
+    cmd = ["flock", "-n", str(root / INSTALL_LOCK), "bash", str(script)] + (["lightpanda"] if lp_only else [])
     if shutil.which("timeout"):
         cmd = ["timeout", "2400"] + cmd
     if shutil.which("nice"):
@@ -499,7 +506,7 @@ def ensure_browser(root, code_dir, now: float | None = None, environ=None, spawn
                   start_new_session=True)
     except OSError:
         return "spawn_failed"
-    return "install_started"
+    return "lightpanda_install_started" if lp_only else "install_started"
 
 
 def ensure(root, code_dir, node: str = "h1", now: float | None = None, environ=None, keys=None, spawn=None,
@@ -540,6 +547,7 @@ def public(root) -> dict | None:
             "last_job": {k: lj.get(k) for k in ("type", "ok", "ms", "at", "via")} if lj else None,
             "browser": "ready" if B.browser_python() else (
                 "installing" if lock_held(Path(root) / INSTALL_LOCK) else "missing"),
+            "lightpanda": B.lightpanda_state(),
             "selftest": selftest_public(root)}
 
 
@@ -556,6 +564,7 @@ SELFTEST_KAGGLE_EVERY_S = 24 * 3600
 SELFTEST_KAGGLE_WAIT_S = 45 * 60
 SELFTEST_CODE = "print(6 * 7)"
 _KAGGLE_DONE_BAD = ("error", "cancelacknowledged", "cancelrequested")
+RENDER_VIA = ("lightpanda", "chromium")
 
 
 def selftest_enabled(environ=None) -> bool:
@@ -581,8 +590,9 @@ def selftest(root, now: float | None = None, environ=None, slow: bool | None = N
 
     r = st.get("render") or {}
     age = t - (_ts(r.get("at")) or 0)
-    if age >= SELFTEST_RENDER_EVERY_S:
-        if slow and age < SELFTEST_RENDER_SLOW_EVERY_S:
+    lp_new = B.lightpanda_state(environ) == "ready" and not r.get("lp")  # 새로 깔린 Lightpanda 는 곧바로 한 번
+    if age >= SELFTEST_RENDER_EVERY_S or lp_new:
+        if slow and age < SELFTEST_RENDER_SLOW_EVERY_S and not lp_new:
             did["render"] = "deferred_slow"
         elif not B.browser_python(environ):
             st["render"] = {"at": _now_iso(t), "ok": False, "error": "browser_missing"}
@@ -593,9 +603,14 @@ def selftest(root, now: float | None = None, environ=None, slow: bool | None = N
                 res = (browse or B.run_browse)({"url": SELFTEST_URL, "mode": "render"}, environ=environ)
             except Exception as exc:  # noqa: BLE001
                 res = {"ok": False, "error": type(exc).__name__}
-            ok = bool(res.get("ok")) and res.get("via") == "chromium" and "Example Domain" in (
+            ok = bool(res.get("ok")) and res.get("via") in RENDER_VIA and "Example Domain" in (
                 str(res.get("title") or "") + str(res.get("text") or ""))
-            st["render"] = {"at": _now_iso(t), "ok": ok, "ms": int((time.monotonic() - t0) * 1000)}
+            st["render"] = {"at": _now_iso(t), "ok": ok, "ms": int((time.monotonic() - t0) * 1000),
+                            **{k: res[k] for k in ("via", "peak_mb") if res.get(k)}}
+            if B.lightpanda_state(environ) == "ready":
+                st["render"]["lp"] = True
+            if res.get("fallback"):
+                st["render"]["fallback"] = str(res["fallback"])[:80]
             if not ok:
                 st["render"]["error"] = str(res.get("error") or res.get("via") or "unexpected")[:80]
             did["render"] = "ok" if ok else "fail"
@@ -636,10 +651,11 @@ def selftest(root, now: float | None = None, environ=None, slow: bool | None = N
 
 
 def selftest_public(root) -> dict | None:
-    """hub.relay.selftest — {render: {at, ok, ms}, kaggle: {at, ok, secs}} 짧게. 시험한 적이 없으면 None."""
+    """hub.relay.selftest — {render: {at, ok, ms, via, peak_mb}, kaggle: {at, ok, secs}} 짧게. 시험한 적이 없으면 None."""
     st = _read(Path(root) / SELFTEST)
     out = {}
-    for name, keys in (("render", ("at", "ok", "ms", "error")), ("kaggle", ("at", "ok", "secs", "error"))):
+    for name, keys in (("render", ("at", "ok", "ms", "via", "peak_mb", "fallback", "error")),
+                       ("kaggle", ("at", "ok", "secs", "error"))):
         v = st.get(name) or {}
         row = {x: v[x] for x in keys if v.get(x) is not None}
         if v.get("pending"):

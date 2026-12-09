@@ -7,14 +7,16 @@
 
 방법(mode)
   fetch   urllib 로 받아 HTML 을 글로(가볍다 — 메모리 수 MB)
-  render  헤드리스 Chromium(Playwright, 별도 venv · 하위 프로세스) — JS 로 그리는 페이지 · 클릭 · 입력
-  auto    fetch 해 보고 글이 거의 없거나 JS 가 필요하다고 하면 render
+  render  헤드리스 브라우저(Playwright, 별도 venv · 하위 프로세스) — JS 로 그리는 페이지 · 클릭 · 입력.
+          Lightpanda(가벼운 CDP 브라우저 — 2026-12-09 실측 최고 메모리 25~102MB)를 먼저, 안 되면 Chromium(346~485MB).
+  auto   fetch 해 보고 글이 거의 없거나 JS 가 필요하다고 하면 render
 
 안전
   · http/https 만. 호스트가 가리키는 주소가 모두 공인(global) IP 여야 한다 — 사설망 · 루프백 · 링크 로컬
     (클라우드 메타데이터 169.254.169.254) · CGNAT 는 막는다. 리다이렉트도 하나하나 본다.
-    Chromium 은 하위 요청마다 같은 검사를 한다(browser_render.py).
-  · Chromium 은 남은 메모리(MemAvailable)가 RENDER_MIN_MEM_MB 이상일 때만, 시한 안에서, 끝나면 프로세스째 닫는다.
+    브라우저는 하위 요청마다 같은 검사를 한다(browser_render.py). Lightpanda 는 --block-private-networks 로 한 번 더.
+  · Chromium 은 남은 메모리(MemAvailable)가 RENDER_MIN_MEM_MB, Lightpanda 는 LIGHTPANDA_MIN_MEM_MB 이상일 때만,
+    시한 안에서, 끝나면 프로세스째 닫는다.
     oom_score_adj 1000 — 메모리가 모자라면 커널이 허브 대신 브라우저를 먼저 끝낸다.
   · 이미지 · 영상 · 글꼴은 받지 않는다(데이터 · 메모리 절약).
 """
@@ -45,6 +47,8 @@ RENDER_TIMEOUT_S = 45
 JOB_BUDGET_S = 46         # Worker 중계는 50초 기다린다 — render 가 실패해도 이 안에서 가벼운 받기로 대신할 수 있을 때만
 FALLBACK_MIN_S = 5
 RENDER_MIN_MEM_MB = 220
+LIGHTPANDA_MIN_MEM_MB = 120   # Lightpanda 만 — 이보다 적으면 render 를 하지 않는다
+LIGHTPANDA_VERSION = "1.0.7"  # browser_install.sh 의 LP_VERSION 과 같아야 한다(시험이 본다)
 MAX_ACTIONS = 8
 # JS 앱이 그려질 자리(빈 껍데기의 표시). 짧은 정적 페이지 끝의 분석용 <script> 하나로는 Chromium 을 띄우지 않는다
 # (2026-12-09 실측: example.com 이 <script src=/s.js> 를 달자 매번 Chromium 으로 갔다).
@@ -277,6 +281,10 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
 
 # ------------------------------------------------------------------ render (Chromium)
 
+def _venv(env) -> Path:
+    return Path(env.get("FOURAI_BROWSER_VENV") or "~/.4ai-browser").expanduser()
+
+
 def browser_python(environ=None) -> str | None:
     """Playwright 가 깔린 파이썬. FOURAI_BROWSER_PYTHON > ~/.4ai-browser/bin/python > 지금 파이썬(있으면)."""
     env = os.environ if environ is None else environ
@@ -285,12 +293,36 @@ def browser_python(environ=None) -> str | None:
     given = env.get("FOURAI_BROWSER_PYTHON")
     if given:
         return given if Path(given).exists() else None
-    venv = Path(env.get("FOURAI_BROWSER_VENV") or "~/.4ai-browser").expanduser() / "bin" / "python"
+    venv = _venv(env) / "bin" / "python"
     if venv.exists():
         return str(venv)
     if importlib.util.find_spec("playwright") is not None:
         return sys.executable
     return None
+
+
+def lightpanda_bin(environ=None) -> str | None:
+    """Lightpanda 실행 파일. FOURAI_LIGHTPANDA=0 이면 안 쓴다. FOURAI_LIGHTPANDA_BIN > <venv>/bin/lightpanda."""
+    env = os.environ if environ is None else environ
+    if str(env.get("FOURAI_LIGHTPANDA", "1")).strip().lower() in _OFF:
+        return None
+    given = env.get("FOURAI_LIGHTPANDA_BIN")
+    path = Path(given) if given else _venv(env) / "bin" / "lightpanda"
+    return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+
+
+def lightpanda_state(environ=None) -> str:
+    """ready · off · missing · 설치 스크립트가 남긴 까닭(unsupported:glibc… · sha_mismatch · download_failed …)."""
+    env = os.environ if environ is None else environ
+    if str(env.get("FOURAI_LIGHTPANDA", "1")).strip().lower() in _OFF:
+        return "off"
+    if lightpanda_bin(env):
+        return "ready"
+    try:
+        why = (_venv(env) / "lightpanda.status").read_text(encoding="utf-8").strip().splitlines()[0][:60]
+    except (OSError, IndexError):
+        why = ""
+    return why if why and not why.startswith("ok") else "missing"
 
 
 def mem_available_mb(meminfo: str | None = None) -> int | None:
@@ -334,10 +366,17 @@ def render_page(url: str, actions=None, check=url_ok, environ=None, run=subproce
     py = browser_python(environ)
     if not py:
         return {"ok": False, "error": "browser_missing"}
+    lp = lightpanda_bin(environ)
+    engines = ["lightpanda", "chromium"] if lp else ["chromium"]
     mem = mem_available_mb()
     if mem is not None and mem < RENDER_MIN_MEM_MB:
-        return {"ok": False, "error": f"low_memory:{mem}MB"}
-    job = {"url": url, "actions": clean_actions(actions), "max_text": MAX_TEXT, "max_links": MAX_LINKS}
+        if not lp or mem < LIGHTPANDA_MIN_MEM_MB:
+            return {"ok": False, "error": f"low_memory:{mem}MB"}
+        engines = ["lightpanda"]  # Chromium 을 띄울 메모리는 없다 — 가벼운 쪽만
+    job = {"url": url, "actions": clean_actions(actions), "max_text": MAX_TEXT, "max_links": MAX_LINKS,
+           "engines": engines}
+    if lp:
+        job["lightpanda"] = lp
     t0 = time.time()
     try:
         cp = run([py, "-I", str(HERE / "browser_render.py")], input=json.dumps(job), capture_output=True,
