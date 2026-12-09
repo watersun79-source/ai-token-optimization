@@ -30,6 +30,9 @@
   kv_write_failing  최근 1시간 안에 한도가 아닌 KV 쓰기 오류 → 경고
   fire_watcher_silent 최근 3시간 안에 끝난 파이프라인에서 claude 차례가 Fire 없이(no_fire) 3번 넘게 연달아 넘어갔다
                     → 1호기 claude_fire_watcher 가 죽었거나 막혔다(2026-12-08 10:04~16:40 KST 6시간 반 무발사)
+  claude_routine_dormant claude 예약 작업 경로가 잠들었다(four_ai_hub.routine — Fire · 제출 없이 3번 넘게, 6시간 넘게)
+                    → 파이프라인은 claude 차례를 바로 넘기고 6시간마다 한 번 시험한다. Pro 가 끝났으면 키 파일에
+                    FOURAI_CLAUDE_ROUTINE_END 를 넣어 끄면(경고 사라짐) 되고, 아니면 감시를 살린다 → 경고
   heal_recurring    자가 치유(four_ai_hub.heal)가 같은 무늬를 24시간에 3번 넘게 고쳤다 — 1차 복구로는 근본 원인이
                     안 풀린다(공개 상태 hub.heal.count_24h) → 사람 · 피클이 원인 확인
                     마지막 치유가 3시간 넘었으면(hub.heal.last_at) 가라앉은 것으로 보고 빼고, steal_throttle 처럼
@@ -89,6 +92,7 @@ FIX = {
     "gemini_failing": "오류 코드로 판단: http_400/404 = 모델 이름, http_401/403 = 키(~/.gemini_api_key), http_429 = 한도",
     "bridge_unaccounted": "허브 장부에 안 잡힌 /4ai/llm 호출 — 2호기 대신 돌기 · 다른 스크립트가 같은 토큰으로 부르는지 확인",
     "fire_watcher_silent": "1호기(피클 · SSH 읽기): pgrep -af claude_fire_watcher; tail -40 ~/claude_fire_watcher.log — 죽었으면 다시 띄우고, HTTP 4xx 면 예약 작업 API 토큰 확인",
+    "claude_routine_dormant": "Pro 가 끝났으면 1·2호기 키 파일에 FOURAI_CLAUDE_ROUTINE_END=<만료일> (또는 FOURAI_CLAUDE_ROUTINE=0) — 아니면 fire_watcher_silent 와 같이 감시 확인. Copilot 경로(USER_STEPS ⑥ 라)를 켜면 하루 1번은 채워진다",
     "kv_quota": "Cloudflare KV 무료 쓰기(1,000/일) 소진 — 09:00 KST 에 풀린다. 잦은 쓰기(호기 push 주기 · 회차 게시) 줄이기",
     "kv_write_failing": "Worker 의 KV 쓰기 오류 — /health 의 kv_last_error 확인, 이어지면 Cloudflare 상태 확인",
     "heal_recurring": "hub.heal.last 의 무늬별 원인 확인 — 1차 복구(재시작 · 게시 줄이기 · 중계 쉬기)가 되풀이된다",
@@ -159,7 +163,7 @@ def no_fire_streak(root, now: float) -> int:
             break
         turn = next((t for t in row.get("turns") or [] if t.get("agent") == "claude"), None)
         reason = str((turn or {}).get("reason") or "")
-        if turn is None or reason.startswith("quota_paced"):
+        if turn is None or reason.startswith(("quota_paced", "routine_dormant", "routine_off")):
             continue
         if turn.get("status") == "skipped" and reason.startswith("no_fire"):
             streak += 1
@@ -184,11 +188,16 @@ def _kv_finding(kv, now: float) -> dict | None:
 
 def diagnose(*, state, status, now: float, local: dict | None = None,
              turn_timeout_s: float = 1800.0, llm: dict | None = None, kv: dict | None = None,
-             no_fire: int = 0) -> list[dict]:
-    """순수 함수 — 공개 상태와 이 호기 정보로 발견 목록을 만든다."""
+             no_fire: int = 0, routine: dict | None = None) -> list[dict]:
+    """순수 함수 — 공개 상태와 이 호기 정보로 발견 목록을 만든다.
+
+    routine: four_ai_hub.routine.dormant() 결과(잠들었을 때만 dict). 사람이 끈 경우(off)는 넘기지 않는다.
+    """
     out: list[dict] = []
     if no_fire >= FIRE_SILENT_N:
         out.append(_f("fire_watcher_silent", "warn", "claude", f"no_fire_streak={int(no_fire)}"))
+    if isinstance(routine, dict):
+        out.append(_f("claude_routine_dormant", "warn", "claude", f"fails={int(routine.get('fails') or 0)}"))
     kvf = _kv_finding(kv, now)
     if kvf:
         out.append(kvf)
@@ -397,7 +406,7 @@ def run(store, *, node: str, state, status, keys_path=None, now=None, force=Fals
     except Exception:  # noqa: BLE001
         local = {"node": node}
     findings = diagnose(state=state, status=status, now=t, local=local, turn_timeout_s=turn_timeout_s, llm=llm, kv=kv,
-                         no_fire=_safe_streak(store.root, t))
+                         no_fire=_safe_streak(store.root, t), routine=_safe_dormant(store.root, t, keys_path))
     healed = _heal(store.root, findings, node, publish, t)
     _handoff(store.root, findings, mark, node, t)
     h1 = ((status or {}).get("nodes") or {}).get("h1") or {}
@@ -457,6 +466,19 @@ def _handoff(root, findings, mark: dict, node: str, t: float) -> None:
                         node=node, now=t)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _safe_dormant(root, t: float, keys_path=None) -> dict | None:
+    """claude 예약 작업 경로가 잠들었으면 dict — 사람이 끈 경우(routine_off)는 None(경고하지 않는다)."""
+    try:
+        from . import routine as RT
+        from adapters.base import load_keys
+        keys = load_keys(keys_path)
+        if RT.retired(keys, t):
+            return None
+        return RT.dormant(root, t)
+    except Exception:  # noqa: BLE001 - 의사는 멈추지 않는다
+        return None
 
 
 def _safe_streak(root, t: float) -> int:
