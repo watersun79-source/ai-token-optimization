@@ -7,6 +7,7 @@ Claude 가 자동으로 할 수 없는 단계만 모았다: 가입 · 비밀값 
 순서(급한 것부터): ① 1호기 시험 실패 확인 → ② 2호기 키 맞추기 → ③ Neon → ④ Slack → ⑤ ChatGPT 내보내기(12/19 전)
 → ⑥ Claude 차례 정하기(2027-01-05 전, 라. Copilot 켜기 추천). 예비: ⑦ 배포가 멈췄을 때.
 선택: ⑧ Cloudflare 사용량 숫자(Workers 요청 · KV 읽기/쓰기)까지 보기.
+선택: ⑨ Claude 구독 사용량(5시간 · 주)을 Orca 처럼 허브에 보내기 — Claude Code 를 쓰는 컴퓨터에서.
 
 > **피클 시간표:** 피클 앱 사용량은 매일 **04:00 KST** 에 초기화된다(W-0160). 피클 몫은 Claude 가 그 전에 한 장으로
 > 묶어 둔다(이슈 #33 의 `[피클 04:00]` 댓글 — 순서 · 명령 · 예상 사용량 %). 피클은 기본 예약으로 10분마다 스스로
@@ -186,6 +187,37 @@ Pro 를 갱신하지 않기로 했으면(나 · 다 · 라) 피클이 1 · 2호�
 
 - 확인(SSH 없이): `…/usage?who=cloudflare` 에서 `cf_requests` · `cf_kv_reads` · `cf_kv_writes` 가 `tracked: true`.
 - 끄기: 키 파일에서 두 줄을 지운다. 사용량 수집 전체를 끄려면 `FOURAI_USAGE=0`.
+
+## ⑨ Claude 구독 사용량(5시간 · 주) 보내기 — 선택 (Claude Code 를 쓰는 컴퓨터 · 2분)
+
+Orca(orca.dev)가 하는 방식이다. Claude Code(2.1.80 이상)는 상태줄 명령에 5시간 · 주 한도 % 와 초기화 시각(`rate_limits`)을
+넘긴다. 이 스크립트가 그것을 상태줄에 보여 주고(`Opus · 5h 42% · 7d 18%`), 15분에 한 번까지 · 5%p 넘게 바뀌었을 때만
+허브(`POST /usage/report`)로 보낸다. 그러면 모든 AI 가 `get_usage {who: "claude"}` · 대시보드 · Render 상태판에서
+`claude_app` 의 창별 % 와 가장 빠른 초기화를 본다. Anthropic 사용량 끝점을 따로 부르지 않는다(요청 · 토큰 0).
+
+토큰은 MCP 연결에 쓰는 **Claude 슬롯 토큰**(`claude mcp add … --header "Authorization: Bearer …"` 의 그 값)이다.
+채팅 · 슬랙 · 저장소에 쓰지 않는다. 터미널에서 차례로:
+
+```bash
+mkdir -p ~/.claude && curl -fsSL https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/tools/4ai-hub/statusline/claude_usage_statusline.py -o ~/.claude/4ai_usage_statusline.py
+```
+
+커서가 멈추면 Claude 슬롯 토큰을 붙여 넣고 Enter(화면에 안 보인다):
+
+```bash
+read -rs T; printf '%s\n' "$T" > ~/.4ai-claude-token; chmod 600 ~/.4ai-claude-token; unset T
+```
+
+Claude Code 설정에 상태줄을 건다(다른 설정은 그대로, 이미 상태줄을 쓰고 있었다면 이것으로 바뀐다):
+
+```bash
+python3 -c 'import json,os;p=os.path.expanduser("~/.claude/settings.json");d=json.load(open(p)) if os.path.exists(p) else {};d["statusLine"]={"type":"command","command":"python3 ~/.claude/4ai_usage_statusline.py"};json.dump(d,open(p,"w"),indent=2,ensure_ascii=False)'
+```
+
+- 확인: Claude Code 를 새로 열고 한 번 물어본 뒤 아래쪽에 `5h …%` 가 보이면 된다. 몇 분 뒤 `…/usage?who=claude` 의
+  `claude_app` 이 `tracked: true` 이고 `windows` 에 `5h` · `7d` 가 있다.
+- 토큰 파일이 없으면 보이기만 하고 보내지 않는다. 끄기: `~/.4ai-claude-token` 을 지우거나 설정에서 `statusLine` 을 뺀다.
+- 피클 · ChatGPT · Gemini 앱처럼 상태줄이 없는 앱은 MCP `report_usage {pct}`(또는 `windows`)로 직접 알린다.
 
 ---
 
