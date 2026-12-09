@@ -5,6 +5,8 @@
 ## 1. 읽기 — 어느 앱이든(설정 없이)
 - 주소: `https://pickle-fleet-hub.watersun79.workers.dev/memory` (검색: `?q=낱말`)
 - HOT(지금 요약) + 색인(WARM) 검색 + 최근 메모. 인증 없음. 공개 저장소의 HOT.md · WARM.md 를 5분 캐시로 읽는다.
+- 협업 판: `https://pickle-fleet-hub.watersun79.workers.dev/4ai/board?format=md` (서버 · 모든 AI 상태 · 할 일 한 장, ~1.5KB)
+  — `/memory` 에도 짧은 판이 함께 실린다. MCP 로는 `get_board` 읽기 · `update_board` 쓰기. 사람용 화면은 `/4ai/dash` 맨 위 카드.
 - 사용량: `https://pickle-fleet-hub.watersun79.workers.dev/usage` (JSON, `?who=chatgpt|gemini|claude|cloudflare|github|neon|kaggle`)
   — 모든 AI 무료 한도(쓴 양 / 한도 / % / 초기화 KST) · 오라클 1·2호기(메모리 · 스왑 · 디스크 · steal) · Worker 카운터.
   `hot` = 70% 넘은 것. `tracked:false` 는 아직 세지 않는 것(0 이 아니다). MCP 로는 `get_usage`. 사람용 화면은 `/4ai/dash` 의 사용량 카드.
@@ -22,6 +24,8 @@
 대화를 시작하면 https://pickle-fleet-hub.watersun79.workers.dev/memory 를 먼저 읽고 그 기억대로 답한다.
 사용자가 새 지시 · 결정을 말하면 MCP remember 로 남긴다(MCP 가 없으면 다음 대화에서 피클에게 전한다).
 웹 확인은 MCP browse 를 쓰고 find 로 필요한 줄만 받는다.
+일을 시작하면 MCP update_board {action:"status", doing} 로 알리고, 남에게 줄 일은 add(사람이 할 일은 owner:"user"), 끝나면 update {id, state:"done", note} 로 닫는다.
+여럿이 함께 따질 질문은 add {kind:"ask"} — 4-AI 가 다음 회차 질문으로 같이 풀고 결과를 그 할 일에 단다.
 일을 나누기 전에 MCP get_usage(또는 https://pickle-fleet-hub.watersun79.workers.dev/usage)의 hot 을 보고, 70% 넘은 AI · 서버에는 일을 덜 준다.
 개인정보(전화 · 주민번호 · 카드 · 이메일 · 주소)는 기억에 쓰지 않는다.
 ```
@@ -40,6 +44,8 @@
    한도 창이 여럿이면(Claude 5시간 · 주 등) `windows: [{name: "5h", pct, resets_at}, …]` 로 — 표에 창별 % 와 가장 빠른 초기화가 보인다.
    Claude Code 는 상태줄 스크립트가 자동으로 보낸다(USER_STEPS ⑨, Orca 방식).
    `pickle_app` 이 70% 를 넘으면(usage_hot) 다른 AI 가 피클 몫을 덜어 간다.
+9. 협업 판 = `get_4ai_brief` 의 `board`(열린 수 · `for_pickle` = 피클 · 사용자 몫)만 본다. `for_pickle` 에 사용자 몫(owner user)이 있으면
+   다음 사용자 대화 때 전하고, 끝나면 `update_board {action:"update", id, state:"done", note}`. 전체 판은 그 일을 할 때만 `get_board`.
 
 ## 3-1. 무거운 일 나누기 — 직접 하지 말고 맡긴다
 | 일 | 맡길 곳 | 부르는 법 |

@@ -708,6 +708,33 @@ def cmd_browse(args) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_board(args) -> int:
+    """협업 판(Worker /4ai/board) — 읽기(기본 마크다운) · status · add · update.
+
+    쓰기 토큰: FOURAI_BOARD_TOKEN(슬롯 토큰 — 그 AI 이름으로) 또는 ~/.4ai-keys.env 의 FOURAI_ORACLE_TOKEN(허브 · --as 로 대신).
+    """
+    from four_ai_hub import board as BD
+    url, token, who = BD.cli_target()
+    if args.action in (None, "show"):
+        code, text = BD.cli_read(url, "json" if args.json else "md")
+        print(text)
+        return 0 if code == 200 else 1
+    if not token:
+        print(json.dumps({"ok": False, "error": "no_token",
+                          "hint": "FOURAI_BOARD_TOKEN(슬롯 토큰) 또는 ~/.4ai-keys.env FOURAI_ORACLE_TOKEN"}, ensure_ascii=False))
+        return 2
+    if args.action == "status":
+        args.doing = args.doing or args.text
+    elif args.action == "add":
+        args.title = args.title or args.text
+    elif args.action == "update":
+        args.id = args.id or args.text
+    code, data, err = BD.cli_post(url, token, BD.cli_body(args.action, args))
+    out = data if isinstance(data, dict) else {"ok": False, "error": err or f"http_{code}"}
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0 if code == 200 and out.get("ok") else 1
+
+
 def cmd_verify(args) -> int:
     store = HubStore(root_dir(args))
     st = store.state()
@@ -814,6 +841,14 @@ def main(argv=None) -> int:
                                                                         choices=["auto", "fetch", "render"])
     s.add_argument("--json", action="store_true"); s.add_argument("--chars", type=int, default=1500)
     s.set_defaults(fn=cmd_browse)
+    s = sub.add_parser("board", help="협업 판 읽기 · 쓰기(서버 · 모든 AI · 할 일)")
+    s.add_argument("action", nargs="?", choices=["show", "status", "add", "update"], default="show")
+    s.add_argument("text", nargs="?", default="", help="status: 하는 일 · add: 제목 · update: 번호(T3)")
+    s.add_argument("--json", action="store_true"); s.add_argument("--doing", default=None); s.add_argument("--state", default=None)
+    s.add_argument("--title", default=None); s.add_argument("--detail", default=None); s.add_argument("--kind", default=None, choices=["task", "ask"])
+    s.add_argument("--owner", default=None); s.add_argument("--id", default=None); s.add_argument("--note", default=None)
+    s.add_argument("--as", dest="as_", default=None, choices=["chatgpt", "claude", "gemini", "pickle"])
+    s.set_defaults(fn=cmd_board)
     s = sub.add_parser("doctor"); s.add_argument("--node", default="h1", choices=["h1", "h2", "other"]); s.set_defaults(fn=cmd_doctor)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")
