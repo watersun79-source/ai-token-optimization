@@ -17,6 +17,7 @@ python3 external-memory/tools/maintenance.py year-end   # 12/31 연말 동결
 python3 external-memory/tools/maintenance.py year-start # 1/1 프로토콜 감사 + 꺼내기 시험
 python3 external-memory/tools/year_freeze.py            # 연말 동결(직접 실행)
 python3 external-memory/tools/longterm_test.py          # 1·5·10·20년 전 꺼내기 시험
+python3 -I external-memory/tools/chatgpt_pick.py export.zip  # ChatGPT 내보내기 → 4-AI 지시 후보(개인정보 가림)
 ```
 
 규칙은 `PROTOCOL.md`(§13 보존 최소 50년·최대 100년, §14 매 지시 기록·비용 상한), 층은 `HOT.md`(세션 첫 읽기) · `WARM.md`(색인) · COLD(작업공간 memory/).

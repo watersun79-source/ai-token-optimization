@@ -90,8 +90,15 @@ Claude 가 자동으로 할 수 없는 단계만 모았다: 가입 · 비밀값 
 
 1. ChatGPT → 설정 → **데이터 제어** → **데이터 내보내기** → 확인.
 2. 메일로 온 링크(24시간 유효)에서 zip 을 받아 Google Drive 의 `4ai-backup/chatgpt-export-2026-12` 에 올린다.
-3. (선택) 기억으로 옮기려면 Claude 에게 "ChatGPT 내보내기에서 4-AI 규칙 · 결정만 골라 기억에 넣어 줘.
-   개인정보(이름 · 전화 · 주소 · 이메일 · 카드)는 빼고"라고 맡긴다. 허브에는 개인정보를 쓰지 않는다.
+3. (선택) 기억으로 옮기기 — 피클 PC 에서 압축을 풀지 않고 후보만 뽑는다(토큰 절약, 개인정보는 가려져 나온다):
+
+   ```bash
+   cd ~/pickle-memory/repo && git pull -q --ff-only && python3 -I tools/long-memory/chatgpt_pick.py ~/Downloads/<내보내기>.zip > /tmp/picked.txt; tail -1 /tmp/picked.txt
+   ```
+
+   `picked.txt` 에서 사람 지시 · 결정인 줄만 골라 `inbox_append.py --raw "<그 줄 문장>" --ts "<[ ] 안 시각>"
+   --type rule|decision --applied chatgpt-export-2026-12` 로 넣는다. `(이미 기억)` · `(개인정보:…)` 줄은 넣지 않는다.
+   이름 · 주소는 패턴으로 못 잡으니 눈으로 본다. 끝나면 `rm /tmp/picked.txt`(원본 zip 은 드라이브에만).
 
 ## ⑥ Claude 차례 — 2027-01-05(Pro 만료) 전에 정하기 (사용자 결정)
 
