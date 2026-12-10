@@ -196,8 +196,9 @@ def deploy_files(c: paramiko.SSHClient, tag: str) -> str:
 
 
 def deploy_fleet_push(c: paramiko.SSHClient) -> str:
-    """호기의 fleet_push.py 에 4ai_* 미러 필드를 넣는다(원본 보관 후 교체)."""
-    local = Path("/workspace/work/fleet-hub/deploy/fleet_push.py")
+    """호기의 fleet_push.py 에 4ai_* 미러 필드를 넣는다(원본 보관 후 교체). 정본은 허브의 fleet_push.py —
+    설치 뒤에는 허브가 selfupdate 크론마다 맞춰 끼운다(four_ai_hub.pusher)."""
+    local = Path(__file__).resolve().parents[1] / "fleet_push.py"
     rc, _ = run(c, "cp -p ~/pickle-memory/tools/fleet_push.py ~/pickle-memory/tools/fleet_push.py.bak-4ai 2>/dev/null || true")
     sftp_put(c, local, "/home/ubuntu/pickle-memory/tools/fleet_push.py", 0o755)
     return "ok"
