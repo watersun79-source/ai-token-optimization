@@ -142,7 +142,10 @@ def cmd_status(args) -> int:
 
 def _selfupdate(store) -> dict:
     """자가 치유의 느림 모드(steal 스로틀, four_ai_hub.heal)면 자동 배포 시험을 미룬다 — 스로틀 중 시험은
-    시한에 걸려 거절되고 deploy_stuck 만 남긴다. 아니면 _auto_selfupdate."""
+    시한에 걸려 거절되고 deploy_stuck 만 남긴다. 아니면 _auto_selfupdate.
+
+    그 앞에서 호기 상태 푸셔(~/pickle-memory/tools/fleet_push.py)도 설치본과 맞춘다(four_ai_hub.pusher)."""
+    _pusher(store)
     try:
         from four_ai_hub import heal as H
         if H.defer_selfupdate(store.root):
@@ -150,6 +153,15 @@ def _selfupdate(store) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return _auto_selfupdate()
+
+
+def _pusher(store) -> dict:
+    """설치본의 fleet_push.py 가 호기에 놓인 것과 다르면 --dry-run 을 거쳐 바꿔 끼운다. 회차를 막지 않는다."""
+    try:
+        from four_ai_hub import pusher as P
+        return P.ensure(store.root, HERE)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
 
 
 def _auto_selfupdate() -> dict:
