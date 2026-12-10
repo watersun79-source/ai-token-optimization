@@ -178,3 +178,7 @@ W-0169|2026-12-10T06:44:28+09:00|rule|Gmail 임시보관함(draft) 백업 생성
 W-0170|2026-12-10T06:45:35+09:00|rule|공용 기억 백업은 지메일 임시보관함 대신 드롭박스·구글 드라이브·OneDrive·GitHub·KV·Notion 등 연동 저장소 사용 #363db0f10292|notes/inbox-2026-12-10.jsonl#L10
 W-0171|2026-12-10T07:49:48+09:00|decision|AI별 역할 분담 확정: 피클(총괄·생활실행)·Claude(코드·인프라)·ChatGPT(문서·설계·리뷰)·Gemini(무료보조·대조)·Grok(실시간X·트렌드) #9201e85bf833|notes/inbox-2026-12-10.jsonl#L11
 W-0172|2026-12-10T07:52:13+09:00|decision|Grok 제외 확정, 기존 4-AI 체제(피클·Claude·ChatGPT·Gemini)만 유지 #6e98defc57ac|notes/inbox-2026-12-10.jsonl#L12
+W-0173|2026-12-11T03:18:48+09:00|rule|Gemini 커넥터 도구 중 결제·삭제·개인정보 유출 등 위험 항목 외(읽기·4AI 허브 도구)는 항상 자동 허용 처리 #47b3ecb6456b|notes/inbox-2026-12-11.jsonl#L1
+W-0174|2026-12-11T03:31:41+09:00|rule|급한 일·로그인/결제 외 일반 웹 조회·점검은 피클 브라우저 대신 오라클 원격 웹브라우저(MCP browse fetch/render) 우선 사용 #58cc5efd8e81|notes/inbox-2026-12-11.jsonl#L2
+W-0175|2026-12-11T03:32:36+09:00|rule|결제·민감 비밀값(금고 전용) 외 웹 작업·비민감 세션 업무는 오라클 원격 브라우저 및 다른 AI에게 적극 위임 #aa8075052f0f|notes/inbox-2026-12-11.jsonl#L3
+W-0176|2026-12-11T03:41:35+09:00|decision|오라클 A1.Flex 확보(~/a1-created.flag) 시 Docker로 OpenClaw 및 open-assistant 모두 설치·연동 준비(무료 Gemini/OpenRouter 두뇌 + Pickle Fleet Hub MCP) #da7f990fb28a|notes/inbox-2026-12-11.jsonl#L4
