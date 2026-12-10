@@ -9,24 +9,47 @@ STATE_PATH = Path("/workspace/external-memory/QUOTA_STATE.json")
 
 # 1.5배 이벤트 기간(~2026-12-09) 기준 실측 단가 (%p)
 COSTS_15X = {
-    "chat": 0.15,       # 툴 없는 짧은 대화
+    "chat": 0.25,       # 툴 없는 짧은 대화
     "read": 0.30,       # 파일 읽기/검색 1회
     "edit": 0.40,       # 파일 수정 1회
     "shell": 0.50,      # 가벼운 shell/API 1회
+    "tool": 0.52,       # 툴 호출 포함 일반 대화 1턴 (10x 기준 ~0.65%p 실측)
     "image": 0.60,      # 이미지 첨부 턴
     "hourly": 1.00,     # 매시 정각 경량 점검 1회 (12:40~18:07 실측 검증)
     "heavy": 3.00,      # 무거운 브라우저/작업
     "subagent": 3.50,   # 브라우저 서브에이전트 1회 (12-09 2회 실측 보정)
 }
-COSTS_10X = {k: round(v * 1.5, 2) for k, v in COSTS_15X.items()}
+COSTS_10X = {k: round(v * 1.25, 2) for k, v in COSTS_15X.items()}
+COSTS_20X = {k: round(v * 0.75, 2) for k, v in COSTS_15X.items()}  # ~2026-12-16 2배 이벤트 기준
+
+def now_dt():
+    return datetime.now(KST)
 
 def now_kst():
-    return datetime.now(KST).isoformat(timespec="seconds")
+    return now_dt().isoformat(timespec="seconds")
+
+def current_cycle_id():
+    return (now_dt() - timedelta(hours=4)).strftime("%Y-%m-%d")
 
 def load_state():
     if STATE_PATH.exists():
-        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
-    return {"used_pct": 0, "exact_pct": 0.0, "event_15x": True}
+        d = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    else:
+        d = {"used_pct": 0, "exact_pct": 0.0, "event_15x": True}
+    cid = current_cycle_id()
+    if d.get("cycle_id") and d["cycle_id"] != cid:
+        # 04:00 KST 자동 초기화 반영
+        d["exact_pct"] = 0.0
+        d["used_pct"] = 0
+        d["last_cal_pct"] = 0.0
+        d["pred_since_cal"] = 0.0
+        d["calibrated_at"] = now_kst()
+    d.setdefault("cycle_id", cid)
+    d["cycle_id"] = cid
+    d.setdefault("scale", 1.10)
+    d.setdefault("last_cal_pct", float(d.get("exact_pct", d.get("used_pct", 0))))
+    d.setdefault("pred_since_cal", 0.0)
+    return d
 
 def save_state(d):
     d["exact_pct"] = round(min(100.0, max(0.0, float(d.get("exact_pct", d["used_pct"])))), 2)
@@ -47,19 +70,35 @@ def main():
     args = ap.parse_args()
 
     d = load_state()
-    is_15x = datetime.now(KST).strftime("%Y-%m-%d") <= "2026-12-09"
+    cid = d["cycle_id"]
+    is_15x = cid <= "2026-12-09"
+    is_20x = "2026-12-10" <= cid <= "2026-12-16"
     d["event_15x"] = is_15x
-    costs = COSTS_15X if is_15x else COSTS_10X
+    d["event_20x"] = is_20x
+    costs = COSTS_20X if is_20x else (COSTS_15X if is_15x else COSTS_10X)
 
     if args.cmd == "calibrate":
-        d["exact_pct"] = float(args.pct)
+        actual = float(args.pct)
+        pred_delta = float(d.get("pred_since_cal", 0.0))
+        last_cal = float(d.get("last_cal_pct", actual))
+        if pred_delta >= 2.0 and actual >= last_cal:
+            actual_delta = actual - last_cal
+            ratio = max(0.80, min(1.40, actual_delta / pred_delta))
+            old_scale = float(d.get("scale", 1.10))
+            d["scale"] = round(max(0.80, min(1.40, old_scale * 0.6 + ratio * 0.4)), 3)
+        d["exact_pct"] = actual
+        d["last_cal_pct"] = actual
+        d["pred_since_cal"] = 0.0
         d["calibrated_at"] = now_kst()
         d = save_state(d)
     elif args.cmd == "add":
-        delta = sum(costs.get(e, 0.5) for e in args.events)
+        scale = float(d.get("scale", 1.10))
+        raw_delta = sum(costs.get(e, 0.5) for e in args.events)
+        delta = round(raw_delta * scale, 2)
         d["exact_pct"] = float(d.get("exact_pct", d["used_pct"])) + delta
+        d["pred_since_cal"] = round(float(d.get("pred_since_cal", 0.0)) + raw_delta, 2)
         d = save_state(d)
-    print(json.dumps({"used_pct": d["used_pct"], "exact_pct": d["exact_pct"], "event_15x": d["event_15x"]}, ensure_ascii=False))
+    print(json.dumps({"used_pct": d["used_pct"], "exact_pct": d["exact_pct"], "scale": d.get("scale", 1.10), "event_15x": d["event_15x"]}, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()
