@@ -21,7 +21,7 @@
 | `four_ai_hub/service.py` | 한 회차 실행 |
 | `four_ai_hub/server.py` | 로컬 HTTP 진입점 |
 | `four_ai_hub/bridge.py` | Worker `/4ai/*` 클라이언트 |
-| `four_ai_hub/guide.py` | `4ai-join-guide.md` 생성 |
+| `four_ai_hub/guide.py` | `4ai-join-guide.md` 생성 · 1호기 회차가 `/4ai/guide` 에 자동으로 올린다(내용이 바뀌었을 때만 · 한 시간에 한 번까지, 지문은 `bridge-state.json` 의 `guide_fp`) — guide.py 를 머지하면 자가 갱신 뒤 다음 회차에 반영 |
 | `adapters/*` | 4개 슬롯 어댑터 (live 키 / mock / local) |
 | `deploy/install_oracle.py` | 1·2호기 배포·크론·검증 |
 | `tests/` | 80개 단위 시험 |

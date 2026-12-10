@@ -27,6 +27,7 @@ from .store import HubStore, _atomic_write
 TIMEOUT = 20
 # 바뀐 것이 없어도 이 간격마다 한 번은 올린다 — 보는 쪽이 허브가 살아 있는지 `pipeline_at` 으로 안다.
 HEARTBEAT_S = 30 * 60
+GUIDE_GAP_S = 60 * 60  # 참여 안내는 바뀌어도 한 시간에 한 번까지만 올린다(KV 쓰기 아낌)
 # 올릴 때마다 바뀌지만 내용은 아닌 필드 — 지문에서 뺀다.
 # usage(four_ai_hub/usage.py): 숫자만 바뀌었다고 다시 올리지 않는다 — 다른 내용 · 30분 심장 박동 때 함께 간다.
 VOLATILE_FIELDS = ("pipeline_at", "usage")
@@ -177,6 +178,30 @@ class Bridge:
         status, _data, err = _request("POST", f"{self.url}/4ai/guide", self.token,
                                       {"markdown": markdown[:60_000]})
         return {"ok": status == 200, "status": status, "error": err}
+
+    def publish_guide(self, markdown: str) -> dict:
+        """참여 안내가 바뀌었을 때만 `/4ai/guide` 에 올린다 — 회차마다 불러도 요청 0(지문이 같으면).
+
+        guide.py 를 고쳐 머지하면 자가 갱신 뒤 다음 회차가 알아서 올린다(사람 · 피클 손 0).
+        실패하면 지문을 남기지 않아 한 시간 뒤 다시 시도한다.
+        """
+        if not self.configured():
+            return {"ok": False, "error": "not_configured"}
+        fp = hashlib.sha256(markdown[:60_000].encode("utf-8")).hexdigest()[:16]
+        mark = self._read_mark()
+        if mark.get("guide_fp") == fp:
+            return {"ok": True, "skipped": "unchanged"}
+        last = parse_iso(str(mark.get("guide_try_at") or ""))
+        if last is not None:
+            age = (datetime.now(timezone.utc) - last.astimezone(timezone.utc)).total_seconds()
+            if 0 <= age < GUIDE_GAP_S:
+                return {"ok": True, "skipped": "recent"}
+        res = self.push_guide(markdown)
+        row = {"guide_try_at": now_iso(), "guide_error": None if res.get("ok") else res.get("error") or f"http_{res.get('status')}"}
+        if res.get("ok"):
+            row["guide_fp"] = fp
+        self._mark(**row)
+        return res
 
     def health(self) -> dict:
         if not self.url:

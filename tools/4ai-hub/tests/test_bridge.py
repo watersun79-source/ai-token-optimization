@@ -123,6 +123,33 @@ class TestBridge(unittest.TestCase):
         self.assertNotIn("skipped", br.publish(dict(st, pipeline_at="b")))
         self.assertEqual(len([c for c in calls if c[0] == "POST"]), 2)
 
+    def test_guide_published_only_when_changed(self):
+        """참여 안내: 처음 · 바뀌었을 때만 올리고, 같으면 요청 0. 실패는 한 시간 뒤 다시."""
+        br, calls = self._configure()
+        self.assertTrue(br.publish_guide("# 안내 v1")["ok"])
+        self.assertEqual(calls[-1], ("POST", "/4ai/guide"))
+        n = len(calls)
+        self.assertEqual(br.publish_guide("# 안내 v1")["skipped"], "unchanged")
+        self.assertEqual(br.publish_guide("# 안내 v2")["skipped"], "recent")  # 한 시간 안 — 다음에
+        self.assertEqual(len(calls), n)  # 건너뛸 때는 요청 0
+
+        def age_out():
+            mark = br._read_mark()
+            mark["guide_try_at"] = "2026-01-01T00:00:00+00:00"
+            br.state_path.write_text(B.json.dumps(mark), encoding="utf-8")
+
+        age_out()
+        self.post_status = 500
+        self.assertFalse(br.publish_guide("# 안내 v2")["ok"])
+        self.assertEqual(br._read_mark()["guide_error"], "http_500")
+        age_out()
+        self.post_status = 200
+        self.assertTrue(br.publish_guide("# 안내 v2")["ok"])
+        self.assertIsNone(br._read_mark()["guide_error"])
+        self.assertEqual(len([c for c in calls if c == ("POST", "/4ai/guide")]), 3)
+        none = B.Bridge(self.store, keys_path=Path(self.tmp.name) / "none.env")
+        self.assertEqual(none.publish_guide("x")["error"], "not_configured")
+
     def test_failed_publish_is_retried_next_run(self):
         """Worker 가 1101 · 5xx 로 실패하면 지문을 남기지 않는다 — 다음 크론이 다시 올린다."""
         br, calls = self._configure()

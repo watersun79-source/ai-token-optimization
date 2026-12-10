@@ -221,8 +221,14 @@ def cmd_round(args) -> int:
     result = runner(store, question=args.question, allow_mock=not args.no_mock,
                     bridge_ok=bridge_ok, source="cron" if args.quiet else "cli")
     pushed = None
+    guide = None
     if args.bridge and bridge.configured():
         pushed = bridge.publish(result.get("state"))
+        if not getattr(args, "standby", False):  # 안내는 1호기 하나만 올린다 — 바뀌었을 때만(지문)
+            try:
+                guide = bridge.publish_guide(G.build_guide(str(store.repo())))
+            except Exception as exc:  # noqa: BLE001 — 안내 올리기가 회차를 막지 않는다
+                guide = {"ok": False, "error": type(exc).__name__}
     solo = {}
     if args.bridge and args.quiet and getattr(args, "pipeline", False) and not getattr(args, "standby", False):
         # 판에서 ChatGPT 하나에게 맡긴 일(폰 /m · 다른 AI) — 회차 뒤에, 장부 · 고르게 쓰기 안에서 하나만.
@@ -245,6 +251,7 @@ def cmd_round(args) -> int:
                           "pulled": (pulled or {}).get("added"),
                           "pushed": (pushed or {}).get("ok"),
                           "push_skipped": (pushed or {}).get("skipped"),
+                          "guide": None if guide is None else (guide.get("skipped") or ("sent" if guide.get("ok") else guide.get("error"))),
                           "lease": (lease or {}).get("why"),
                           "doctor": doc.get("level") or doc.get("action"),
                           "gemini_watch": watch.get("action"),
