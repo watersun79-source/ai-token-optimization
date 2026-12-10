@@ -182,3 +182,6 @@ W-0173|2026-12-11T03:18:48+09:00|rule|Gemini 커넥터 도구 중 결제·삭제
 W-0174|2026-12-11T03:31:41+09:00|rule|급한 일·로그인/결제 외 일반 웹 조회·점검은 피클 브라우저 대신 오라클 원격 웹브라우저(MCP browse fetch/render) 우선 사용 #58cc5efd8e81|notes/inbox-2026-12-11.jsonl#L2
 W-0175|2026-12-11T03:32:36+09:00|rule|결제·민감 비밀값(금고 전용) 외 웹 작업·비민감 세션 업무는 오라클 원격 브라우저 및 다른 AI에게 적극 위임 #aa8075052f0f|notes/inbox-2026-12-11.jsonl#L3
 W-0176|2026-12-11T03:41:35+09:00|decision|오라클 A1.Flex 확보(~/a1-created.flag) 시 Docker로 OpenClaw 및 open-assistant 모두 설치·연동 준비(무료 Gemini/OpenRouter 두뇌 + Pickle Fleet Hub MCP) #da7f990fb28a|notes/inbox-2026-12-11.jsonl#L4
+W-0177|2026-12-11T03:53:46+09:00|decision|4-AI 매시 정각 협업·토론(/4ai/board·공용기억·진행상태·결과 공유) 및 매일 06:00 피클 오늘 카드 집계 보고 확정 (사용자 역량: 프로그램·유튜브·보안테스트) #0400defb8d99|notes/inbox-2026-12-11.jsonl#L5
+W-0178|2026-12-11T03:57:23+09:00|rule|피클 최종 목표 재확인: 95% 이상/02:00 전 AI 웹 직접 확인·협업 + GitHub·인터넷 상시 탐색으로 사용량 절감·확장·진화 #93c5a1cd55d2|notes/inbox-2026-12-11.jsonl#L6
+W-0179|2026-12-11T03:57:28+09:00|rule|모든 AI 매시 정각 협업·토론: 4-AI 허브 board(get_board·update_board)로 기억·진행상태·결과 공유, 결론 1줄은 피클 06:00 오늘 카드에 모아 보고 #176a04a446ec|notes/inbox-2026-12-11.jsonl#L7
