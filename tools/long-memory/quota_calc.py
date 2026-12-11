@@ -1,11 +1,36 @@
 #!/usr/bin/env python3
-"""실측 기반 일일 사용량 예측/보정 계산기 (1.5배 이벤트·소수점 누적)."""
-import argparse, json
+"""실측 기반 일일 사용량 예측/보정 계산기 (1.5배 이벤트·소수점 누적 + 허브 /4ai/usage/report 자동 전송)."""
+import argparse, json, re, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 KST = timezone(timedelta(hours=9))
 STATE_PATH = Path("/workspace/external-memory/QUOTA_STATE.json")
+TOKENS_PATH = Path("/workspace/recovery/4ai-tokens.md")
+HUB_USAGE_URL = "https://pickle-fleet-hub.watersun79.workers.dev/4ai/usage/report"
+
+def push_hub_usage(pct):
+    try:
+        if not TOKENS_PATH.exists():
+            return {"pushed": False, "reason": "no_tokens_file"}
+        m = re.search(r'"pickle"\s*:\s*"([a-f0-9]+)"', TOKENS_PATH.read_text(encoding="utf-8"))
+        if not m:
+            return {"pushed": False, "reason": "no_pickle_token"}
+        req = urllib.request.Request(
+            HUB_USAGE_URL,
+            data=json.dumps({"pct": pct}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {m.group(1)}",
+                "Content-Type": "application/json",
+                "User-Agent": "pickle-quota-calc/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+            return {"pushed": True, "stored": res.get("stored"), "pct": res.get("pct")}
+    except Exception as e:
+        return {"pushed": False, "reason": str(e)[:60]}
 
 # 1.5배 이벤트 기간(~2026-12-09) 기준 실측 단가 (%p)
 COSTS_15X = {
@@ -14,7 +39,8 @@ COSTS_15X = {
     "edit": 0.40,       # 파일 수정 1회
     "shell": 0.50,      # 가벼운 shell/API 1회
     "tool": 0.52,       # 툴 호출 포함 일반 대화 1턴 (10x 기준 ~0.65%p 실측)
-    "image": 0.60,      # 이미지 첨부 턴
+    "image": 1.20,      # 이미지 첨부 턴 (고해상도 스크린샷 입력 토큰)
+    "write": 1.60,      # 큰 파일 전체 작성 (HTML/코드 출력 토큰)
     "hourly": 1.00,     # 매시 정각 경량 점검 1회 (12:40~18:07 실측 검증)
     "heavy": 3.00,      # 무거운 브라우저/작업
     "subagent": 3.50,   # 브라우저 서브에이전트 1회 (12-09 2회 실측 보정)
@@ -81,24 +107,43 @@ def main():
         actual = float(args.pct)
         pred_delta = float(d.get("pred_since_cal", 0.0))
         last_cal = float(d.get("last_cal_pct", actual))
-        if pred_delta >= 2.0 and actual >= last_cal:
+        if pred_delta >= 0.3 and actual >= last_cal:
             actual_delta = actual - last_cal
-            ratio = max(0.80, min(1.40, actual_delta / pred_delta))
+            ratio = max(0.75, min(2.00, actual_delta / pred_delta))
             old_scale = float(d.get("scale", 1.10))
-            d["scale"] = round(max(0.80, min(1.40, old_scale * 0.6 + ratio * 0.4)), 3)
+            d["scale"] = round(max(0.75, min(2.00, old_scale * 0.65 + ratio * 0.35)), 3)
         d["exact_pct"] = actual
         d["last_cal_pct"] = actual
         d["pred_since_cal"] = 0.0
         d["calibrated_at"] = now_kst()
         d = save_state(d)
+        hub = push_hub_usage(d["used_pct"])
     elif args.cmd == "add":
         scale = float(d.get("scale", 1.10))
-        raw_delta = sum(costs.get(e, 0.5) for e in args.events)
+        turns = int(d.get("turns_today", 0)) + 1
+        d["turns_today"] = turns
+        # 대화가 길어질수록(턴 누적) 입력 토큰 증가분 반영 (최대 +80%)
+        ctx_factor = 1.0 + min(0.80, turns * 0.015)
+        raw_delta = 0.0
+        for e in args.events:
+            if ":" in e and e.split(":", 1)[1].isdigit():
+                name, cnt = e.split(":", 1)
+                base = costs.get(name, 0.5)
+                raw_delta += base + max(0, int(cnt) - 1) * round(costs.get("read", 0.3), 2)
+            else:
+                raw_delta += costs.get(e, 0.5)
+        raw_delta = round(raw_delta * ctx_factor, 3)
         delta = round(raw_delta * scale, 2)
         d["exact_pct"] = float(d.get("exact_pct", d["used_pct"])) + delta
         d["pred_since_cal"] = round(float(d.get("pred_since_cal", 0.0)) + raw_delta, 2)
         d = save_state(d)
-    print(json.dumps({"used_pct": d["used_pct"], "exact_pct": d["exact_pct"], "scale": d.get("scale", 1.10), "event_15x": d["event_15x"]}, ensure_ascii=False))
+        hub = push_hub_usage(d["used_pct"])
+    else:
+        hub = None
+    out = {"used_pct": d["used_pct"], "exact_pct": d["exact_pct"], "scale": d.get("scale", 1.10), "event_15x": d["event_15x"]}
+    if hub is not None:
+        out["hub"] = hub
+    print(json.dumps(out, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()
