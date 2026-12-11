@@ -52,6 +52,8 @@ DEPLOY_FILES = [
     "four_ai_hub/board.py", "four_ai_hub/solo.py",
     # 호기 상태 푸셔(CPU 는 steal 뺀 우리 몫) — 허브가 ~/pickle-memory/tools/ 에 맞춰 끼운다(four_ai_hub.pusher). 2026-12-10.
     "fleet_push.py", "four_ai_hub/pusher.py",
+    # 정각 원탁(매시 00분, LLM 호출 0)과 그 크론 줄을 허브가 스스로 넣는 것. 2026-12-12.
+    "four_ai_hub/hourly.py", "four_ai_hub/cronsync.py",
     "adapters/__init__.py", "adapters/base.py", "adapters/pickle_adapter.py",
     "adapters/gemini_adapter.py", "adapters/openai_adapter.py", "adapters/anthropic_adapter.py",
     "adapters/relay_adapter.py", "adapters/copilot_adapter.py",
@@ -69,7 +71,7 @@ DEPLOY_FILES = [
     "tests/test_heal.py", "tests/test_handoff.py",
     "tests/test_wsclient.py", "tests/test_browse.py", "tests/test_relay.py", "tests/test_kaggle_run.py",
     "tests/test_copilot.py", "tests/test_routine.py", "tests/test_usage.py", "tests/test_board.py", "tests/test_solo.py",
-    "tests/test_pusher.py",
+    "tests/test_pusher.py", "tests/test_hourly.py",
 ]
 
 STALE_LOCK_S = 20 * 60  # selfupdate 의 바깥 시한(timeout 900)보다 넉넉히 길게

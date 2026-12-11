@@ -541,7 +541,15 @@ def _next_question(store: HubStore) -> str:
             questions = [str(x) for x in custom]
     except (OSError, ValueError):
         pass
-    return questions[len(store.rounds()) % len(questions)]
+    # 회차 수는 상태의 누적 카운터(rounds)로 센다. rounds.jsonl 은 읽을 때 최근 2,000줄로 잘려(_read_jsonl)
+    # 2,000회를 넘으면 len 이 2,000 에 멈추고 같은 질문만 되풀이된다(정각 원탁 '같은 질문 반복' 검증이 잡을 일).
+    try:
+        n = int(store.state().get("rounds") or 0)
+    except (TypeError, ValueError, AttributeError):
+        n = 0
+    if n <= 0:
+        n = len(store.rounds())
+    return questions[n % len(questions)]
 
 
 def _fresh_pipeline(store: HubStore, question: str | None, canonical: str, keys_path=None) -> dict:

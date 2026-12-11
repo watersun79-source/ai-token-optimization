@@ -218,6 +218,9 @@ def deploy_cron(c: paramiko.SSHClient, tag: str) -> str:
         f"{cron} nice -n 19 timeout {limit} /usr/bin/python3 $HOME/4ai-hub/4ai.py {work} "
         ">> $HOME/4ai-hub/cron.log 2>&1\n"
         "*/5 * * * * $HOME/4ai-hub/ensure-serve.sh >/dev/null 2>&1\n"
+        # 정각 원탁(매시 00분, LLM 호출 0) — 2호기는 1호기가 조용할 때만(--standby). 허브도 cronsync 로 스스로 넣는다.
+        f"0 * * * * nice -n 19 timeout 240 /usr/bin/python3 $HOME/4ai-hub/4ai.py hourly{'' if tag == '1' else ' --standby'} "
+        ">> $HOME/4ai-hub/hourly.log 2>&1\n"
         # 자동 업데이트 — 저장소 사본(:05·:35 동기화) 뒤에 허브 파일을 시험 통과 시에만 교체·실패 시 되돌림.
         "20,50 * * * * nice -n 19 timeout 900 /usr/bin/python3 $HOME/4ai-hub/4ai.py selfupdate "
         ">> $HOME/4ai-hub/selfupdate.log 2>&1\n"
