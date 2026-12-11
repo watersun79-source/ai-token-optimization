@@ -143,6 +143,21 @@ def main(argv: list[str]) -> int:
     if not args.push:
         print("[publish] 커밋만 함 (--push 없음)")
         return 0
+    # 2026-12-12: 공개 저장소에 다른 커밋(Claude PR 등)이 먼저 올라가 있으면 push 가 non-fast-forward 로
+    # 죽던 문제 — push 전에 fetch 후 behind 면 rebase 한다(충돌 시 rebase --abort 로 원상 유지).
+    run(["git", "fetch", "origin", "main"], repo)
+    code, out = run(["git", "rev-list", "--count", "HEAD..origin/main"], repo)
+    try:
+        behind = int((out or "0").strip().splitlines()[-1])
+    except Exception:
+        behind = 0
+    if behind > 0:
+        code, out = run(["git", "pull", "--rebase", "origin", "main"], repo)
+        if code != 0:
+            run(["git", "rebase", "--abort"], repo)
+            print("[publish] rebase 실패 — push 중단: " + (out.splitlines()[-1] if out else ""))
+            return 1
+        print(f"[publish] rebase origin/main ({behind} behind)")
     code, out = run(["git", "push", "origin", "HEAD"], repo)
     print(("[publish] push OK: " if code == 0 else "[publish] push 실패: ") + out.splitlines()[-1])
     return 0 if code == 0 else 1
