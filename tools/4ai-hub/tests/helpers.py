@@ -45,6 +45,7 @@ os.environ["FOURAI_BROWSER"] = "0"  # 실제 Chromium 을 부르지 않게(시�
 os.environ["FOURAI_BOARD"] = "0"  # 회차가 실제 협업 판(Worker /4ai/board)의 질문을 가져가거나 닫지 않게
 os.environ["FOURAI_LIGHTPANDA"] = "0"  # 호기에 깔린 실제 Lightpanda 도(시험은 FOURAI_LIGHTPANDA_BIN 에 가짜를 꽂는다)
 os.environ["FOURAI_PICKLE_INBOX"] = ":root:"  # 인수인계 큐는 시험의 임시 허브 루트에 — 실제 ~/pickle-memory 를 건드리지 않게
+os.environ["FOURAI_SOLO_WEB"] = "0"  # 단독 일이 맡긴 일의 웹 주소를 실제로 열지 않게(시험은 가짜 fetch 를 꽂는다)
 os.environ["FOURAI_CRONSYNC"] = "0"  # 회차 · mirror 가 실제 crontab 을 건드리지 않게(four_ai_hub.cronsync)
 os.environ["FOURAI_FLEET_PUSH"] = "0"  # 회차 · mirror 가 실제 ~/pickle-memory/tools/fleet_push.py 를 갈아 끼우지 않게
 os.environ["FOURAI_PROC_STAT"] = str(SANDBOX / "no-proc-stat")  # 회차의 steal 측정이 실제 /proc/stat 로 느림 모드를 켜지 않게
