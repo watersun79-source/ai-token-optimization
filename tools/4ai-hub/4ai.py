@@ -146,6 +146,7 @@ def _selfupdate(store) -> dict:
 
     그 앞에서 호기 상태 푸셔(~/pickle-memory/tools/fleet_push.py)도 설치본과 맞춘다(four_ai_hub.pusher)."""
     _pusher(store)
+    _cronsync(store)
     try:
         from four_ai_hub import heal as H
         if H.defer_selfupdate(store.root):
@@ -153,6 +154,15 @@ def _selfupdate(store) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return _auto_selfupdate()
+
+
+def _cronsync(store) -> dict:
+    """정각 원탁 크론 줄(4ai.py hourly)이 없으면 한 줄만 덧붙인다 — SSH 없이(four_ai_hub.cronsync). 회차를 막지 않는다."""
+    try:
+        from four_ai_hub import cronsync as CS
+        return CS.ensure(store.root, HERE)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
 
 
 def _pusher(store) -> dict:
@@ -618,6 +628,35 @@ def cmd_mirror(args) -> int:
     return 0
 
 
+def cmd_hourly(args) -> int:
+    """정각 원탁(매시 00분 크론) — 병렬 수집 · 검증 · 한도 몫 · 넘기기 · 공용 기억 · 적용. LLM 호출 0(four_ai_hub.hourly)."""
+    from four_ai_hub import hourly as H
+    from four_ai_hub import selfupdate as SU
+    from four_ai_hub import usage as U
+    from four_ai_hub.bridge import _request
+    store = HubStore(root_dir(args))
+    br = B.Bridge(store)
+    node = "h2" if args.standby else "h1"
+    os.environ.setdefault("FOURAI_NODE", node)
+    url, token = br.url, br.token
+    out = H.run(
+        store.root, node=node, standby=args.standby,
+        read_remote=(lambda: _get_public(f"{url}/4ai/state")) if url else None,
+        read_board=(lambda: _get_public(f"{url}/4ai/board")) if url else None,
+        read_status=(lambda: _get_status(br)) if url else None,
+        read_usage=lambda: U.snapshot(store, node=node),
+        post_board=(lambda body: _request("POST", f"{url}/4ai/board", token, body, timeout=10)) if url and token else None,
+        post_note=(lambda body: _request("POST", f"{url}/memory/note", token, body, timeout=15)) if url and token else None,
+        apply=lambda: _selfupdate(store),
+        deploy_info=lambda: SU.build_info(HERE))
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        print(json.dumps({k: out.get(k) for k in ("action", "why", "line", "routed", "memory_shared", "applied", "said")},
+                         ensure_ascii=False))
+    return 0
+
+
 def cmd_doctor(args) -> int:
     """허브 의사를 지금 한 번(30분 간격 무시) — 발견 목록을 JSON 으로."""
     from four_ai_hub import doctor as D
@@ -907,6 +946,8 @@ def main(argv=None) -> int:
     s.add_argument("--owner", default=None); s.add_argument("--id", default=None); s.add_argument("--note", default=None)
     s.add_argument("--as", dest="as_", default=None, choices=["chatgpt", "claude", "gemini", "pickle"])
     s.set_defaults(fn=cmd_board)
+    s = sub.add_parser("hourly", help="정각 원탁 — 매시 00분 크론(LLM 호출 0)"); s.add_argument("--standby", action="store_true")
+    s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_hourly)
     s = sub.add_parser("doctor"); s.add_argument("--node", default="h1", choices=["h1", "h2", "other"]); s.set_defaults(fn=cmd_doctor)
     s = sub.add_parser("selfupdate"); s.add_argument("--source", default=""); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--target", default=""); s.add_argument("--restart-serve", action="store_true")
