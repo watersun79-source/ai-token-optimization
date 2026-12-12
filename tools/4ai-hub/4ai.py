@@ -147,6 +147,7 @@ def _selfupdate(store) -> dict:
     그 앞에서 호기 상태 푸셔(~/pickle-memory/tools/fleet_push.py)도 설치본과 맞춘다(four_ai_hub.pusher)."""
     _pusher(store)
     _cronsync(store)
+    _reap(store)
     try:
         from four_ai_hub import heal as H
         if H.defer_selfupdate(store.root):
@@ -161,6 +162,15 @@ def _cronsync(store) -> dict:
     try:
         from four_ai_hub import cronsync as CS
         return CS.ensure(store.root, HERE)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
+
+
+def _reap(store) -> dict:
+    """주인 잃은 브라우저(Chromium · 드라이버 · Lightpanda) · 멈춘 시험을 치운다 — 호기 CPU steal 의 한 원인(four_ai_hub.reaper)."""
+    try:
+        from four_ai_hub import reaper as RP
+        return RP.reap(store.root)
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
 

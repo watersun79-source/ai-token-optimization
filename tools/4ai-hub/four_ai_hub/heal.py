@@ -6,6 +6,7 @@
   worker_dead|hung|stale  지키미(gemini_watch)                 상주 워커 다시 띄우기(restart_worker)
   mirror_lag         의사: 공개 상태가 묵음(state_stale) · 1호기  그 자리에서 강제 게시(force_publish)
   steal_throttle     회차: /proc/stat 의 steal 몫 ≥ 60%          느림 모드 30분(slow_mode: 자동 배포 시험을 미룸, 최대 2시간)
+  orphan_procs       회차 · 미러: 주인 잃은 브라우저 · 멈춘 시험(four_ai_hub.reaper)  치우기(reap: SIGKILL)
   bridge_timeout     파이프라인: chatgpt 중계 시간 초과 · 502/504  중계 쉬기(bridge_backoff 10→20→40분 … 2시간: 그동안 chatgpt
                      차례를 부르지 않고 바로 넘긴다 — 몫 · 회차 시간을 태우지 않음)
 
@@ -46,7 +47,7 @@ TRANSIENT = ("timeouterror", "timeout", "urlerror", "remotedisconnected", "conne
 PATTERNS = {
     "kv_quota": "publish_lean", "worker_dead": "restart_worker", "worker_hung": "restart_worker",
     "worker_stale": "restart_worker", "mirror_lag": "force_publish", "steal_throttle": "slow_mode",
-    "bridge_timeout": "bridge_backoff",
+    "bridge_timeout": "bridge_backoff", "orphan_procs": "reap",
 }
 _OFF = ("0", "false", "no", "off")
 
@@ -234,7 +235,17 @@ def on_steal(root, before, after, node: str = "", now: float | None = None) -> d
     if was:
         return None
     return record(root, "steal_throttle", PATTERNS["steal_throttle"], ok=enabled(),
-                  detail=f"steal {pct:.0f}% — defer selfupdate tests", node=node, now=t)
+                  detail=f"steal {pct:.0f}% — defer selfupdate tests" + _top_names(), node=node, now=t)
+
+
+def _top_names() -> str:
+    """CPU 를 많이 쓴 같은 사용자 프로세스 셋(이름 · 평균 %) — steal 원인을 기록에서 바로 보게."""
+    try:
+        from . import reaper as R
+        rows = R.top(R.read_procs(), R.uptime_s())
+    except Exception:  # noqa: BLE001
+        return ""
+    return (" · top " + ", ".join(f"{r['name']} {r['pct']:.0f}%" for r in rows)) if rows else ""
 
 
 def defer_selfupdate(root, now: float | None = None) -> bool:

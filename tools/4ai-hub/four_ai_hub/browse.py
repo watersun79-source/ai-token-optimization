@@ -358,7 +358,50 @@ def clean_actions(actions) -> list[dict]:
     return out
 
 
-def render_page(url: str, actions=None, check=url_ok, environ=None, run=subprocess.run,
+def _end_group(pgid: int, sig) -> bool:
+    """묶음에 신호. 묶음이 이미 없으면 False."""
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+
+
+def run_group(cmd, input=None, capture_output=True, text=True, timeout=None, cwd=None, **_kw):
+    """subprocess.run 과 같되 자기 프로세스 묶음에서 돌리고, 시한이면 묶음째 TERM → 5초 → KILL.
+
+    subprocess.run 은 시한에 직계 자식(browser_render.py)만 KILL 해서 Playwright 드라이버(node)와 Chromium 이
+    init 밑에 고아로 남아 CPU 를 먹었다(2026-12-12 오라클 steal 75%). 드라이버는 TERM 을 받으면 Chromium 을
+    닫는다(Playwright handleSIGTERM). Chromium 은 제 묶음이라 그래도 남는 것은 four_ai_hub.reaper 가 치운다.
+    """
+    import signal
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE if capture_output else None,
+                            stderr=subprocess.PIPE if capture_output else None, text=text, cwd=cwd,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _end_group(proc.pid, signal.SIGTERM)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                continue
+            if not _end_group(proc.pid, 0):
+                break
+            time.sleep(0.25)
+        _end_group(proc.pid, signal.SIGKILL)
+        try:
+            proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            pass
+        raise
+    _end_group(proc.pid, signal.SIGTERM)  # 정상 끝 — 남은 묶음원(드라이버)이 있으면 닫게
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def render_page(url: str, actions=None, check=url_ok, environ=None, run=run_group,
                 timeout: float = RENDER_TIMEOUT_S) -> dict:
     ok, why = check(url)
     if not ok:
