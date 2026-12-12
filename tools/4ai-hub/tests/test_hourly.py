@@ -31,10 +31,11 @@ def iso(minutes_ago: float) -> str:
     return datetime.fromtimestamp(NOW - minutes_ago * 60, KST).isoformat(timespec="seconds")
 
 
-def usage_items(gpt_used=30, flash_used=15, lite_used=73, claude_used=11, lite_state="ok"):
+def usage_items(gpt_used=30, flash_used=15, lite_used=73, claude_used=11, lite_state="ok",
+                gpt_reset="2026-12-13T09:00+09:00"):
     return [
         {"id": "workers_ai_gpt_oss", "who": "chatgpt", "tracked": True, "limit": 30, "used": gpt_used,
-         "pct": round(100 * gpt_used / 30), "state": "ok", "resets_at": "2026-12-12T09:00+09:00"},
+         "pct": round(100 * gpt_used / 30), "state": "ok", "resets_at": gpt_reset},
         {"id": "gemini_flash", "who": "gemini", "tracked": True, "limit": 18, "used": flash_used,
          "pct": round(100 * flash_used / 18), "state": "resting", "resets_at": "2026-12-12T17:00+09:00"},
         {"id": "gemini_flash_lite", "who": "gemini", "tracked": True, "limit": 450, "used": lite_used,
@@ -107,6 +108,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(b["claude"]["resets"], "00:00")
         self.assertEqual(H.plan([], NOW), {})
 
+    def test_reset_time_already_passed_counts_as_fresh(self):
+        b = H.plan(usage_items(gpt_used=30, gpt_reset="2026-12-12T09:00+09:00"), NOW + 180)  # 09:03 — 09:00 초기화가 지났는데 장부는 아직 30/30
+        self.assertEqual((b["chatgpt"]["pct"], b["chatgpt"]["left"], b["chatgpt"]["save"]), (0, 30, False))
+        self.assertIsNone(b["chatgpt"]["resets"])
+        self.assertEqual(b["chatgpt"]["per_h"], round(30 / 24, 1))
+        self.assertTrue(H.plan(usage_items(gpt_used=30, gpt_reset="2026-12-12T09:00+09:00"), NOW - 60)["chatgpt"]["save"])  # 08:59 — 아직 소진
+
     def test_hot_or_resting_is_saved(self):
         self.assertTrue(H.plan(usage_items(lite_used=400), NOW)["gemini"]["save"])
         self.assertTrue(H.plan(usage_items(lite_state="resting"), NOW)["gemini"]["save"])
@@ -122,7 +130,7 @@ class Route(unittest.TestCase):
                  {"id": "T4", "kind": "task", "title": "맡은 일", "owner": "claude", "state": "todo", "ago_s": 9000}]
         task, agent = H.route(tasks, budget)
         self.assertEqual(task["id"], "T5")
-        self.assertEqual(agent, "gemini")  # Lite 1시간 몫 47 > gpt-oss 27/0시간(→1시간) 27
+        self.assertEqual(agent, "gemini")  # Lite 1시간 몫 47 > gpt-oss 27/24시간 1.1
 
     def test_no_route_when_everyone_saves_or_wrote_it(self):
         budget = H.plan(usage_items(lite_used=400), NOW)  # 둘 다 아낌
