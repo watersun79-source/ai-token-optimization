@@ -195,13 +195,29 @@ def server(root, now: float, environ=None) -> dict:
         from . import heal as H
         ticks = H.cpu_ticks()
         sample_path = Path(root) / SAMPLE_FILE
-        prev = _read_json(sample_path).get("ticks")
+        prev_doc = _read_json(sample_path)
+        prev = prev_doc.get("ticks")
+        doc = {"at": now}
         if ticks:
             if isinstance(prev, list) and len(prev) == 2:
                 ds, dt = ticks[0] - prev[0], ticks[1] - prev[1]
                 if dt > 0 and ds >= 0:
                     out["steal_pct"] = round(100.0 * ds / dt, 1)
-            _write_json(sample_path, {"ticks": list(ticks), "at": now})
+            doc["ticks"] = list(ticks)
+        # 누가 CPU 를 먹나(2026-12-12 steal 재발) — 앞 표본부터 comm 이름별 CPU % 상위 5 · 부모 잃은 수거 후보 수.
+        # comm 은 실행 파일 이름뿐(인자 없음)이라 개인정보가 실리지 않는다.
+        from . import reaper as RP
+        procs = RP.snapshot(env.get("FOURAI_PROC_ROOT") or "/proc")
+        if procs:
+            prev_at = prev_doc.get("at")
+            if isinstance(prev_at, (int, float)) and isinstance(prev_doc.get("cpu"), dict):
+                top = RP.top_cpu(prev_doc["cpu"], procs, float(now) - float(prev_at))
+                if top:
+                    out["procs_cpu"] = top
+            out["orphans"] = len(RP.find_orphans(procs))
+            doc["cpu"] = RP.cpu_sample(procs)
+        if ticks or procs:
+            _write_json(sample_path, doc)
     except Exception:  # noqa: BLE001
         pass
     procs = _procs_rss(env.get("FOURAI_PROC_ROOT") or "/proc")
@@ -421,6 +437,10 @@ def render_text(snap: dict | None) -> str:
             lines.append("- 서버: " + " · ".join(shown))
         if s.get("procs_mb"):
             lines.append("- 프로세스(MB): " + ", ".join(f"{k} {v}" for k, v in s["procs_mb"].items()))
+        if s.get("procs_cpu"):
+            lines.append("- CPU 상위(%): " + ", ".join(f"{k} {v}" for k, v in s["procs_cpu"]))
+        if s.get("orphans"):
+            lines.append(f"- 고아 후보: {s['orphans']}")
     if snap.get("cloudflare", {}).get("error"):
         lines.append(f"- Cloudflare 분석 오류: {snap['cloudflare']['error']}")
     if snap.get("hot"):
