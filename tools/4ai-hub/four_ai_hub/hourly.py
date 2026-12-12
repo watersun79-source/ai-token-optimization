@@ -160,13 +160,16 @@ def plan(items: list, now: float) -> dict:
                 continue
             limit = float(it["limit"])
             used = float(it.get("used") or 0)
-            left = max(0.0, limit - used)
             reset = _parse(it.get("resets_at"))
-            hours = max(1.0, (reset.timestamp() - now) / 3600.0) if reset else 24.0
-            row = {"res": res, "pct": it.get("pct") if it.get("pct") is not None else round(100 * used / limit),
-                   "left": int(left), "per_h": round(left / hours, 1),
-                   "resets": reset.astimezone(KST).strftime("%H:%M") if reset else None,
-                   "resting": it.get("state") == "resting"}
+            fresh = bool(reset and reset.timestamp() <= now)  # 초기화 시각이 지났는데 장부가 아직 옛 날 것 — 새 한도로 본다
+            if fresh:
+                used = 0.0
+            left = max(0.0, limit - used)
+            hours = max(1.0, (reset.timestamp() - now) / 3600.0) if reset and not fresh else 24.0
+            pct = 0 if fresh else (it.get("pct") if it.get("pct") is not None else round(100 * used / limit))
+            row = {"res": res, "pct": pct, "left": int(left), "per_h": round(left / hours, 1),
+                   "resets": None if fresh else (reset.astimezone(KST).strftime("%H:%M") if reset else None),
+                   "resting": False if fresh else it.get("state") == "resting"}
             if best is None or row["per_h"] > best["per_h"]:
                 best = row
         if best:
