@@ -70,6 +70,15 @@ class TestBase(unittest.TestCase):
         self.assertIn('"claims"', text)
         self.assertIn("개인정보", text)
 
+    def test_instruction_carries_taste_rules(self):
+        """TASTE.md(Greg 7단계) — 교차 PASS/FAIL 4문항·브리프 5항목·1페이지 handoff."""
+        text = base.instruction("질문", "a" * 64, SNIPPETS, "gemini")
+        self.assertIn("PASS/FAIL 4문항", text)
+        self.assertIn("Done looks like", text)
+        self.assertIn("1페이지 handoff", text)
+        self.assertIn(base.SHARED_TURN_RULES, text)
+        self.assertLess(len(text), 3000)  # 토큰 절약: 프롬프트가 길어지지 않았는지
+
 
 class TestLiveAdapters(unittest.TestCase):
     def setUp(self):
