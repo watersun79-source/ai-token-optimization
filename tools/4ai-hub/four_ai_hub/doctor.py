@@ -150,7 +150,8 @@ FIRE_SILENT_N = 3
 FIRE_SILENT_WINDOW_S = 3 * 3600
 HEAL_RECUR_24H = 3
 HEAL_ACTIVE_S = 3 * 3600          # 마지막 치유가 이보다 오래면 '가라앉음' — 고친 뒤 24시간 내내 경고를 쥐지 않는다
-HEAL_ENV_CODES = ("steal_throttle",)  # 사람이 고칠 것이 없는 환경 탓(하이퍼바이저 steal) — 되풀이도 정보로만
+# 사람이 고칠 것이 없는 환경 탓(하이퍼바이저 steal) · 회차가 스스로 끝까지 치우는 것(고아 수거) — 되풀이도 정보로만
+HEAL_ENV_CODES = ("steal_throttle", "orphan_reap")
 
 
 def no_fire_streak(root, now: float) -> int:

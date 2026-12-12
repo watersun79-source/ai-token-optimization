@@ -358,6 +358,35 @@ def clean_actions(actions) -> list[dict]:
     return out
 
 
+def _run_render(cmd, stdin_text: str, timeout: float, cwd: str) -> subprocess.CompletedProcess:
+    """browser_render.py 를 자기 세션에서 돌리고, 시한이 지나면 자손 전부(Playwright 드라이버 · Chromium 이 다른
+    프로세스 묶음이어도)를 끝낸다 — 예전 subprocess.run(timeout) 은 파이썬 하나만 죽여 고아를 남겼다(2026-12-12 steal 재발).
+    정상으로 끝나도 같은 묶음에 남은 자손이 있으면 치운다."""
+    from . import reaper as RP
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd=cwd, start_new_session=True)
+    try:
+        out, err = proc.communicate(stdin_text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        RP.kill_tree(proc.pid, wait_s=1.0)  # 살아 있을 때 자손을 ppid 사슬로 찾아 끈다
+        _killpg(proc.pid)
+        try:
+            proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+        raise
+    _killpg(proc.pid)  # 정상 끝 — 같은 묶음에 남은 자손(드라이버 등)을 치운다. 따로 묶음을 만든 브라우저는 reaper 몫
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _killpg(pgid: int) -> None:
+    import signal
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        pass
+
+
 def render_page(url: str, actions=None, check=url_ok, environ=None, run=subprocess.run,
                 timeout: float = RENDER_TIMEOUT_S) -> dict:
     ok, why = check(url)
@@ -379,8 +408,11 @@ def render_page(url: str, actions=None, check=url_ok, environ=None, run=subproce
         job["lightpanda"] = lp
     t0 = time.time()
     try:
-        cp = run([py, "-I", str(HERE / "browser_render.py")], input=json.dumps(job), capture_output=True,
-                 text=True, timeout=timeout, cwd=str(HERE))
+        if run is subprocess.run:
+            cp = _run_render([py, "-I", str(HERE / "browser_render.py")], json.dumps(job), timeout, str(HERE))
+        else:
+            cp = run([py, "-I", str(HERE / "browser_render.py")], input=json.dumps(job), capture_output=True,
+                     text=True, timeout=timeout, cwd=str(HERE))
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "render_timeout"}
     except OSError as exc:
