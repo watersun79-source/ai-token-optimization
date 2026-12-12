@@ -48,6 +48,7 @@ os.environ["FOURAI_PICKLE_INBOX"] = ":root:"  # 인수인계 큐는 시험의 �
 os.environ["FOURAI_SOLO_WEB"] = "0"  # 단독 일이 맡긴 일의 웹 주소를 실제로 열지 않게(시험은 가짜 fetch 를 꽂는다)
 os.environ["FOURAI_CRONSYNC"] = "0"  # 회차 · mirror 가 실제 crontab 을 건드리지 않게(four_ai_hub.cronsync)
 os.environ["FOURAI_FLEET_PUSH"] = "0"  # 회차 · mirror 가 실제 ~/pickle-memory/tools/fleet_push.py 를 갈아 끼우지 않게
+os.environ["FOURAI_REAP"] = "0"  # 회차가 실제 호스트의 프로세스를 끄지 않게(시험은 가짜 /proc · 가짜 kill 을 꽂는다)
 os.environ["FOURAI_PROC_STAT"] = str(SANDBOX / "no-proc-stat")  # 회차의 steal 측정이 실제 /proc/stat 로 느림 모드를 켜지 않게
 os.environ.pop("FOURAI_NODE", None)
 for _name in ("FOURAI_LIVE", "FOURAI_TURN_TIMEOUT_MIN", "FOURAI_RELAY_OFF", "GEMINI_API_KEY",
