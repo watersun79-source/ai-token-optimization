@@ -34,12 +34,12 @@ def push_hub_usage(pct):
 
 # 1.5배 이벤트 기간(~2026-12-09) 기준 실측 단가 (%p)
 COSTS_15X = {
-    "chat": 0.25,       # 툴 없는 짧은 대화
-    "read": 0.30,       # 파일 읽기/검색 1회
-    "edit": 0.40,       # 파일 수정 1회
-    "shell": 0.50,      # 가벼운 shell/API 1회
-    "tool": 0.52,       # 툴 호출 포함 일반 대화 1턴 (10x 기준 ~0.65%p 실측)
-    "image": 1.20,      # 이미지 첨부 턴 (고해상도 스크린샷 입력 토큰)
+    "chat": 0.40,       # 툴 없는 짧은 대화
+    "read": 0.35,       # 파일 읽기/검색 1회
+    "edit": 0.50,       # 파일 수정 1회
+    "shell": 0.60,      # 가벼운 shell/API 1회
+    "tool": 0.75,       # 툴 호출 포함 일반 대화 1턴
+    "image": 1.60,      # 이미지 첨부 턴 (고해상도 스크린샷 입력 토큰)
     "write": 1.60,      # 큰 파일 전체 작성 (HTML/코드 출력 토큰)
     "hourly": 1.00,     # 매시 정각 경량 점검 1회 (12:40~18:07 실측 검증)
     "heavy": 3.00,      # 무거운 브라우저/작업
@@ -69,6 +69,7 @@ def load_state():
         d["used_pct"] = 0
         d["last_cal_pct"] = 0.0
         d["pred_since_cal"] = 0.0
+        d["turns_today"] = 0
         d["calibrated_at"] = now_kst()
     d.setdefault("cycle_id", cid)
     d["cycle_id"] = cid
@@ -111,7 +112,7 @@ def main():
             actual_delta = actual - last_cal
             ratio = max(0.75, min(2.00, actual_delta / pred_delta))
             old_scale = float(d.get("scale", 1.10))
-            d["scale"] = round(max(0.75, min(2.00, old_scale * 0.65 + ratio * 0.35)), 3)
+            d["scale"] = round(max(0.75, min(2.00, old_scale * 0.50 + ratio * 0.50)), 3)
         d["exact_pct"] = actual
         d["last_cal_pct"] = actual
         d["pred_since_cal"] = 0.0
