@@ -103,6 +103,25 @@ completed 면 새 파이프라인을 만들지 않고 그대로 둔다(반복 �
 `pickle-turn.lock`(flock)으로 막는다. 끄기: `PICKLE_TURN_ON=0`.
 ```
 
+## oracle-webcheck — 헤드리스 Chromium 진단 CLI + API (2026-12-13)
+
+호기마다 허브가 스스로 깔고 검증한다(SSH 없이). selfupdate 크론이 `four_ai_hub/webcheck_setup.py` 로
+`webcheck/install.sh` 를 처음 · 코드가 바뀌었을 때 한 번 돌린다.
+
+- 진단: 아키텍처 · 메모리 · 스왑 · OS · sudo → `~/4ai-hub/webcheck/diag.json`
+- CLI: `oracle-webcheck [URL]`(기본 https://example.com) — `/usr/local/bin`(sudo 가 없으면 `~/.local/bin`).
+  `--no-sandbox` 로 Chromium 을 띄워 HTTP 상태 · 응답 시간 · 제목을 찍고 `/tmp/oracle_webcheck.png` 를 남긴다.
+  끝 코드 0 = 열림(HTTP 400 미만), 1 = 실패(stderr 에 까닭). `--json` · `--timeout` · `--block-private`.
+- API: `GET /health/browser?url=…` + 헤더 `X-API-Key` → `{"status":"ok","http_code":200,"title":"…","elapsed_sec":1.2}`.
+  401 키 틀림 · 400 사설 · 메타데이터 주소 · 429 다른 확인이 도는 중 · 502 브라우저 · 사이트 오류. `GET /health` 는 서버만.
+  systemd `oracle-webcheck.service`(enable — 재부팅 뒤에도 뜬다, sudo 가 없으면 crontab `@reboot`).
+  `127.0.0.1:8790` 에만 연다(호기에 인바운드 포트를 열지 않는 규칙). 밖에서 직접 부르려면 유닛의
+  `ORACLE_WEBCHECK_HOST=0.0.0.0` 과 OCI 보안 목록 · iptables 를 사람이 바꾼다.
+- 키: `~/.4ai-keys.env` 의 `ORACLE_WEBCHECK_API_KEY` — 없을 때만 새로 만든다. 출력 · 로그 · 상태 어디에도 값을 쓰지 않는다
+  (공개 상태에는 지문 8자 `key_fp` 만). 호기에서 볼 때: `grep ORACLE_WEBCHECK_API_KEY ~/.4ai-keys.env`.
+- 검증 로그: `~/4ai-hub/webcheck/verify.log`(CLI 한 번 · curl 로 API 한 번 · 키 없이 401). 요약은 허브 상태 `hub.webcheck`(1호기)와
+  호기 보고 `note`(두 호기) — `get_fleet_status` 에서 보인다.
+
 ## 키 (한 파일, chmod 600)
 
 `~/.4ai-keys.env`
