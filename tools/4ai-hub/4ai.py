@@ -213,6 +213,7 @@ def cmd_round(args) -> int:
     bridge = B.Bridge(store)
     node = "h2" if getattr(args, "standby", False) else "h1"
     os.environ.setdefault("FOURAI_NODE", node)
+    reaped = _reap(store, node)  # 고아(시한에 잘린 브라우저 · 멈춘 회차)를 먼저 치워 steal 을 키우지 않게
     ticks0 = _cpu_ticks()
     pulled = None
     lease = None
@@ -280,6 +281,7 @@ def cmd_round(args) -> int:
                           "relay_watch": (watch.get("relay") or {}).get("action"),
                           "healed": doc.get("healed"),
                           "solo": solo.get("action"),
+                          "reaped": reaped.get("killed") or None,
                           "selfupdate": auto.get("action")}, ensure_ascii=False))
         if "state" in result:
             return 0 if result["state"].get("ok") else 1
@@ -447,6 +449,15 @@ def _pickle_ack(store, health, node: str):
     except Exception:  # noqa: BLE001 - 받기 실패는 다음 회차가 다시 한다
         pass
     return None
+
+
+def _reap(store, node: str) -> dict:
+    """1·2호기 회차마다 /proc 을 한 번 훑어 부모 잃은 브라우저 · 멈춘 일회성 명령을 끈다(four_ai_hub.reaper)."""
+    try:
+        from four_ai_hub import reaper as RP
+        return RP.reap(store.root, node=node)
+    except Exception as exc:  # noqa: BLE001 - 수거 실패가 회차를 막지 않는다
+        return {"action": "error", "error": type(exc).__name__}
 
 
 def _cpu_ticks():
