@@ -145,7 +145,7 @@ class TestCli(unittest.TestCase):
 
     def test_ok_page_reports_code_title_time_and_screenshot(self):
         sync, chromium = fake_sync()
-        res = CLI.run("https://example.com", 10, "/tmp/x.png", sync_playwright=sync)
+        res = CLI.run("https://example.com", 10, "/tmp/x.png", engine="chromium", sync_playwright=sync)
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["http_code"], 200)
         self.assertEqual(res["title"], "Example Domain")
@@ -158,29 +158,31 @@ class TestCli(unittest.TestCase):
     def test_error_page_status_comes_from_the_document_response(self):
         # 본문 없는 404 는 goto 가 응답 대신 오류를 던진다 — 상태 코드는 메인 문서 응답에서
         sync, _ = fake_sync(FakePage(status=404, title="", raise_goto=True))
-        res = CLI.run("https://example.com/x", 10, None, sync_playwright=sync)
+        res = CLI.run("https://example.com/x", 10, None, engine="chromium", sync_playwright=sync)
         self.assertEqual(res["status"], "error")
         self.assertEqual(res["http_code"], 404)
         self.assertEqual(res["error"], "http_404")
 
     def test_http_500_with_body_is_a_failure(self):
         sync, _ = fake_sync(FakePage(status=500, title="Oops"))
-        res = CLI.run("https://example.com", 10, None, sync_playwright=sync)
+        res = CLI.run("https://example.com", 10, None, engine="chromium", sync_playwright=sync)
         self.assertEqual((res["status"], res["http_code"], res["error"]), ("error", 500, "http_500"))
 
     def test_launch_failure_is_one_line_reason(self):
         sync, _ = fake_sync(fail=RuntimeError("Executable doesn't exist at /x\nmore lines"))
-        res = CLI.run("https://example.com", 10, None, sync_playwright=sync)
+        res = CLI.run("https://example.com", 10, None, engine="chromium", sync_playwright=sync)
         self.assertEqual(res["status"], "error")
         self.assertEqual(res["error"], "RuntimeError: Executable doesn't exist at /x")
 
     def test_private_and_bad_scheme_blocked_before_launch(self):
         sync, chromium = fake_sync()
-        self.assertEqual(CLI.run("http://127.0.0.1:8788/", 10, None, block_private=True,
+        self.assertEqual(CLI.run("http://127.0.0.1:8788/", 10, None, block_private=True, engine="chromium",
                                  sync_playwright=sync)["error"], "blocked:private_ip")
-        self.assertEqual(CLI.run("http://169.254.169.254/latest/", 10, None, block_private=True,
+        self.assertEqual(CLI.run("http://169.254.169.254/latest/", 10, None, block_private=True, engine="chromium",
                                  sync_playwright=sync)["error"], "blocked:private_ip")
-        self.assertEqual(CLI.run("file:///etc/passwd", 10, None, sync_playwright=sync)["error"], "scheme")
+        self.assertEqual(CLI.run("file:///etc/passwd", 10, None, engine="chromium", sync_playwright=sync)["error"],
+                         "scheme")
+        self.assertEqual(CLI.run("file:///etc/passwd", 10, None, render=lambda u, t: 1 / 0)["error"], "scheme")
         self.assertIsNone(chromium.launched)
 
     def test_block_private_installs_a_request_guard(self):
@@ -188,7 +190,7 @@ class TestCli(unittest.TestCase):
         orig = CLI.check_url
         CLI.check_url = lambda url, bp: None  # DNS 없이
         try:
-            CLI.run("https://example.com", 10, None, block_private=True, sync_playwright=sync)
+            CLI.run("https://example.com", 10, None, block_private=True, engine="chromium", sync_playwright=sync)
         finally:
             CLI.check_url = orig
         self.assertEqual(chromium.browser.ctx.routes, ["**/*"])
@@ -197,21 +199,83 @@ class TestCli(unittest.TestCase):
         with open(self.mem.name, "w") as fh:
             fh.write("MemAvailable: 100000 kB\n")
         sync, chromium = fake_sync()
-        res = CLI.run("https://example.com", 10, None, sync_playwright=sync)
+        res = CLI.run("https://example.com", 10, None, engine="chromium", sync_playwright=sync)
         self.assertTrue(res["error"].startswith("low_memory:"))
         self.assertIsNone(chromium.launched)
 
     def test_human_output_lines(self):
         text = CLI.human({"status": "ok", "url": "https://example.com", "http_code": 200, "elapsed_sec": 1.2,
-                          "title": "Example Domain", "screenshot": "/tmp/oracle_webcheck.png", "launch_sec": 0.5,
-                          "total_sec": 1.9})
+                          "title": "Example Domain", "screenshot": "/tmp/oracle_webcheck.png", "engine": "lightpanda",
+                          "peak_mb": 29, "total_sec": 1.9})
         self.assertIn('http_code=200 elapsed_sec=1.2 title="Example Domain"', text)
+        self.assertIn("engine=lightpanda peak_mb=29", text)
         self.assertIn("screenshot=/tmp/oracle_webcheck.png", text)
         self.assertTrue(text.splitlines()[-1].startswith("[oracle-webcheck] OK"))
 
     def test_default_screenshot_path(self):
         self.assertEqual(CLI.DEFAULT_SHOT, "/tmp/oracle_webcheck.png")
         self.assertEqual(CLI.DEFAULT_URL, "https://example.com")
+
+
+class TestCliLightpanda(unittest.TestCase):
+    """엔진 auto — 허브 원격 브라우저 길(render_page: Lightpanda 먼저 · 안 되면 Chromium)."""
+
+    def render(self, **res):
+        calls = []
+
+        def fake(url, timeout_s):
+            calls.append((url, timeout_s))
+            return res
+        return fake, calls
+
+    def test_lightpanda_ok_with_expected_title(self):
+        fake, calls = self.render(ok=True, status=200, title="Example Domain", via="lightpanda", ms=1234, peak_mb=29,
+                                  final_url="https://example.com/")
+        res = CLI.run("https://example.com", 45, render=fake)
+        self.assertEqual((res["status"], res["http_code"], res["title"], res["engine"]),
+                         ("ok", 200, "Example Domain", "lightpanda"))
+        self.assertEqual(res["elapsed_sec"], 1.23)
+        self.assertEqual(res["peak_mb"], 29)
+        self.assertEqual(res["expect_title"], "Example Domain")
+        self.assertEqual(calls, [("https://example.com", 45)])
+
+    def test_wrong_title_on_example_com_fails(self):
+        fake, _ = self.render(ok=True, status=200, title="Captive portal", via="lightpanda", ms=900)
+        res = CLI.run("https://example.com/", 45, render=fake)
+        self.assertEqual(res["status"], "error")
+        self.assertTrue(res["error"].startswith("title_mismatch"))
+
+    def test_other_sites_need_no_title_unless_asked(self):
+        fake, _ = self.render(ok=True, status=200, title="Wikipedia", via="lightpanda", ms=900)
+        self.assertEqual(CLI.run("https://www.wikipedia.org/", 45, render=fake)["status"], "ok")
+        self.assertEqual(CLI.run("https://www.wikipedia.org/", 45, expect_title="Nope", render=fake)["status"], "error")
+        fake2, _ = self.render(ok=True, status=200, title="Other", via="lightpanda", ms=900)
+        self.assertEqual(CLI.run("https://example.com", 45, expect_title="", render=fake2)["status"], "ok")
+
+    def test_chromium_fallback_is_reported(self):
+        fake, _ = self.render(ok=True, status=200, title="Example Domain", via="chromium", ms=4000,
+                              fallback="lightpanda:empty")
+        res = CLI.run("https://example.com", 45, render=fake)
+        self.assertEqual((res["status"], res["engine"], res["fallback"]), ("ok", "chromium", "lightpanda:empty"))
+
+    def test_render_errors_pass_through(self):
+        fake, _ = self.render(ok=False, error="low_memory:100MB")
+        res = CLI.run("https://example.com", 45, render=fake)
+        self.assertEqual((res["status"], res["error"]), ("error", "low_memory:100MB"))
+        fake, _ = self.render(ok=True, status=404, title="Not Found", via="lightpanda", ms=500)
+        self.assertEqual(CLI.run("https://example.com/missing", 45, render=fake)["error"], "http_404")
+
+    def test_default_expect(self):
+        self.assertEqual(CLI.default_expect("https://example.com"), "Example Domain")
+        self.assertEqual(CLI.default_expect("https://www.example.com/"), "Example Domain")
+        self.assertIsNone(CLI.default_expect("https://example.com/other"))
+        self.assertIsNone(CLI.default_expect("https://example.org"))
+
+    def test_defaults_are_light(self):
+        self.assertEqual(CLI.DEFAULT_TIMEOUT_S, 45)
+        self.assertIn("--engine", API.check_cmd("https://example.com"))
+        self.assertEqual(API.check_cmd("https://example.com")[API.check_cmd("https://example.com").index("--engine") + 1],
+                         "auto")
 
 
 class TestApiHelpers(unittest.TestCase):
@@ -282,8 +346,8 @@ class TestApiApp(unittest.TestCase):
         f.write_text("ORACLE_WEBCHECK_API_KEY=test-key\n", encoding="utf-8")
         self.calls = []
 
-        async def checker(url):
-            self.calls.append(url)
+        async def checker(url, expect_title=None):
+            self.calls.append((url, expect_title))
             if "404" in url:
                 return {"status": "error", "http_code": 404, "title": None, "elapsed_sec": 0.3, "error": "http_404"}
             return {"status": "ok", "http_code": 200, "title": "Example Domain", "elapsed_sec": 1.2, "url": url}
@@ -297,6 +361,9 @@ class TestApiApp(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json(), {"status": "ok", "http_code": 200, "title": "Example Domain", "elapsed_sec": 1.2,
                                     "url": "https://example.com"})
+        r = self.client.get("/health/browser", params={"url": "https://w.org", "expect_title": "W"},
+                            headers={"X-API-Key": "test-key"})
+        self.assertEqual(self.calls[-1], ("https://w.org", "W"))
 
     def test_auth_required(self):
         self.assertEqual(self.client.get("/health/browser").status_code, 401)
@@ -401,7 +468,10 @@ class TestSetup(unittest.TestCase):
         self.assertNotIn("fp", pub)
         n = WC.note(st)
         self.assertLessEqual(len(n), 160)
-        self.assertTrue(n.startswith("webcheck ok · cli 200 rc0 · api 200/200 nokey 401 · systemd"))
+        self.assertEqual(n, "webcheck ok (cli 200 · api 200 · nokey 401 · systemd)")
+        bad = dict(st, ok=False, service="systemd_enabled_failed", api_nokey_http=None,
+                   cli_check={"rc": 1, "http_code": 200}, api_check={"http": 502})
+        self.assertEqual(WC.note(bad), "webcheck FAIL (cli fail · api 502 · nokey down · systemd_enabled_failed)")
         self.assertEqual(WC.note({}), "")
         self.assertIsNone(WC.public(self.root))
 

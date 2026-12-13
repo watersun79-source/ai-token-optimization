@@ -9,7 +9,8 @@
 #   4) CLI: /usr/local/bin/oracle-webcheck (sudo 가 없으면 ~/.local/bin/oracle-webcheck)
 #   5) 서비스: /etc/systemd/system/oracle-webcheck.service — enable + restart(재부팅 뒤에도 뜬다).
 #      sudo 가 없으면 crontab @reboot 줄 + 지금 바로 띄우기로 대신한다.
-#   6) 검증: CLI 한 번(https://example.com) · curl 로 API 한 번(키 있음 200 · 키 없음 401) → webcheck/verify.log
+#   6) 검증(엔진 Lightpanda 먼저): CLI 한 번(https://example.com — HTTP 200 + 제목 Example Domain) · curl 로 API 한 번
+#      (키 있음 200 · 키 없음 401) · systemctl 상태 → webcheck/verify.log
 #   7) 공개 요약 webcheck/state.json — 허브 상태(hub.webcheck)와 호기 보고(note)가 이것을 읽는다. 비밀값 없음.
 set -u
 umask 022
@@ -73,8 +74,14 @@ else
     "$PY" -m pip install -q --disable-pip-version-check "fastapi>=0.110,<1" "uvicorn>=0.29,<1" \
       || log "pip 실패(rc=$?)"
   fi
-  # headless shell 이 이미 있으면 바로 끝난다
+  # headless shell 이 이미 있으면 바로 끝난다(Lightpanda 가 안 될 때 대신 쓴다)
   "$PY" -m playwright install --only-shell chromium >/dev/null 2>&1 || log "playwright install chromium 실패(무시)"
+  # 확인은 Lightpanda 기준(952MB 호기) — 없으면 고정 판을 sha256 확인 뒤 깐다(browser_install.sh lightpanda)
+  if [ ! -x "$VENV/bin/lightpanda" ]; then
+    log "Lightpanda 없음 — 깐다"
+    bash "$HUB/browser_install.sh" lightpanda || log "Lightpanda 설치 실패(rc=$?) — Chromium 으로 확인"
+  fi
+  log "Lightpanda $("$VENV/bin/lightpanda" version 2>/dev/null || cat "$VENV/lightpanda.status" 2>/dev/null || echo 없음)"
 fi
 
 # ---------------------------------------------------------------- 3) API 키(값은 출력하지 않는다)
@@ -180,7 +187,11 @@ NOKEY_CODE="$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "http://127.0
 vlog "HTTP $NOKEY_CODE"
 if [ "$SERVICE" = "systemd" ]; then
   vlog "\$ systemctl is-enabled $UNIT_NAME; systemctl is-active $UNIT_NAME"
-  vlog "$(systemctl is-enabled "$UNIT_NAME" 2>&1) $(systemctl is-active "$UNIT_NAME" 2>&1)"
+  SVC_ENABLED="$(systemctl is-enabled "$UNIT_NAME" 2>&1)"; SVC_ACTIVE="$(systemctl is-active "$UNIT_NAME" 2>&1)"
+  vlog "$SVC_ENABLED $SVC_ACTIVE"
+  # 재부팅 뒤에도 떠야 한다 — enabled · active 가 아니면 그대로 적어 FAIL 로 보이게
+  { [ "$SVC_ENABLED" = "enabled" ] && [ "$SVC_ACTIVE" = "active" ]; } || SERVICE="systemd_${SVC_ENABLED}_${SVC_ACTIVE}"
+  vlog "$(systemctl show "$UNIT_NAME" -p MainPID -p MemoryCurrent -p NRestarts 2>/dev/null | tr '\n' ' ')"
 fi
 
 # ---------------------------------------------------------------- 7) 공개 요약
@@ -199,18 +210,23 @@ try:
 except Exception:
     pass
 m = re.search(r"http_code=(\S+) elapsed_sec=(\S+) title=(.*)", cli_out)
-cli_res = {"rc": int(cli_rc or 1)}
+cli_res = {"rc": int(cli_rc) if cli_rc.lstrip("-").isdigit() else 1}
 if m:
     cli_res.update({"http_code": None if m.group(1) == "None" else int(m.group(1)),
                     "elapsed_sec": float(m.group(2)) if m.group(2) != "None" else None,
                     "title": json.loads(m.group(3)) if m.group(3).startswith('"') else None})
-ok = cli_res["rc"] == 0 and api_code == "200" and nokey == "401"
+e = re.search(r"engine=(\S+)", cli_out)
+if e:
+    cli_res["engine"] = e.group(1)
+# 정상 = CLI 성공 · 키 넣은 API 200 · 키 없이 401 · systemd 상시 구동(요구 사항). sudo 가 없어 cron 으로 띄웠으면 FAIL 로 보인다.
+ok = cli_res["rc"] == 0 and api_code == "200" and nokey == "401" and service == "systemd"
 state = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "fp": fp, "ok": ok,
          "arch": diag.get("arch"), "mem_total_mb": diag.get("mem_total_mb"), "swap_total_mb": diag.get("swap_total_mb"),
          "sudo": diag.get("sudo"), "cli": cli or None, "cli_check": cli_res, "service": service,
          "listen": f"{host}:{port}", "api_up": api_up == "true",
          "api_check": {"http": int(api_code) if api_code.isdigit() else None,
-                       **{k: api.get(k) for k in ("status", "http_code", "title", "elapsed_sec", "error") if k in api}},
+                       **{k: api.get(k) for k in ("status", "http_code", "title", "elapsed_sec", "engine", "error")
+                          if k in api}},
          "api_nokey_http": int(nokey) if nokey.isdigit() else None,
          "key_fp": key_fp, "key_new": key_new == "true"}
 try:

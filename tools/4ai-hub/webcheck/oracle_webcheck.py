@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""oracle-webcheck — 오라클 호기에서 헤드리스 Chromium(Playwright)이 실제로 페이지를 여는지 한 번 본다.
+"""oracle-webcheck — 오라클 호기에서 브라우저가 실제로 페이지를 여는지 한 번 본다(952MB 호기 — Lightpanda 기준).
 
-  oracle-webcheck [URL]              # 기본 https://example.com
-  oracle-webcheck URL --json         # 한 줄 JSON(API 서버가 이 형식을 쓴다)
-  oracle-webcheck URL --no-screenshot --timeout 20
+  oracle-webcheck [URL]                 # 기본 https://example.com — HTTP 200 + 제목 "Example Domain" 이면 exit 0
+  oracle-webcheck URL --json            # 한 줄 JSON(API 서버가 이 형식을 쓴다)
+  oracle-webcheck URL --expect-title 글  # 제목에 이 글이 있어야 성공
+  oracle-webcheck URL --engine chromium # Chromium 만 — 스크린샷(/tmp/oracle_webcheck.png)이 필요할 때
 
-출력: HTTP 상태 코드 · 응답 시간 · 페이지 제목. 스크린샷은 /tmp/oracle_webcheck.png(--screenshot 으로 바꾼다).
-끝 코드: 0 = 페이지를 열었고 HTTP 상태가 400 미만, 1 = 그 밖(오류 까닭을 stderr 에 남긴다).
-
-Chromium 은 --no-sandbox 로 띄운다(요청 사항 — 무료 호기의 일반 사용자 권한에서 샌드박스가 막히는 경우가 있어서).
-Playwright 는 허브의 브라우저 venv(~/.4ai-browser, browser_install.sh)에 있다 — 설치 스크립트가 놓는
+엔진(--engine auto, 기본): 허브 원격 브라우저와 같은 길(four_ai_hub.browse.render_page → browser_render.py).
+  Lightpanda(가볍다, 수십 MB)로 먼저 열고, 안 되거나 비었을 때만 헤드리스 Chromium(--no-sandbox 아님 — 허브 설정)으로
+  다시 연다. 메모리가 모자라면 Chromium 은 건너뛴다. 사설 · 루프백 · 메타데이터 주소는 늘 막는다. Lightpanda 는 화면을 그리지
+  않아 스크린샷이 없다.
+--engine chromium: Playwright Chromium 을 --no-sandbox 로 직접 띄운다(스크린샷 가능). --block-private 로 사설 주소를 막는다.
+출력: HTTP 상태 코드 · 응답 시간 · 페이지 제목 · 쓴 엔진. 끝 코드 0 = 열림(HTTP 400 미만, 기대 제목 일치), 1 = 그 밖
+  (까닭을 stderr 에). 기대 제목: --expect-title, 주지 않으면 https://example.com 일 때만 "Example Domain".
+Playwright · Lightpanda 는 허브의 브라우저 venv(~/.4ai-browser, browser_install.sh)에 있다 — 설치 스크립트가 놓는
 /usr/local/bin/oracle-webcheck 는 그 venv 의 파이썬으로 이 파일을 부른다.
---block-private: 공인 주소가 아닌 곳(사설 · 루프백 · 메타데이터)으로 가는 요청은 첫 주소든 넘겨받은 주소든 막는다.
-  밖에서 부르는 API 서버(webcheck_api.py)는 늘 이것을 켠다.
-시한: --timeout 초 안에 결과를 낸다. 그보다 2초 더 걸리면 브라우저 프로세스를 끊고 timeout 으로 끝낸다.
+시한: --timeout 초(기본 45) 안에 결과를 낸다. 그보다 2초 더 걸리면 브라우저 프로세스를 끊고 timeout 으로 끝낸다.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[1]
@@ -32,7 +35,9 @@ if str(HUB) not in sys.path:
 
 DEFAULT_URL = "https://example.com"
 DEFAULT_SHOT = "/tmp/oracle_webcheck.png"
-DEFAULT_TIMEOUT_S = 30
+DEFAULT_TIMEOUT_S = 45     # browser_render 시한(36초) + 시작 · 정리
+EXPECT_TITLES = {"example.com": "Example Domain", "www.example.com": "Example Domain"}
+ENGINES = ("auto", "chromium")
 MIN_MEM_MB = 180          # 남은 메모리(MemAvailable)가 이보다 적으면 Chromium 을 띄우지 않는다(952MB 호기)
 ARGS = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--mute-audio",
         "--no-first-run", "--disable-background-networking", "--renderer-process-limit=1"]
@@ -68,6 +73,22 @@ def check_url(url: str, block_private: bool) -> str | None:
     return None if ok else f"blocked:{why}"
 
 
+def default_expect(url: str) -> str | None:
+    """https://example.com(첫 페이지)만 기대 제목이 정해져 있다."""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if u.path in ("", "/") and not u.query:
+        return EXPECT_TITLES.get((u.hostname or "").lower())
+    return None
+
+
+def _render(url: str, timeout_s: float) -> dict:
+    from four_ai_hub.browse import render_page
+    return render_page(url, None, timeout=timeout_s)
+
+
 def _kill_children() -> None:
     try:
         from four_ai_hub import reaper
@@ -76,26 +97,61 @@ def _kill_children() -> None:
         pass
 
 
-def run(url: str, timeout_s: float = DEFAULT_TIMEOUT_S, shot: str | None = DEFAULT_SHOT,
-        block_private: bool = False, sync_playwright=None) -> dict:
-    """→ {status, http_code, title, elapsed_sec, final_url, screenshot?, error?}."""
+def run(url: str, timeout_s: float = DEFAULT_TIMEOUT_S, shot: str | None = None, block_private: bool = False,
+        engine: str = "auto", expect_title: str | None = None, sync_playwright=None, render=None) -> dict:
+    """→ {status, http_code, title, elapsed_sec, engine, final_url, screenshot?, error?}."""
     t0 = time.monotonic()
     url = normalize(url)
+    expect = default_expect(url) if expect_title is None else (expect_title or None)
     out: dict = {"status": "error", "url": url, "http_code": None, "title": None, "elapsed_sec": None}
-    why = check_url(url, block_private)
-    if why:
-        out["error"] = why
-        return out
+    if engine == "chromium":
+        why = check_url(url, block_private)
+        nav = run_chromium(out, url, t0, timeout_s, shot, block_private, sync_playwright) if not why else {}
+        if why:
+            out["error"] = why
+    else:
+        why = check_url(url, False)  # 사설 주소는 render_page 가 막는다(늘)
+        nav = {}
+        if why:
+            out["error"] = why
+        else:
+            run_light(out, url, t0, timeout_s, render or _render)
+    return judge(out, nav, t0, expect)
+
+
+def run_light(out: dict, url: str, t0: float, timeout_s: float, render) -> None:
+    """Lightpanda → (안 되면) Chromium — 허브 원격 브라우저와 같은 길."""
+    res = render(url, timeout_s) or {}
+    out["engine"] = res.get("via") or "lightpanda"
+    out["http_code"] = res.get("status")
+    out["title"] = (res.get("title") or "")[:300] or None
+    if res.get("final_url"):
+        out["final_url"] = res["final_url"]
+    ms = res.get("ms")
+    out["elapsed_sec"] = round(ms / 1000, 2) if isinstance(ms, (int, float)) else round(time.monotonic() - t0, 2)
+    for k in ("peak_mb", "partial"):
+        if res.get(k):
+            out[k] = res[k]
+    if res.get("fallback"):
+        out["fallback"] = str(res["fallback"])[:200]
+    if not res.get("ok"):
+        out["error"] = str(res.get("error") or "render_failed")[:200]
+
+
+def run_chromium(out: dict, url: str, t0: float, timeout_s: float, shot: str | None, block_private: bool,
+                 sync_playwright=None) -> dict:
+    """Playwright Chromium 을 --no-sandbox 로 직접 — 스크린샷이 필요할 때. 메인 문서 응답(nav)을 돌려준다."""
+    out["engine"] = "chromium"
     mem = mem_available_mb()
     if mem is not None and mem < MIN_MEM_MB:
         out["error"] = f"low_memory:{mem}MB"
-        return out
+        return {}
     if sync_playwright is None:
         try:
             from playwright.sync_api import sync_playwright  # noqa: PLC0415
         except ImportError:
             out["error"] = "playwright_missing (browser_install.sh 로 ~/.4ai-browser 를 먼저 깐다)"
-            return out
+            return {}
     deadline = t0 + float(timeout_s)
 
     def left_ms(cap: float) -> float:
@@ -156,6 +212,11 @@ def run(url: str, timeout_s: float = DEFAULT_TIMEOUT_S, shot: str | None = DEFAU
     except Exception as exc:  # noqa: BLE001 - 무엇이든 한 줄 까닭으로
         msg = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
         out["error"] = f"{type(exc).__name__}: {msg[:200]}"
+    return nav
+
+
+def judge(out: dict, nav: dict, t0: float, expect: str | None) -> dict:
+    """상태 코드 · 기대 제목으로 성패를 정한다."""
     if out.get("elapsed_sec") is None:
         out["elapsed_sec"] = round(time.monotonic() - t0, 2)
     if out.get("http_code") is None and nav.get("status"):
@@ -168,6 +229,10 @@ def run(url: str, timeout_s: float = DEFAULT_TIMEOUT_S, shot: str | None = DEFAU
             out["error"] = "no_response"
         elif code >= 400:
             out["error"] = f"http_{code}"
+    if expect:
+        out["expect_title"] = expect
+        if "error" not in out and expect not in (out.get("title") or ""):
+            out["error"] = f"title_mismatch: {json.dumps(out.get('title'), ensure_ascii=False)[:80]}"
     out["status"] = "error" if out.get("error") else "ok"
     out["total_sec"] = round(time.monotonic() - t0, 2)
     return out
@@ -179,18 +244,28 @@ def human(res: dict) -> str:
         lines.append(f"[oracle-webcheck] final_url={res['final_url']}")
     lines.append(f"[oracle-webcheck] http_code={res.get('http_code')} elapsed_sec={res.get('elapsed_sec')} "
                  f"title={json.dumps(res.get('title'), ensure_ascii=False)}")
+    eng = f"[oracle-webcheck] engine={res.get('engine')}"
+    if res.get("peak_mb"):
+        eng += f" peak_mb={res['peak_mb']}"
+    if res.get("fallback"):
+        eng += f" fallback={res['fallback']}"
+    if res.get("expect_title"):
+        eng += f" expect_title={json.dumps(res['expect_title'], ensure_ascii=False)}"
+    lines.append(eng)
     if res.get("screenshot"):
         lines.append(f"[oracle-webcheck] screenshot={res['screenshot']}")
-    lines.append(f"[oracle-webcheck] {'OK' if res.get('status') == 'ok' else 'FAIL'}"
-                 f" (browser_launch={res.get('launch_sec')}s total={res.get('total_sec')}s)")
+    lines.append(f"[oracle-webcheck] {'OK' if res.get('status') == 'ok' else 'FAIL'} (total={res.get('total_sec')}s)")
     return "\n".join(lines)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oracle-webcheck", description="헤드리스 Chromium 으로 페이지를 한 번 연다")
     ap.add_argument("url", nargs="?", default=DEFAULT_URL)
-    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="초(기본 30)")
-    ap.add_argument("--screenshot", default=DEFAULT_SHOT, help=f"스크린샷 경로(기본 {DEFAULT_SHOT})")
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="초(기본 45)")
+    ap.add_argument("--engine", choices=ENGINES, default="auto",
+                    help="auto = Lightpanda 먼저(기본) · chromium = Chromium 만(스크린샷)")
+    ap.add_argument("--expect-title", default=None, help="제목에 이 글이 있어야 성공(기본: example.com 이면 Example Domain)")
+    ap.add_argument("--screenshot", default=DEFAULT_SHOT, help=f"스크린샷 경로(--engine chromium, 기본 {DEFAULT_SHOT})")
     ap.add_argument("--no-screenshot", action="store_true")
     ap.add_argument("--json", action="store_true", help="한 줄 JSON 으로")
     ap.add_argument("--block-private", action="store_true", help="공인 주소가 아닌 곳으로 가는 요청을 막는다")
@@ -221,7 +296,8 @@ def main(argv=None) -> int:
     timer.daemon = True
     timer.start()
     try:
-        res = run(a.url, timeout_s, None if a.no_screenshot else a.screenshot, a.block_private)
+        shot = None if (a.no_screenshot or a.engine != "chromium") else a.screenshot
+        res = run(a.url, timeout_s, shot, a.block_private, a.engine, a.expect_title)
     finally:
         timer.cancel()
     emit(res)

@@ -16,7 +16,7 @@
 |---|---|---|
 | Claude(웹 · 데스크톱 · 앱) | 설정 → 커넥터 → 사용자 지정 커넥터: `https://pickle-fleet-hub.watersun79.workers.dev/mcp` | 아래 공통 문장 + "remember · browse 의 token 은 claude 슬롯 토큰" |
 | ChatGPT | 설정 → 앱 · 커넥터(개발자 모드) → MCP 서버 URL 같은 주소. 개발자 모드가 없으면 맞춤 지침에 공통 문장만(읽기는 /memory 주소로) | 공통 문장 |
-| Gemini 앱 | MCP 커넥터가 없다 — Gem 지침(또는 저장된 정보)에 공통 문장. 새 지시는 다음 대화에서 피클에게 | 공통 문장 |
+| Gemini 앱 | 맞춤 앱(OAuth, 2026-12-12 연결): gemini.google.com › 설정 › 연결된 앱 › 맞춤 앱 추가 → MCP URL 같은 주소, «추가 설정 자세히 보기» 에 클라이언트 ID `gemini` · 클라이언트 비밀번호 = GEMINI 슬롯 토큰(그 칸에만). 대화에서 `@앱 이름` 으로 부른다(임시 채팅에서는 안 됨) | 공통 문장 |
 | 피클 | 이미 연결(Pickle Fleet Hub MCP) | 아래 "피클 한도 아끼기" |
 
 공통 문장(복사):

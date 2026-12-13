@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""oracle-webcheck API — 헤드리스 Chromium 이 되는지 HTTP 로 묻는 가벼운 서버(FastAPI · uvicorn).
+"""oracle-webcheck API — 브라우저(Lightpanda 먼저 · 안 되면 헤드리스 Chromium)가 되는지 HTTP 로 묻는 가벼운 서버(FastAPI · uvicorn).
 
-  GET /health/browser?url=https://example.com      헤더 X-API-Key 필수
-  → 200 {"status": "ok", "http_code": 200, "title": "Example Domain", "elapsed_sec": 1.2, ...}
+  GET /health/browser                              헤더 X-API-Key 필수 — https://example.com, 제목 "Example Domain" 확인
+  GET /health/browser?url=…&expect_title=…         다른 주소(기대 제목은 선택)
+  → 200 {"status": "ok", "http_code": 200, "title": "Example Domain", "elapsed_sec": 1.2, "engine": "lightpanda", ...}
   → 502 {"status": "error", "error": "...", ...}    브라우저 · 사이트가 안 될 때
   → 400 막힌 주소(사설 · 루프백 · 메타데이터) · 401 키가 없거나 틀림 · 429 다른 확인이 도는 중
   GET /health                                       헤더 X-API-Key 필수 — 서버만 살아 있는지(브라우저 안 띄움)
@@ -13,7 +14,7 @@
 열리는 곳: ORACLE_WEBCHECK_HOST(기본 127.0.0.1) : ORACLE_WEBCHECK_PORT(기본 8790).
   허브 규칙대로 호기에 인바운드 포트를 열지 않는다 — 밖에서 직접 부르려면 HOST=0.0.0.0 과 함께
   OCI 보안 목록 · iptables 에서 그 포트를 열어야 한다(사람이 정한다).
-브라우저는 한 번에 하나만(952MB 호기). 확인 한 번은 oracle_webcheck.py 를 따로 띄워(--json --block-private)
+브라우저는 한 번에 하나만(952MB 호기). 확인 한 번은 oracle_webcheck.py 를 따로 띄워(--json, 엔진 auto)
   시한이 지나면 그 프로세스 나무를 통째로 끝낸다 — 서버에 Chromium 이 남지 않는다.
 """
 from __future__ import annotations
@@ -34,7 +35,8 @@ if str(HUB) not in sys.path:
 KEY_NAME = "ORACLE_WEBCHECK_API_KEY"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8790
-CHECK_TIMEOUT_S = 30
+CHECK_TIMEOUT_S = 45
+DEFAULT_URL = "https://example.com"
 BUSY_WAIT_S = 15.0       # 다른 확인이 끝나기를 이만큼 기다리고 안 되면 429(busy)
 RATE_PER_MIN = 20
 MAX_URL = 2000
@@ -67,9 +69,13 @@ def key_ok(given: str | None, expected: str) -> bool:
     return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
 
 
-def check_cmd(url: str, timeout_s: float = CHECK_TIMEOUT_S) -> list[str]:
-    return [sys.executable, "-I", str(HERE / "oracle_webcheck.py"), url, "--json", "--no-screenshot",
-            "--block-private", "--timeout", str(int(timeout_s))]
+def check_cmd(url: str, timeout_s: float = CHECK_TIMEOUT_S, expect_title: str | None = None) -> list[str]:
+    """엔진 auto(Lightpanda 먼저) — 사설 주소는 늘 막힌다. 스크린샷 없음."""
+    cmd = [sys.executable, "-I", str(HERE / "oracle_webcheck.py"), url, "--json", "--no-screenshot",
+           "--block-private", "--engine", "auto", "--timeout", str(int(timeout_s))]
+    if expect_title:
+        cmd += ["--expect-title", expect_title]
+    return cmd
 
 
 def parse_result(stdout: str, returncode: int | None, elapsed: float) -> dict:
@@ -94,8 +100,8 @@ def http_status(res: dict) -> int:
 
 
 def public_view(res: dict) -> dict:
-    keep = ("status", "http_code", "title", "elapsed_sec", "url", "final_url", "error", "partial", "launch_sec",
-            "total_sec")
+    keep = ("status", "http_code", "title", "elapsed_sec", "engine", "url", "final_url", "error", "partial",
+            "peak_mb", "fallback", "expect_title", "total_sec")
     return {k: res[k] for k in keep if k in res}
 
 
@@ -114,10 +120,10 @@ class Limiter:
         return True
 
 
-async def run_check(url: str, timeout_s: float = CHECK_TIMEOUT_S) -> dict:
+async def run_check(url: str, expect_title: str | None = None, timeout_s: float = CHECK_TIMEOUT_S) -> dict:
     t0 = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
-        *check_cmd(url, timeout_s), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        *check_cmd(url, timeout_s, expect_title), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, cwd=str(HERE), start_new_session=True)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s + 8)
@@ -167,7 +173,8 @@ def create_app(environ=None, checker=run_check):
         return {"status": "ok", "busy": lock.locked()}
 
     @app.get("/health/browser")
-    async def health_browser(url: str = Query(default="https://example.com", max_length=MAX_URL),
+    async def health_browser(url: str = Query(default=DEFAULT_URL, max_length=MAX_URL),
+                             expect_title: str | None = Query(default=None, max_length=200),
                              x_api_key: str | None = Header(default=None)):
         bad = deny(x_api_key)
         if bad is not None:
@@ -179,7 +186,7 @@ def create_app(environ=None, checker=run_check):
         except asyncio.TimeoutError:
             return JSONResponse({"status": "error", "error": "busy"}, status_code=429)
         try:
-            res = await checker(url)
+            res = await checker(url, expect_title)
         finally:
             lock.release()
         return JSONResponse(public_view(res), status_code=http_status(res))
