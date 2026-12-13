@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -38,8 +39,15 @@ ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--m
         "--renderer-process-limit=1", "--disable-background-networking", "--no-first-run",
         "--js-flags=--max-old-space-size=192"]
 BLOCK_TYPES = {"image", "media", "font"}
+# 글을 주지 않고 JS · 망만 쓰는 광고 · 추적 주소(뒤 일치) — 막으면 무료 호기 CPU 를 덜 쓴다
+AD_HOSTS = ("doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
+            "googletagmanager.com", "googletagservices.com", "adservice.google.com", "amazon-adsystem.com",
+            "facebook.net", "scorecardresearch.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com",
+            "hotjar.com", "clarity.ms", "adnxs.com", "pubmatic.com", "rubiconproject.com", "moatads.com")
 ENGINES = ("lightpanda", "chromium")
-DEADLINE_S = 40           # browse.RENDER_TIMEOUT_S(45) 안에 결과를 낸다
+DEADLINE_S = 36           # 이 안에 결과를 낸다 — 남은 시간(browse.JOB_BUDGET_S 46 − 시한)으로 가벼운 받기를 대신할 수 있게
+CUT_S = 1.5               # 시한 + 이만큼 지나도 안 끝나면 브라우저 프로세스를 끊는다 → 막힌 Playwright 호출이 풀린다
+HARD_S = 3.5              # 시한 + 이만큼이면 지금까지 나은 결과를 내고 바로 끝낸다(browse.RENDER_TIMEOUT_S 45 보다 먼저)
 NAV_TIMEOUT_MS = 15000    # 응답이 와서 그리기 시작(commit)할 때까지
 DCL_TIMEOUT_MS = 15000    # DOM 다 읽기(domcontentloaded) — 넘으면 읽힌 데까지만(partial)
 IDLE_TIMEOUT_MS = 3000
@@ -81,6 +89,27 @@ def better(a: dict | None, b: dict) -> dict:
     if bool(a.get("ok")) != bool(b.get("ok")):
         return a if a.get("ok") else b
     return a if len(a.get("text") or "") > len(b.get("text") or "") else b
+
+
+def ad_host(host: str) -> bool:
+    h = (host or "").split(":", 1)[0].lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in AD_HOSTS)
+
+
+def browser_pids(procs: dict, me: int) -> list[int]:
+    """me 의 자손 가운데 브라우저(Chromium · Lightpanda · 그것을 감싼 timeout)만 — Playwright 드라이버(node)는 빼고.
+
+    드라이버를 살려 둬야 막혀 있던 호출이 '브라우저 닫힘' 오류로 풀리고 이 프로세스가 결과를 낼 수 있다."""
+    from four_ai_hub import reaper as RP
+    out = []
+    for pid in RP.descendants(procs, me):
+        cmd = (procs.get(pid) or {}).get("cmd") or ""
+        low = cmd.lower()
+        if "run-driver" in low or "playwright/driver" in low:
+            continue
+        if any(w in low for w in ("headless_shell", "chrome-linux", "chromium", "chrome_crashpad", "lightpanda")):
+            out.append(pid)
+    return out
 
 
 def lightpanda_cmd(exe: str, port: int, secs: float, environ=None, which=shutil.which) -> list[str]:
@@ -141,6 +170,7 @@ def _browse(page, job: dict, deadline: float, state: dict, PWError) -> dict:
         except PWError:
             pass
     done = []
+    nav = _track_nav(page) if job.get("actions") else None
     for act in job.get("actions") or []:
         try:
             if "click" in act:
@@ -161,23 +191,102 @@ def _browse(page, job: dict, deadline: float, state: dict, PWError) -> dict:
             state["acted"] = True
         except PWError as exc:
             done.append(f"{next(iter(act))}:fail:{str(exc).splitlines()[0][:80]}")
-    if job.get("actions"):
-        try:
-            page.wait_for_load_state("networkidle", timeout=min(IDLE_TIMEOUT_MS, _left_ms(deadline, 0.2)))
-        except PWError:
-            pass
-    text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
-    links = page.evaluate(
-        "(n) => { const seen = new Set(); const out = [];"
-        " for (const a of document.querySelectorAll('a[href]')) {"
-        "  const h = a.href; const t = (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 100);"
-        "  if (!t || !/^https?:/.test(h) || seen.has(h)) continue; seen.add(h); out.push([t, h]);"
-        "  if (out.length >= n) break; } return out; }", max_links)
-    out = {"ok": True, "status": resp.status if resp else None, "final_url": page.url,
-           "title": (page.title() or "")[:200], "text": text[:max_text], "links": links, "actions_done": done}
+    if nav is not None:
+        _settle(page, nav, deadline, PWError)
+    snap = _snapshot(page, max_links, deadline, PWError)
+    if nav is not None and page.url != snap["href"]:
+        # 읽는 사이에 페이지가 넘어갔다(엔터 · 누르기의 응답이 늦게 옴) — 새 문서로 한 번 더
+        _settle(page, nav, deadline, PWError, force=True)
+        snap = _snapshot(page, max_links, deadline, PWError)
+    out = {"ok": True, "status": resp.status if resp else None, "final_url": snap["href"] or page.url,
+           "title": (snap["title"] or "")[:200], "text": snap["text"][:max_text], "links": snap["links"],
+           "actions_done": done}
+    if nav is not None and nav.get("commit"):
+        out["navigated"] = nav["commit"]
     if partial:
         out["partial"] = True
     return out
+
+
+_SNAP_JS = ("(n) => { const seen = new Set(); const out = [];"
+            " for (const a of document.querySelectorAll('a[href]')) {"
+            "  const h = a.href; const t = (a.innerText || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 100);"
+            "  if (!t || !/^https?:/.test(h) || seen.has(h)) continue; seen.add(h); out.push([t, h]);"
+            "  if (out.length >= n) break; }"
+            " return [location.href, document.title || '', document.body ? document.body.innerText : '', out]; }")
+
+
+def _track_nav(page) -> dict:
+    """동작 중 메인 문서가 넘어가는지 — 요청이 떠났나(pending) · 새 문서가 섰나(commit 수).
+
+    2026-12-13 실측: 위키 검색창에 입력 → 엔터 → 1.5초 기다림이면 Lightpanda 는 제목만 새 페이지이고 글은 옛 페이지,
+    Chromium 은 읽는 도중 'Execution context was destroyed' 로 통째 실패했다. networkidle 은 옛 문서 기준이라 바로 풀린다.
+    """
+    nav = {"pending": False, "commit": 0}
+
+    def on_request(req):
+        try:
+            if req.is_navigation_request() and req.frame == page.main_frame:
+                nav["pending"] = True
+        except Exception:  # noqa: BLE001 — 엔진마다 다르다(Lightpanda CDP)
+            pass
+
+    def on_failed(req):
+        try:
+            if req.is_navigation_request() and req.frame == page.main_frame:
+                nav["pending"] = False
+        except Exception:  # noqa: BLE001
+            pass
+
+    def on_nav(frame):
+        if frame == page.main_frame:
+            nav["pending"] = False
+            nav["commit"] += 1
+
+    try:
+        page.on("request", on_request)
+        page.on("requestfailed", on_failed)
+        page.on("framenavigated", on_nav)
+    except Exception:  # noqa: BLE001
+        pass
+    return nav
+
+
+def _settle(page, nav: dict, deadline: float, PWError, force: bool = False) -> None:
+    """동작이 페이지를 넘겼으면 새 문서가 설 때까지(요청이 떠났으면) → DOM 다 읽힐 때까지 → 잠깐 조용할 때까지."""
+    if nav.get("pending"):
+        try:
+            page.wait_for_event("framenavigated", predicate=lambda f: f == page.main_frame,
+                                timeout=min(NAV_TIMEOUT_MS, _left_ms(deadline, 0.4)))
+        except PWError:
+            pass
+    if nav.get("commit") or force:
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=min(DCL_TIMEOUT_MS, _left_ms(deadline, 0.5)))
+        except PWError:
+            pass
+    try:
+        page.wait_for_load_state("networkidle", timeout=min(IDLE_TIMEOUT_MS, _left_ms(deadline, 0.2)))
+    except PWError:
+        pass
+
+
+def _snapshot(page, max_links: int, deadline: float, PWError, tries: int = 3) -> dict:
+    """주소 · 제목 · 글 · 링크를 한 번에(같은 문서에서). 읽는 도중 문서가 바뀌면(context destroyed) 새 문서를 기다려 다시."""
+    last = None
+    for _ in range(tries):
+        try:
+            href, title, text, links = page.evaluate(_SNAP_JS, max_links)
+            return {"href": href or "", "title": title or "", "text": text or "", "links": links or []}
+        except PWError as exc:
+            last = exc
+            if time.time() >= deadline:
+                break
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=min(DCL_TIMEOUT_MS, _left_ms(deadline, 0.5)))
+            except PWError:
+                pass
+    raise last if last else PWError("snapshot")
 
 
 def _context(browser):
@@ -282,7 +391,7 @@ def main() -> int:
             return route.continue_()
         host = u.split("/", 3)[2] if "://" in u else ""
         if host not in host_ok:
-            host_ok[host] = url_ok(u)[0]
+            host_ok[host] = url_ok(u)[0] and not ad_host(host)
         return route.continue_() if host_ok[host] else route.abort()
 
     engines = [e for e in (job.get("engines") or ["chromium"]) if e in ENGINES]
@@ -290,26 +399,66 @@ def main() -> int:
         engines = [e for e in engines if e != "lightpanda"]
     t0 = time.time()
     deadline = t0 + DEADLINE_S
-    best, tried = None, []
+    box: dict = {"best": None, "tried": [], "cut": False, "printed": False}
+    lock = threading.Lock()
+
+    def emit(final: dict) -> None:
+        with lock:
+            if box["printed"]:
+                return
+            box["printed"] = True
+            if box["tried"] and len(engines) > 1:
+                final["fallback"] = "; ".join(box["tried"])[:300]  # 어느 엔진이 왜 넘겼나 — 실측용
+            if box["cut"]:
+                final["cut"] = True
+            final["render_ms"] = int((time.time() - t0) * 1000)
+            print(json.dumps(final, ensure_ascii=False), flush=True)
+
+    def cut() -> None:
+        # 2026-12-13 실측: 유튜브 검색 결과가 무료 호기에서 시한(45초)을 넘겨 render_timeout — 결과 없이 끝났다.
+        # 브라우저만 끊으면 막혀 있던 호출이 오류로 풀리고, 지금까지 나은 결과(또는 까닭)를 시한 안에 낸다.
+        box["cut"] = True
+        try:
+            from four_ai_hub import reaper as RP
+            for pid in browser_pids(RP.snapshot(), os.getpid()):
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    def hard() -> None:
+        emit(dict(box["best"] or {"ok": False, "error": "render_deadline"}))
+        os._exit(0)
+
+    timers = [threading.Timer(DEADLINE_S + CUT_S, cut), threading.Timer(DEADLINE_S + HARD_S, hard)]
+    for tm in timers:
+        tm.daemon = True
+        tm.start()
     with sync_playwright() as p:
         for i, eng in enumerate(engines or ["chromium"]):
-            if i and deadline - time.time() < FALLBACK_MIN_LEFT_S:
-                tried.append(f"{eng}:no_time")
+            if i and (box["cut"] or deadline - time.time() < FALLBACK_MIN_LEFT_S):
+                box["tried"].append(f"{eng}:no_time")
                 break
             state = {"acted": False}
             run = _lightpanda if eng == "lightpanda" else _chromium
-            out = run(p, job, guard, deadline, state, PWError)
-            best = better(best, out)
+            try:
+                out = run(p, job, guard, deadline, state, PWError)
+            except Exception as exc:  # noqa: BLE001 — 끊긴 브라우저를 닫다 난 오류도 결과로
+                out = {"ok": False, "error": f"{eng}:{type(exc).__name__}:{str(exc).splitlines()[0][:100] if str(exc) else ''}",
+                       "via": eng}
+            if box["cut"] and not out.get("ok"):
+                out["error"] = f"render_deadline:{out.get('error')}"[:200]
+            box["best"] = better(box["best"], out)
             why = fallback_reason(out, state["acted"])
             if why is None:
-                best = out
+                box["best"] = out
                 break
-            tried.append(f"{eng}:{why}" + (f":{str(out.get('error'))[:60]}" if out.get("error") else ""))
-    out = best or {"ok": False, "error": "no_engine"}
-    if tried and len(engines) > 1:
-        out["fallback"] = "; ".join(tried)[:300]  # 어느 엔진이 왜 넘겼나 — 실측용
-    out["render_ms"] = int((time.time() - t0) * 1000)
-    print(json.dumps(out, ensure_ascii=False))
+            box["tried"].append(f"{eng}:{why}" + (f":{str(out.get('error'))[:60]}" if out.get("error") else ""))
+    for tm in timers:
+        tm.cancel()
+    emit(dict(box["best"] or {"ok": False, "error": "no_engine"}))
     return 0
 
 

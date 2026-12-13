@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -345,6 +346,121 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class FakeErr(Exception):
+    pass
+
+
+class FakeFrame:
+    pass
+
+
+class FakePage:
+    """Playwright 없이 _browse · _snapshot · _settle 을 본다 — 엔터가 페이지를 늦게 넘기는 경우를 흉내 낸다."""
+
+    def __init__(self, snaps, nav_after_press=False, url="https://a.example/"):
+        self.main_frame = FakeFrame()
+        self.url = url
+        self.handlers = {}
+        self.snaps = list(snaps)          # evaluate 가 차례로 돌려줄 것(예외면 던진다)
+        self.calls = []
+        self.nav_after_press = nav_after_press
+        self.keyboard = self
+
+    # 이벤트
+    def on(self, ev, fn):
+        self.handlers.setdefault(ev, []).append(fn)
+
+    def fire(self, ev, arg):
+        for fn in self.handlers.get(ev, []):
+            fn(arg)
+
+    # Playwright 흉내
+    def set_default_timeout(self, ms):
+        pass
+
+    def goto(self, url, wait_until=None, timeout=None):
+        self.calls.append(("goto", url))
+        return type("R", (), {"status": 200})()
+
+    def wait_for_load_state(self, state, timeout=None):
+        self.calls.append(("load", state))
+
+    def wait_for_event(self, ev, predicate=None, timeout=None):
+        self.calls.append(("event", ev))
+        self.url = "https://a.example/result"
+        self.fire("framenavigated", self.main_frame)
+
+    def fill(self, sel, text):
+        self.calls.append(("fill", sel))
+
+    def press(self, key):
+        self.calls.append(("press", key))
+        if self.nav_after_press:
+            req = type("Q", (), {"is_navigation_request": lambda s: True})()
+            req.frame = self.main_frame
+            self.fire("request", req)    # 요청만 떠났다 — 새 문서는 아직
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, js, arg=None):
+        x = self.snaps.pop(0)
+        if isinstance(x, Exception):
+            raise x
+        return x
+
+
+class TestRenderNavigation(unittest.TestCase):
+    """2026-12-13: 입력 → 엔터 → 1.5초면 Lightpanda 는 옛 페이지 글, Chromium 은 'context destroyed' 로 통째 실패."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib
+        cls.R = importlib.import_module("browser_render")
+
+    def job(self):
+        return {"url": "https://a.example/", "actions": [{"fill": ["input", "x"]}, {"press": "Enter"}, {"wait": 300}]}
+
+    def test_waits_for_new_document_when_enter_navigates(self):
+        page = FakePage([["https://a.example/result", "Result", "RESULT TEXT", []]], nav_after_press=True)
+        out = self.R._browse(page, self.job(), time.time() + 30, {"acted": False}, FakeErr)
+        self.assertEqual(out["text"], "RESULT TEXT")
+        self.assertEqual(out["final_url"], "https://a.example/result")
+        self.assertEqual(out["navigated"], 1)
+        self.assertIn(("event", "framenavigated"), page.calls)
+        self.assertIn(("load", "domcontentloaded"), page.calls[page.calls.index(("event", "framenavigated")):])
+
+    def test_rereads_when_page_moved_while_reading(self):
+        # 요청 이벤트를 안 주는 엔진: 읽은 글은 옛 문서(주소 /) 인데 그 사이 page.url 이 바뀌었다 → 한 번 더 읽는다
+        page = FakePage([["https://a.example/", "Main", "MAIN TEXT", []],
+                         ["https://a.example/result", "Result", "RESULT TEXT", []]])
+        orig = page.evaluate
+
+        def evaluate(js, arg=None):
+            r = orig(js, arg)
+            page.url = "https://a.example/result"
+            return r
+        page.evaluate = evaluate
+        out = self.R._browse(page, self.job(), time.time() + 30, {"acted": False}, FakeErr)
+        self.assertEqual(out["text"], "RESULT TEXT")
+        self.assertEqual(out["title"], "Result")
+
+    def test_snapshot_retries_after_context_destroyed(self):
+        page = FakePage([FakeErr("Execution context was destroyed"), ["https://a.example/r", "R", "OK", [["t", "h"]]]])
+        snap = self.R._snapshot(page, 10, time.time() + 30, FakeErr)
+        self.assertEqual((snap["href"], snap["text"], snap["links"]), ("https://a.example/r", "OK", [["t", "h"]]))
+        page = FakePage([FakeErr("x"), FakeErr("y"), FakeErr("z")])
+        with self.assertRaises(FakeErr):
+            self.R._snapshot(page, 10, time.time() + 30, FakeErr)
+
+    def test_no_actions_no_extra_waits(self):
+        page = FakePage([["https://a.example/", "A", "TEXT", []]])
+        out = self.R._browse(page, {"url": "https://a.example/"}, time.time() + 30, {"acted": False}, FakeErr)
+        self.assertEqual(out["text"], "TEXT")
+        self.assertNotIn("navigated", out)
+        self.assertNotIn(("event", "framenavigated"), page.calls)
+
+
 class TestRenderEnginePick(unittest.TestCase):
     """browser_render.py 의 엔진 고르기 규칙 — Playwright 없이 import 된다."""
 
@@ -370,6 +486,28 @@ class TestRenderEnginePick(unittest.TestCase):
         self.assertIs(b(ok_short, bad), ok_short)
         self.assertIs(b(ok_long, ok_short), ok_long)
         self.assertIs(b(ok_short, ok_long), ok_long)
+
+    def test_ad_hosts_blocked(self):
+        for h in ("doubleclick.net", "securepubads.g.doubleclick.net", "www.googletagmanager.com:443", "connect.facebook.net"):
+            self.assertTrue(self.R.ad_host(h), h)
+        for h in ("www.youtube.com", "news.naver.com", "example.com", "notdoubleclick.net", ""):
+            self.assertFalse(self.R.ad_host(h), h)
+
+    def test_watchdog_cuts_browsers_not_the_driver(self):
+        procs = {10: {"pid": 10, "ppid": 1, "cmd": "python -I browser_render.py"},
+                 11: {"pid": 11, "ppid": 10, "cmd": "/v/playwright/driver/node /v/playwright/driver/package/cli.js run-driver"},
+                 12: {"pid": 12, "ppid": 11, "cmd": "/c/ms-playwright/chromium_headless_shell-1148/chrome-linux/headless_shell --headless"},
+                 13: {"pid": 13, "ppid": 12, "cmd": "/c/ms-playwright/chromium_headless_shell-1148/chrome-linux/headless_shell --type=renderer"},
+                 14: {"pid": 14, "ppid": 10, "cmd": "timeout -k 2 30 /h/.4ai-browser/bin/lightpanda serve"},
+                 15: {"pid": 15, "ppid": 14, "cmd": "/h/.4ai-browser/bin/lightpanda serve --port 9"},
+                 20: {"pid": 20, "ppid": 1, "cmd": "/c/ms-playwright/chromium/chrome-linux/chrome"}}  # 남의 것
+        self.assertEqual(sorted(self.R.browser_pids(procs, 10)), [12, 13, 14, 15])
+
+    def test_deadline_leaves_room_for_light_fetch(self):
+        # 시한 안에 결과를 내고(바깥 subprocess 시한보다 먼저), 남은 시간으로 가벼운 받기를 대신할 수 있어야 한다
+        self.assertLess(self.R.DEADLINE_S + self.R.HARD_S, B.RENDER_TIMEOUT_S)
+        self.assertGreaterEqual(B.JOB_BUDGET_S - (self.R.DEADLINE_S + self.R.HARD_S), B.FALLBACK_MIN_S)
+        self.assertLess(self.R.CUT_S, self.R.HARD_S)
 
     def test_lightpanda_cmd(self):
         cmd = self.R.lightpanda_cmd("/x/lightpanda", 9333, 30, environ={}, which=lambda n: "/usr/bin/timeout")
