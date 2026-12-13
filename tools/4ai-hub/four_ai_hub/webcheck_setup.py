@@ -120,18 +120,24 @@ def public(here) -> dict | None:
     out = {k: st[k] for k in keep if k in st}
     cc, ac = st.get("cli_check") or {}, st.get("api_check") or {}
     if cc:
-        out["cli_check"] = {k: cc.get(k) for k in ("rc", "http_code", "elapsed_sec", "title")}
+        out["cli_check"] = {k: cc.get(k) for k in ("rc", "http_code", "elapsed_sec", "title", "engine")}
     if ac:
-        out["api_check"] = {k: ac.get(k) for k in ("http", "status", "http_code", "elapsed_sec", "title", "error")
-                            if k in ac}
+        out["api_check"] = {k: ac.get(k) for k in ("http", "status", "http_code", "elapsed_sec", "title", "engine",
+                                                   "error") if k in ac}
     return out
 
 
 def note(st: dict) -> str:
-    """호기 보고 note 한 줄(160자 안) — 상태가 바뀔 때만 달라지게 시간 값은 넣지 않는다."""
+    """호기 보고 note 한 줄 — `webcheck ok (cli 200 · api 200 · nokey 401 · systemd)`.
+
+    시간 값은 넣지 않는다(상태가 바뀔 때만 달라지게 — Worker 는 note 가 바뀌면 KV 에 바로 쓴다).
+    cli: CLI 가 성공(rc 0)이면 HTTP 코드, 아니면 fail. api: 키를 넣은 API 호출의 HTTP 코드(브라우저 확인까지 된 것만 200).
+    """
     if not st:
         return ""
     cc, ac = st.get("cli_check") or {}, st.get("api_check") or {}
-    return (f"webcheck {'ok' if st.get('ok') else 'FAIL'} · cli {cc.get('http_code')} rc{cc.get('rc')}"
-            f" · api {ac.get('http')}/{ac.get('http_code')} nokey {st.get('api_nokey_http')}"
-            f" · {st.get('service')} · {st.get('arch')} {st.get('mem_total_mb')}MB swap {st.get('swap_total_mb')}MB")[:160]
+    cli = cc.get("http_code") if cc.get("rc") == 0 and cc.get("http_code") else "fail"
+    api = ac.get("http") or "down"
+    nokey = st.get("api_nokey_http") or "down"
+    return (f"webcheck {'ok' if st.get('ok') else 'FAIL'} "
+            f"(cli {cli} · api {api} · nokey {nokey} · {st.get('service') or 'none'})")[:160]
