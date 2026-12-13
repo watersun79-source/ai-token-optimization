@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -199,6 +200,142 @@ class TestShippedBySelfupdate(unittest.TestCase):
         for f in ("gemini_worker.py", "pickle_turn.py", "tests/test_pickle_turn.py", "tests/test_gemini_worker.py"):
             self.assertIn(f, SU.DEPLOY_FILES)
             self.assertTrue((HUB / f).exists(), f)
+
+
+class TestWebTools(unittest.TestCase):
+    """무료 API 웹 도구 — url_context 상시 · google_search 는 429 면 쉼 · 도구 때문에 턴을 잃지 않는다.
+
+    2026-12-13 실측: 무료 등급 프로젝트에서 google_search 는 모든 모델이 즉시 429, url_context 는 200.
+    """
+
+    def setUp(self):
+        self._web = {k: v for k, v in GW._WEB.items()}
+        GW._WEB.clear()
+        GW._WEB.update({"search": {}, "url": {}, "last": {}})
+
+    def tearDown(self):
+        GW._WEB.clear()
+        GW._WEB.update(self._web)
+
+    def test_plan_has_url_and_search_until_search_cools(self):
+        tools, names, state = GW.web_tools_plan(now=1000.0)
+        self.assertEqual(names, ["google_search", "url_context"])
+        self.assertEqual(state, "on")
+        self.assertIn({"url_context": {}}, tools)
+        GW._set_cooldown("search", "http_429", 600, now=1000.0)
+        tools, names, state = GW.web_tools_plan(now=1100.0)
+        self.assertEqual(names, ["url_context"])          # 검색만 쉰다
+        self.assertEqual(state, "cooldown")
+        tools, names, state = GW.web_tools_plan(now=1700.0)  # 쉼이 지나면 스스로 다시 붙는다
+        self.assertEqual(names, ["google_search", "url_context"])
+        self.assertEqual(state, "on")
+
+    def test_plan_off_switch(self):
+        old = GW.WEB_TOOLS_ON
+        GW.WEB_TOOLS_ON = False
+        try:
+            self.assertEqual(GW.web_tools_plan(now=1000.0), ([], [], "off"))
+        finally:
+            GW.WEB_TOOLS_ON = old
+
+    def test_tool_429_retries_without_search_and_keeps_url(self):
+        """2026-12-13 실측 그대로 — 검색만 429, URL 읽기는 200."""
+        bodies = []
+        notes = []
+
+        def fake_post(url, body):
+            bodies.append(json.loads(json.dumps(body)))
+            tools = [json.dumps(t) for t in (body.get("tools") or [])]
+            if any("google_search" in t for t in tools):
+                return 429, None, "http_429:resource_exhausted"
+            data = {"candidates": [{"content": {"parts": [{"text": "{\"claims\":[]}"}]}}],
+                    "usageMetadata": {"totalTokenCount": 7}}
+            if tools:
+                data["candidates"][0]["urlContextMetadata"] = {"urlMetadata": [
+                    {"retrievedUrl": "https://en.wikipedia.org/wiki/Seoul",
+                     "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"}]}
+            return 200, data, ""
+
+        class Ledger:
+            def note(self, resource, status, err):
+                notes.append((resource, status))
+
+        old = GW.post
+        GW.post = fake_post
+        try:
+            tools, names, _ = GW.web_tools_plan(now=time.time())
+            model, text, usage, attempts = GW.call_gemini("k", "p", ["gemini-3.5-flash-lite"],
+                                                          Ledger(), tools, names)
+        finally:
+            GW.post = old
+        self.assertEqual(model, "gemini-3.5-flash-lite")
+        self.assertIn("claims", text)
+        self.assertEqual(len(bodies), 2)
+        self.assertIn("tools", bodies[0])
+        self.assertEqual(bodies[1]["tools"], [{"url_context": {}}])   # 검색만 떼고 URL 읽기는 살린다
+        self.assertEqual([s for _r, s in notes], [200])                # 429 를 모델 장부에 적지 않는다
+        self.assertEqual(GW._WEB["search"]["state"], "cooldown")
+        self.assertEqual(GW._WEB["url"]["state"], "ok")
+        self.assertEqual(attempts[-1]["tools"], ["url_context"])
+        self.assertEqual(attempts[-1]["dropped"], ["google_search"])
+
+    def test_ladder_drops_url_too_when_every_tool_fails(self):
+        bodies = []
+
+        def fake_post(url, body):
+            bodies.append(json.loads(json.dumps(body)))
+            if body.get("tools"):
+                return 429, None, "http_429:resource_exhausted"
+            return 200, {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}, ""
+
+        old = GW.post
+        GW.post = fake_post
+        try:
+            tools, names, _ = GW.web_tools_plan(now=time.time())
+            model, _text, _usage, _attempts = GW.call_gemini("k", "p", ["gemini-3.5-flash-lite"],
+                                                             None, tools, names)
+        finally:
+            GW.post = old
+        self.assertEqual(model, "gemini-3.5-flash-lite")
+        self.assertEqual([bool(b.get("tools")) for b in bodies], [True, True, False])  # 전체 → URL만 → 없이
+        self.assertEqual(GW._WEB["search"]["state"], "cooldown")
+        self.assertEqual(GW._WEB["url"]["state"], "cooldown")
+
+    def test_success_records_grounding_and_url_status(self):
+        data = {"candidates": [{"content": {"parts": [{"text": "ok"}]},
+                               "urlContextMetadata": {"urlMetadata": [
+                                   {"retrievedUrl": "https://en.wikipedia.org/wiki/Seoul",
+                                    "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"},
+                                   {"retrievedUrl": "https://example.com",
+                                    "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_ERROR"}]},
+                               "groundingMetadata": {"webSearchQueries": ["q1", "q2"],
+                                                    "groundingChunks": [{"web": {"uri": "u"}}]}}],
+                "usageMetadata": {"totalTokenCount": 9}}
+        web = GW.web_usage_of(data)
+        self.assertEqual((web["search_queries"], web["search_sources"], web["url_ok"]), (2, 1, 1))
+        GW.note_web_result(["google_search", "url_context"], web)
+        self.assertEqual(GW._WEB["url"]["ok"], 1)
+        self.assertEqual(GW._WEB["search"]["sources"], 1)
+        self.assertEqual(GW._WEB["last"]["url_ok"], 1)
+        self.assertNotIn("body", GW._WEB["last"])          # 본문은 남기지 않는다
+
+    def test_prompt_mentions_tools_only_when_attached(self):
+        args = ("q", "sha", [{"src": "HOT.md", "text": "x"}],
+                {"from": "claude", "question": "q", "confirmed": []})
+        self.assertNotIn("웹 도구", GW.build_prompt(*args))
+        self.assertIn("url_context", GW.build_prompt(*args, ["url_context"]))
+        self.assertIn("kind='url'", GW.build_prompt(*args, ["google_search"]))
+
+    def test_load_web_state_keeps_cooldown_after_restart(self):
+        state = {"web_tools": {"search": {"state": "cooldown", "why": "http_429",
+                                          "until_ts": time.time() + 3600}}}
+        state_path = Path(tempfile.mkdtemp(prefix="gw-state-")) / "state.json"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        GW.load_web_state(state_path)
+        self.assertTrue(GW._cooling("search"))
+        _tools, names, state_name = GW.web_tools_plan(now=time.time())
+        self.assertEqual(names, ["url_context"])
+        self.assertEqual(state_name, "cooldown")
 
 
 if __name__ == "__main__":

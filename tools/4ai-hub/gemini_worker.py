@@ -28,7 +28,21 @@
   FOURAI_ROOT(기본 ~/4ai-hub) · GEMINI_WORKER_POLL(기본 10) ·
   FOURAI_GEMINI_MODELS(기본 gemini-3.5-flash-lite,gemini-3.5-flash) · GEMINI_API_KEY(선택) ·
   PICKLE_TURN_ON(기본 1: gemini 제출 직후 pickle 턴 즉시 완주) · PICKLE_TURN_INBOX(기본 1) ·
-  GEMINI_WORKER_RELOAD(기본 1: 코드가 바뀌면 자기 자신을 다시 띄움)
+  GEMINI_WORKER_RELOAD(기본 1: 코드가 바뀌면 자기 자신을 다시 띄움) ·
+  GEMINI_WEB_TOOLS(기본 1: 무료 API 웹 도구 부착) · GEMINI_SEARCH_COOLDOWN_S(기본 21600 = 6h)
+
+웹 도구(2026-12-13 사용자 지시로 연동)
+  Gemini 무료 API 의 `url_context`(URL 본문 읽기)와 `google_search`(검색 그라운딩)를 같은 호출에 붙인다.
+  · `url_context` — 2026-12-13 실측: 무료 키 `gemini-3.5-flash-lite` 로 200 · `URL_RETRIEVAL_STATUS_SUCCESS`
+    (en.wikipedia.org/wiki/Seoul 본문 인용 확인). 사이트가 막는 곳은 `URL_RETRIEVAL_STATUS_ERROR` 로 온다.
+  · `google_search` — 같은 날 실측: 무료 등급 프로젝트(Billing 없음)에서는 모델을 가리지 않고 즉시
+    429 RESOURCE_EXHAUSTED. Google 안내(2026-10-19, discuss.ai.google.dev)대로 검색 그라운딩은
+    **유료 등급(Billing 연결) 프로젝트에서만** 열린다. 그래서 붙였다가 429 면 그 종류를 6시간 쉬게 하고
+    (상태 `web_tools.search`), 유료 키가 들어오면 쉼이 풀린 뒤 자동으로 다시 붙는다.
+  · 도구가 붙은 호출이 400·429 면 그 모델은 **도구만 떼고 한 번 더** 부른다 — 도구 한도 때문에
+    3/4 턴을 잃지 않고, 모델 자체 한도(장부)도 도구 때문에 잘못 쉬지 않는다.
+  · 응답의 `groundingMetadata`(검색) · `urlContextMetadata`(URL) 요약을 로그 `web` · 상태 `web_tools.last`
+    에 남긴다(질의 수 · 출처 수 · URL 별 SUCCESS/ERROR). 본문 전체는 남기지 않는다.
 
 코드 갱신
   상주 프로세스는 시작할 때 읽은 코드로 계속 돈다. selfupdate 가 `~/4ai-hub` 파일을 바꿔도 이 워커는
@@ -82,6 +96,9 @@ RELOAD_ON = str(os.environ.get("GEMINI_WORKER_RELOAD", "1")).strip().lower() not
 CODE_FILES = W.CODE_FILES  # 지키미(four_ai_hub/gemini_watch.py)와 같은 지문을 본다
 RELOAD_SETTLE_S = 60
 RELOAD_EVERY_S = 30
+WEB_TOOLS_ON = str(os.environ.get("GEMINI_WEB_TOOLS", "1")).strip().lower() not in ("0", "false", "no", "off")
+SEARCH_COOLDOWN_S = max(600, int(os.environ.get("GEMINI_SEARCH_COOLDOWN_S") or 6 * 3600))
+URL_COOLDOWN_S = max(300, int(os.environ.get("GEMINI_URL_COOLDOWN_S") or 3600))
 
 
 # ---------------------------------------------------------------- 코드 갱신(자기 재시작)
@@ -222,15 +239,130 @@ def server_status() -> str:
     return " · ".join(bits)
 
 
-def build_prompt(question: str, canonical: str, snippets: list[dict], handoff: dict) -> str:
+def web_note(names: list[str]) -> str:
+    """이번 호출에 붙은 웹 도구를 프롬프트에 알린다 — 있는 도구만 근거로, 출처는 kind='url'."""
+    if not names:
+        return ""
+    return ("\n\n웹 도구(2026-12-13 사용자 지시로 연동, 이번 호출에 붙음): " + " · ".join(names) + ". "
+            "도구가 실제로 가져온 내용만 근거로 쓰고, 그 근거는 evidence kind='url', ref=<도구가 준 실제 URL>, "
+            "excerpt=<짧은 인용> 으로 적어라. 도구가 못 가져왔거나 결과가 비면 그 주장은 기준본 발췌로만 "
+            "판단하고, 보지 못한 출처·URL 을 지어내지 마라.")
+
+
+def build_prompt(question: str, canonical: str, snippets: list[dict], handoff: dict,
+                 web_names: list[str] | None = None) -> str:
     payload = dict(handoff)
     payload["_text"] = P.handoff_text(handoff)
     text = base.instruction(question, canonical, snippets, "gemini", payload["_text"])
-    return (text + "\n\n서버 상태(오라클, 실측): " + server_status() + "\n"
+    return (text + web_note(list(web_names or [])) + "\n\n서버 상태(오라클, 실측): " + server_status() + "\n"
             "너의 역할은 '보완·연결'이다. 앞 단계 [확정]은 전제로만 쓰고, [미검증]은 발췌 근거를 붙여 "
             "확정하거나 refute 로 반박한다. 앞 단계 AI의 주장을 이어받을 때는 evidence kind='doc', "
             "ref='handoff:{에이전트명}' 로 인용해도 된다(주장을 그대로 확정으로 옮기지는 말고, 발췌로 "
             "뒷받침되면 확정·아니면 미검증 유지). 근거가 없으면 status=가설. 최소 2개 이상의 주장을 낸다.")
+
+
+# ---------------------------------------------------------------- 웹 도구(url_context · google_search)
+
+_WEB: dict = {"search": {}, "url": {}, "last": {}}
+_WEB_KEYS = ("search", "url")
+
+
+def load_web_state(path: Path | None = None) -> dict:
+    """지난 상태 파일에서 웹 도구 상태(상태 · 쉼)를 이어받는다 — 재시작해도 6시간 쉼이 풀리지 않게."""
+    try:
+        prev = json.loads((path or STATE_PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _WEB
+    web = prev.get("web_tools") if isinstance(prev, dict) else None
+    if isinstance(web, dict):
+        for k in _WEB_KEYS:
+            if isinstance(web.get(k), dict):
+                _WEB[k] = dict(web[k])
+        if isinstance(web.get("last"), dict):
+            _WEB["last"] = dict(web["last"])
+    return _WEB
+
+
+def _cooling(kind: str, now: float | None = None) -> bool:
+    """그 도구가 지금 쉼인가 — until_ts 가 지나면 자동으로 불러 본다(유료 키가 들어오면 스스로 복귀)."""
+    st = _WEB.get(kind) or {}
+    return st.get("state") == "cooldown" and float(st.get("until_ts") or 0) > (now if now is not None else time.time())
+
+
+def web_tools_plan(now: float | None = None) -> tuple[list[dict], list[str], str]:
+    """이번 호출에 붙일 도구 — `url_context` 는 상시, `google_search` 는 쉼이 아닐 때만.
+
+    셋째 값은 검색 상태('on' · 'cooldown' · 'off') — 로그 · 상태에 그대로 남긴다.
+    """
+    if not WEB_TOOLS_ON:
+        return [], [], "off"
+    tools: list[dict] = []
+    names: list[str] = []
+    search = "cooldown" if _cooling("search", now) else "on"
+    if search == "on":
+        tools.append({"google_search": {}})
+        names.append("google_search")
+    if not _cooling("url", now):
+        tools.append({"url_context": {}})
+        names.append("url_context")
+    return tools, names, search
+
+
+def _set_cooldown(kind: str, why: str, seconds: int, now: float | None = None) -> None:
+    """그 도구를 쉬게 한다 — 상태가 바뀔 때만 로그 한 줄(429 가 턴마다 쌓이지 않게)."""
+    now = now if now is not None else time.time()
+    was = bool(_cooling(kind, now))
+    _WEB[kind] = {"state": "cooldown", "why": why, "at": now_iso(),
+                  "until": datetime.fromtimestamp(now + seconds, KST).isoformat(timespec="seconds"),
+                  "until_ts": now + seconds}
+    if not was:
+        log({"event": "web_tool_cooldown", "tool": kind, "why": why, "for_s": seconds})
+
+
+def _set_ok(kind: str, detail: dict | None = None) -> None:
+    if _cooling(kind):
+        return  # 아직 쉬는 중이면 남은 시간을 그대로 둔다
+    _WEB[kind] = {"state": "ok", "at": now_iso(), **(detail or {})}
+
+
+def web_usage_of(data: dict) -> dict:
+    """응답에서 웹 도구가 실제로 한 일만 뽑는다(질의 수 · 출처 수 · URL 별 상태). 본문은 남기지 않는다."""
+    cand = ((data or {}).get("candidates") or [{}])[0]
+    gm = cand.get("groundingMetadata") or {}
+    ucm = cand.get("urlContextMetadata") or {}
+    urls = []
+    for u in (ucm.get("urlMetadata") or [])[:8]:
+        if not isinstance(u, dict):
+            continue
+        urls.append({"url": str(u.get("retrievedUrl") or "")[:180],
+                     "status": str(u.get("urlRetrievalStatus") or "")})
+    return {"search_queries": len(gm.get("webSearchQueries") or []),
+            "search_sources": len(gm.get("groundingChunks") or []),
+            "urls": urls,
+            "url_ok": sum(1 for u in urls if u["status"].endswith("SUCCESS"))}
+
+
+def note_web_result(names: list[str], web: dict | None = None, status: int | None = None) -> None:
+    """도구를 붙인 호출의 결과를 쉼 · 정상 상태로 반영한다."""
+    if not names:
+        return
+    if status in (400, 403, 429):
+        if "google_search" in names:
+            _set_cooldown("search", f"http_{status}", SEARCH_COOLDOWN_S)
+        if "url_context" in names:
+            _set_cooldown("url", f"http_{status}", URL_COOLDOWN_S)
+        return
+    if not web:
+        return
+    if "google_search" in names:
+        _set_ok("search", {"queries": web.get("search_queries"), "sources": web.get("search_sources")})
+    if "url_context" in names:
+        _set_ok("url", {"urls": len(web.get("urls") or []), "ok": web.get("url_ok")})
+    _WEB["last"] = {"at": now_iso(),
+                    "search_queries": web.get("search_queries"),
+                    "search_sources": web.get("search_sources"),
+                    "url_ok": web.get("url_ok"),
+                    "urls": (web.get("urls") or [])[:4]}
 
 
 # ---------------------------------------------------------------- Gemini 호출
@@ -260,12 +392,46 @@ def post(url: str, body: dict) -> tuple[int, dict | None, str]:
         return 0, None, type(exc).__name__
 
 
+def _text_of(data: dict) -> str | None:
+    """응답에서 본문 텍스트만 — 모양이 다르면 None."""
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts)
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def _tool_name(tool: dict) -> str:
+    return next(iter(tool), "")
+
+
+def tool_ladder(names: list[str]) -> list[list[str]]:
+    """도구를 붙이는 차례 — 실패하면 먼저 검색을 떼고, 그래도 실패하면 도구를 모두 뗀다.
+
+    2026-12-13 실측: 무료 등급에서는 google_search 가 429, url_context 는 200 이었다.
+    검색 하나 때문에 URL 읽기까지 버리지 않도록 사다리를 둔다.
+    """
+    names = list(names or [])
+    ladder = [names] if names else [[]]
+    if "google_search" in names:
+        ladder.append([n for n in names if n != "google_search"])
+    if ladder[-1]:
+        ladder.append([])
+    return ladder
+
+
 def call_gemini(key: str, prompt: str, models: list[str],
-                ledger: "L.Ledger | None" = None) -> tuple[str | None, str, dict, list[dict]]:
+                ledger: "L.Ledger | None" = None, tools: list[dict] | None = None,
+                names: list[str] | None = None) -> tuple[str | None, str, dict, list[dict]]:
     """성공하면 (model, text, usage, attempts) — 실패하면 (None, err, {}, attempts).
 
-    ledger 가 있으면 호출마다 결과를 적는다(200 은 +1 · 쉼 풀기, 429 는 그 모델을 쉬게).
+    ledger 가 있으면 모델의 최종 결과를 적는다 — 도구 때문에 난 429 는 모델을 쉬게 하지 않는다
+    (도구만 떼고 같은 모델로 다시 부르고, 그 200 을 적는다).
+    tools·names 가 있으면 웹 도구를 붙이고, 400·403·429 면 `tool_ladder` 대로 검색→전체를 덜어
+    가며 다시 부른다(tools: [google_search, url_context] → [url_context] → []).
     """
+    names = list(names or [])
+    by_name = {_tool_name(t): t for t in (tools or [])}
     attempts: list[dict] = []
     for model in models:
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
@@ -275,24 +441,45 @@ def call_gemini(key: str, prompt: str, models: list[str],
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json",
                                  "maxOutputTokens": 1600},
         }
-        status, data, err = post(url, body)
+        failed: set[str] = set()
+        status, data, err, step = 0, None, "no_attempt", []
+        for step in tool_ladder(names):
+            body.pop("tools", None)
+            if step:
+                body["tools"] = [by_name[n] for n in step if n in by_name]
+            status, data, err = post(url, body)
+            if status == 200 and data:
+                break
+            if step and status in (400, 403, 429):
+                # 어느 도구가 막은 것인지 모르므로 이 단계의 도구를 다 실패로 적고, 다음 단계로.
+                failed |= set(step)
+                attempts.append({"model": model, "status": status, "error": err[:160], "tools": step})
+                continue
+            attempts.append({"model": model, "status": status, "error": err[:200], "tools": step})
+            break
         if ledger is not None:
             ledger.note(L.resource_for_model(model), status, err)
         if status == 200 and data:
-            try:
-                cand = data["candidates"][0]
-                parts = cand["content"]["parts"]
-                text = "".join(p.get("text", "") for p in parts)
-            except (KeyError, IndexError, TypeError):
-                attempts.append({"model": model, "status": status, "error": "shape"})
+            text = _text_of(data)
+            if text is None:
+                attempts.append({"model": model, "status": status, "error": "shape", "tools": step})
                 continue
-            attempts.append({"model": model, "status": status, "tokens":
-                             (data.get("usageMetadata") or {}).get("totalTokenCount")})
+            web = web_usage_of(data) if step else None
+            if step:
+                note_web_result(step, web)
+            dropped = sorted(failed - set(step))  # 이 호출에서 빠졌으면 그 도구만 쉬게
+            if dropped:
+                note_web_result(dropped, None, 429)
+            row = {"model": model, "status": status,
+                   "tokens": (data.get("usageMetadata") or {}).get("totalTokenCount"), "tools": step,
+                   **({"dropped": dropped} if dropped else {})}
+            if web:
+                row["web"] = {k: web.get(k) for k in ("search_queries", "search_sources", "url_ok", "urls")}
+            attempts.append(row)
             if text.strip():
                 return model, text, (data.get("usageMetadata") or {}), attempts
-            attempts.append({"model": model, "error": "empty_text"})
+            attempts.append({"model": model, "error": "empty_text", "tools": step})
             continue
-        attempts.append({"model": model, "status": status, "error": err[:200]})
         if status in (401, 403):
             break  # 키 문제 — 다른 모델도 같다
     return None, (attempts[-1].get("error") if attempts else "no_model"), {}, attempts
@@ -385,9 +572,11 @@ def handle_turn(store: HubStore, key: str) -> dict:
     handoff = P.build_handoff(C.build_consensus(real), p["submissions"] if "submissions" in p else [],
                               prev, p.get("canonical_sha") or canonical, p.get("question", ""))
     snippets = memory.search(store.repo(), p.get("question", ""), limit=5)
-    prompt = build_prompt(p.get("question", ""), p.get("canonical_sha") or canonical, snippets, handoff)
+    tools, web_names, search_state = web_tools_plan()
+    prompt = build_prompt(p.get("question", ""), p.get("canonical_sha") or canonical, snippets, handoff,
+                          web_names)
     started = time.time()
-    model, text, usage, attempts = call_gemini(key, prompt, models, ledger)
+    model, text, usage, attempts = call_gemini(key, prompt, models, ledger, tools, web_names)
     if not model:
         log({"event": "api_failed", "attempts": attempts, "sec": round(time.time() - started, 1)})
         return {"action": "failed", "attempts": attempts, "error": fail_code(attempts)}
@@ -397,7 +586,9 @@ def handle_turn(store: HubStore, key: str) -> dict:
              "head": text[:180], "sec": round(time.time() - started, 1)})
         # 깨진/잘린 JSON 은 재호출로 대개 바로 낫는다 — 3/4 에서 60초 멈추지 않게 한 번만 더 부른다.
         retry_models = ledger.usable(models) if ledger else models
-        model2, text2, usage2, attempts2 = (call_gemini(key, prompt, retry_models, ledger) if retry_models
+        tools2, names2, _ = web_tools_plan()
+        model2, text2, usage2, attempts2 = (call_gemini(key, prompt, retry_models, ledger, tools2, names2)
+                                            if retry_models
                                             else (None, "quota_cooldown", {}, []))
         attempts = attempts + [dict(a, retry=1) for a in attempts2]
         obj = base.extract_json(text2 or "")
@@ -449,12 +640,15 @@ def handle_turn(store: HubStore, key: str) -> dict:
         recorded = _recorded()
     claims_out = [{"key": c.get("key"), "status": c.get("status"),
                    "confidence": c.get("confidence")} for c in claims][:6]
+    web = next((a.get("web") for a in reversed(attempts)
+                if isinstance(a, dict) and a.get("web")), None)
     event = {
         "event": "turn_submitted", "model": model, "progress": result.get("progress"),
         "next": result.get("next"), "claims": len(claims), "claim_keys": claims_out,
         "actions": len(proposal["next_actions"]), "pii_blocked": result.get("pii_blocked"),
         "tokens": usage.get("totalTokenCount"), "sec": round(time.time() - started, 1),
         "attempts": attempts, "recorded": recorded,
+        "web_tools": web_names, "web_search": search_state, "web": web,
     }
     log(event)
     return {"action": "submitted", **event}
@@ -514,14 +708,15 @@ def main() -> int:
         print("no key at", KEY_FILE, file=sys.stderr)
         return 2
     store = HubStore(ROOT)
+    load_web_state()
     once = str(os.environ.get("GEMINI_WORKER_ONCE", "")).strip() in ("1", "true", "yes")
     reloader = Reloader() if (RELOAD_ON and not once) else None
     state = {"pid": os.getpid(), "root": str(ROOT), "started_at": now_iso(),
              "poll_sec": POLL, "models": MODELS, "last_heartbeat": None,
-             "last_turn_at": None, "last_result": None,
+             "last_turn_at": None, "last_result": None, "web_tools": dict(_WEB),
              "code": reloader.boot if reloader else code_fingerprint()}
     log({"event": "start", "pid": os.getpid(), "root": str(ROOT), "poll": POLL, "models": MODELS,
-         "code": state["code"]})
+         "code": state["code"], "web_tools": WEB_TOOLS_ON})
     wait_until = 0.0
     while True:
         try:
@@ -551,6 +746,7 @@ def main() -> int:
                 ledger = L.open_ledger(store.root, store.repo())
                 if ledger is not None:
                     state["quota"] = ledger.view(gemini_resources())
+                state["web_tools"] = dict(_WEB)
                 save_state(state)
                 if out.get("action") == "failed":
                     wait_until = time.time() + max(60, POLL * 3)  # 실패는 천천히 다시
