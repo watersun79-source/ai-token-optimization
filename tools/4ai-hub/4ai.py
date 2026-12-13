@@ -147,6 +147,7 @@ def _selfupdate(store) -> dict:
     그 앞에서 호기 상태 푸셔(~/pickle-memory/tools/fleet_push.py)도 설치본과 맞춘다(four_ai_hub.pusher)."""
     _pusher(store)
     _cronsync(store)
+    _webcheck(store)
     try:
         from four_ai_hub import heal as H
         if H.defer_selfupdate(store.root):
@@ -161,6 +162,16 @@ def _cronsync(store) -> dict:
     try:
         from four_ai_hub import cronsync as CS
         return CS.ensure(store.root, HERE)
+    except Exception as exc:  # noqa: BLE001
+        return {"action": "error", "error": type(exc).__name__}
+
+
+def _webcheck(store) -> dict:
+    """oracle-webcheck(CLI + API 서버 + systemd)를 처음 · 코드가 바뀌었을 때 설치 · 검증한다 — SSH 없이
+    (four_ai_hub.webcheck_setup). 설치는 분리 실행이라 회차를 막지 않는다."""
+    try:
+        from four_ai_hub import webcheck_setup as WC
+        return WC.ensure(store.root, HERE)
     except Exception as exc:  # noqa: BLE001
         return {"action": "error", "error": type(exc).__name__}
 

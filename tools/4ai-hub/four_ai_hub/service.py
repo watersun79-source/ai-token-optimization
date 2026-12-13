@@ -111,6 +111,13 @@ def hub_info(store: HubStore | None = None) -> dict | None:
     except Exception:  # noqa: BLE001
         pass
     try:
+        from . import webcheck_setup as WC
+        wc = WC.public(HUB_DIR)
+        if wc:
+            info["webcheck"] = wc  # oracle-webcheck 설치 · 검증 요약(진단 · CLI · API · systemd) — 다시 설치할 때만 바뀐다
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         rt = RT.public(store.root, time.time(), _keys())
         if rt:
             info["claude_routine"] = rt  # claude 예약 작업 경로가 꺼짐(off) · 잠듦(dormant) — 평소에는 없다

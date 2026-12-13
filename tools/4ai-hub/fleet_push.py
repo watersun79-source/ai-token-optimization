@@ -107,6 +107,17 @@ def read_fleet_status():
         return {}
 
 
+def read_webcheck_note():
+    """oracle-webcheck 설치 · 검증 한 줄(~/4ai-hub/webcheck/state.json 의 note) — 비밀값 없음. 없으면 ''."""
+    p = os.environ.get("FOURAI_WEBCHECK_STATE") or "/home/ubuntu/4ai-hub/webcheck/state.json"
+    try:
+        with open(p) as f:
+            note = json.load(f).get("note")
+        return str(note)[:160] if note else ""
+    except Exception:
+        return ""
+
+
 def read_4ai():
     """4-AI 허브 상태 요약 — 현재 턴·합의·보상(개인정보 없음)."""
     try:
@@ -195,6 +206,9 @@ def build_payload(node_id: str, role: str) -> dict:
     if os.path.exists(os.path.expanduser("~/a1-created.flag")):
         p["a1_ready"] = True
     p.update(read_4ai())
+    wc = read_webcheck_note()
+    if wc:
+        p["note"] = wc
     return {k: v for k, v in p.items() if k in ALLOWED and v is not None}
 
 
