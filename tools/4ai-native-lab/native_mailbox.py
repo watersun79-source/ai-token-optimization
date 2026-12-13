@@ -119,3 +119,9 @@ class Mailbox:
                                   (receipt.reply_id, *key)).rowcount == 1
             except sqlite3.IntegrityError:
                 return False
+
+    def has_reply(self, receipt):
+        with closing(self._db()) as db:
+            return db.execute("""SELECT 1 FROM message WHERE id=? AND recipient=?
+                AND wake=? AND reply=? AND state='replied'""",
+                (receipt.event_id, receipt.agent, receipt.wake_id, receipt.reply_id)).fetchone() is not None
