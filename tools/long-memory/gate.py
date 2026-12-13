@@ -181,11 +181,13 @@ def g_contract(ctx: dict) -> tuple[bool, str]:
         # 1줄 `repeat: interval / every: "1h"` 로 바꿨다. 두 형태 중 하나면 계약은 살아 있다.
         # 06:00 전체 대조 분기는 머리에서 본문·check.sh(FULL_SWEEP_HOUR_KST)로 옮겨졌으므로
         # 그쪽에서 확인한다(계약의 뜻 — 매시간 점검 + 하루 1회 06:00 전체 대조 — 은 그대로).
+        # 2026-12-12 사용자 지시로 🔥 시작이 02:00 → 00:00 으로 바뀌었고, 00:00~03:30 을 한 회차로 못 채워
+        # 30분 이어달리기(every 30m)를 쓴다(2026-12-13 사용자 지시 "3시 30분까지 돌아야"). 둘 다 계약으로 인정한다.
         legacy_header = 'at: "00:00"' in front and 'at: "06:00"' in front
-        hourly_header = 'every: "1h"' in front and "repeat: interval" in front
-        daily_header = 'repeat: daily' in front and ('at: "06:00"' in front or 'at: "02:00"' in front)
+        hourly_header = "repeat: interval" in front and re.search(r"every:\s*[\"']?(1h|30m)[\"']?", front) is not None
+        daily_header = "repeat: daily" in front and re.search(r"at:\s*[\"']?(00:00|02:00|06:00)[\"']?", front) is not None
         if not (legacy_header or hourly_header or daily_header):
-            missing.append('action.md 머리:주기(24줄 시각 헤더, every: "1h", 또는 daily 02:00/06:00)')
+            missing.append('action.md 머리:주기(24줄 시각 헤더, every: "1h"/"30m", 또는 daily 00:00/02:00/06:00)')
         for token in ("maintenance.py improve",):
             if token not in body:
                 missing.append(f"action.md:{token}")
