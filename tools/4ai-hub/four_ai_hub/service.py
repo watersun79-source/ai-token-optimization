@@ -153,6 +153,11 @@ FIRE_STATS = "fire-stats.json"
 NO_FIRE_S = 9 * 60
 GEMINI_STATE = "gemini-worker-state.json"
 GEMINI_SILENT_S = 300  # 워커는 10초마다 심장 박동을 적는다 — 5분 넘게 없으면 죽은 것
+# 일시 실패(모델 혼잡 · 한도) — 최근 이 시간 안에 턴을 성공시켰다면 '실패'로 올리지 않는다.
+# 2026-12-15: gemini-3.5-flash-lite 의 구글 측 503("high demand") 한 번에 상태가 failing 이 됐다가
+#   다음 성공(≈60초 뒤)에 꺼지는 일이 반복돼, 아침 카드와 doctor Slack 경고가 하루에도 여러 번 흔들렸다.
+GEMINI_TRANSIENT_S = 900
+GEMINI_TRANSIENT_CODES = ("http_503", "http_429")
 _CODE = re.compile(r"(http_\d{3}|[a-z][a-z_]{0,23})(:[a-z_]{1,23})?")
 _ISO = re.compile(r"[^0-9T:+\-Z.]")
 
@@ -189,6 +194,8 @@ def gemini_worker_public(root, now: float | None = None, code_dir=None) -> dict 
 
     stale_code: 워커가 설치본과 다른(옛) 코드로 돈다. restart: 지키미(gemini_watch)가 마지막으로 다시 띄운 때.
 
+    retrying: 마지막 시도가 일시 실패(503·429)지만 최근 15분 안 성공이 있어 ok 로 둔 경우 그 코드.
+
     상태 지문에 들어가므로 실행마다 바뀌는 값(경과 초)은 싣지 않는다. 2026-12-08: gemini 차례가 9분 넘게
     서 있었는데 원격에서는 워커가 살았는지 · 왜 실패하는지 볼 길이 없었다.
     """
@@ -204,7 +211,13 @@ def gemini_worker_public(root, now: float | None = None, code_dir=None) -> dict 
     if beat is None or t - beat.timestamp() > GEMINI_SILENT_S:
         out = {"state": "silent"}
     elif last.get("action") == "failed":
-        out = {"state": "failing", "error": _code(last.get("error")) or "unknown"}
+        err = _code(last.get("error")) or "unknown"
+        turn = parse_iso(str(s.get("last_turn_at") or ""))
+        recent_ok = turn is not None and (t - turn.timestamp()) <= GEMINI_TRANSIENT_S
+        if err in GEMINI_TRANSIENT_CODES and recent_ok:
+            out = {"state": "ok", "retrying": err}  # 일시 실패 · 최근 성공이 있으니 곧 회복된다
+        else:
+            out = {"state": "failing", "error": err}
     elif last.get("why") == "quota_cooldown":
         out = {"state": "quota_cooldown"}
     else:
