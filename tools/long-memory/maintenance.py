@@ -246,8 +246,11 @@ def task_weekly(dry: bool) -> list[dict]:
     day = C.now_kst().strftime("%Y-%m-%d")
     lines = [e["text"] for e in C.warm_all_entries()
              if e["where"].startswith("notes/self-upgrade-log.md") and e["ts"][:10] == day][-3:]
-    steps.append({"step": "log-append", "code": 0 if lines else 1, "secs": 0.0,
-                  "out": append_weekly_log(lines, dry=dry)})
+    out = append_weekly_log(lines, dry=dry)
+    # 2026-12-15 수리: 오늘 자 블록이 이미 있으면(lines 가 비어도) 정상이다 —
+    #   같은 날 재실행은 실패가 아니라 '이미 기록됨' 이므로 주간 실패 연속으로 쌓지 않는다.
+    already = ("이미 기록됨" in out) or out.startswith("[dry-run]")
+    steps.append({"step": "log-append", "code": 0 if (lines or already) else 1, "secs": 0.0, "out": out})
     steps.append({"step": "hot-check", **py("hot_build.py", "--check")})
     steps.append({"step": "check", **check_json()})
     steps.append(gate_step(verify=False))     # 주간 전체 게이트 재검사: 따로는 안전한 변경이 같이 위험해진 경우를 잡는다

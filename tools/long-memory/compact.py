@@ -50,10 +50,19 @@ def restore(stamp: str) -> int:
 
 
 def merge_inbox(entries: list[dict]) -> list[dict]:
-    have = {e["id"] for e in entries}
+    """notes/inbox-*.jsonl 에서 색인에 없는 항목을 WARM 에 더한다.
+
+    2026-12-15 수리 두 가지:
+      ① 이미 shard(warm/<10년대>s/WARM-<연>.tsv)로 내려간 항목을 '없는 것'으로 보고
+         inbox 에서 다시 만들어 내던 문제 — demote 가 옮긴 항목이 원본 경로·앵커를 잃고
+         check.py '색인 → 원문 존재'가 깨졌다. 판정은 warm_all_entries(WARM+shard)로 한다.
+      ② where 를 파일 이름만(`inbox-...jsonl`)으로 적어 `notes/` 접두사가 빠지고,
+         앵커도 파일 본문에 없는 지문(fp) 값이 되어 원문을 찾지 못했다 → `notes/<이름>#L<줄>`.
+    """
+    have = {e["id"] for e in C.warm_all_entries()}
     added = 0
     for path in sorted(C.NOTES.glob("inbox-*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
             try:
@@ -64,8 +73,9 @@ def merge_inbox(entries: list[dict]) -> list[dict]:
             if not wid or wid in have:
                 continue
             text = obj.get("interp") or " ".join((obj.get("raw") or "").split())
+            rel = f"notes/{path.name}" if path.parent == C.NOTES else str(path.relative_to(C.ROOT))
             entries.append({"id": wid, "ts": obj.get("ts", ""), "type": obj.get("type", "rule"),
-                            "text": " ".join(text.split())[:200], "where": f"{path.name}#{obj.get('fp', '-')}"})
+                            "text": " ".join(text.split())[:200], "where": f"{rel}#L{no}"})
             have.add(wid)
             added += 1
     if added:
@@ -131,11 +141,12 @@ def learn(entries: list[dict], others: list[str]) -> int:
     # 2026-12-15 수리: 하루 한 번만 적는다. 주간 유지보수가 실패하면 같은 날 다시 불리는데,
     #   그때마다 같은 요지가 새 ID 로 쌓여 check.py '같은 요지 중복'·MANIFEST SHA 실패를 만들었다.
     today = C.now_kst().strftime("%Y-%m-%d")
-    for e in entries:
-        if str(e.get("where", "")).startswith("notes/self-upgrade-log.md") and str(e.get("ts", ""))[:10] == today:
-            print("학습 3줄 → 오늘 이미 기록됨(건너뜀)")
-            return 0
+    # 오늘 자 기록이 self-upgrade-log 에 이미 있으면 색인에도 넣지 않는다 —
+    # 색인 줄을 사람이 정리해 지운 뒤 주간 유지보수가 다시 돌면 같은 줄이 되살아나기 때문이다.
     log = (C.NOTES / "self-upgrade-log.md")
+    if log.exists() and f"## 주간 학습 {today}" in log.read_text(encoding="utf-8"):
+        print("학습 3줄 → 오늘 이미 기록됨(건너뜀)")
+        return 0
     lines: list[str] = []
     if log.exists():
         blocks = [b for b in log.read_text(encoding="utf-8").split("\n## ") if b.strip()]
