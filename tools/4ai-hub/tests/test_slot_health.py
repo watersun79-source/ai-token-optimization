@@ -44,6 +44,20 @@ class TestGeminiWorkerPublic(unittest.TestCase):
         bad = {**ok, "last_result": {"action": "failed", "error": "http_404"}}
         self.assertEqual(self.view(bad), {"state": "failing", "error": "http_404", "last_turn_at": iso(600)})
 
+    def test_transient_503_with_recent_success_is_not_failing(self):
+        """일시 503 은 최근 성공이 있으면 ok(retrying) — 아침 카드·doctor 경고가 흔들리지 않게(2026-12-15)."""
+        ok = {"last_heartbeat": iso(20), "last_result": {"action": "idle", "why": "turn=claude"},
+              "last_turn_at": iso(60)}
+        flaky = {**ok, "last_result": {"action": "failed", "error": "http_503"}}
+        self.assertEqual(self.view(flaky), {"state": "ok", "retrying": "http_503", "last_turn_at": iso(60)})
+        # 오래 성공이 없으면(15분 초과) 실패로 올린다 — 계속 막힌 것은 진짜 문제다
+        stale = {**ok, "last_turn_at": iso(3600),
+                 "last_result": {"action": "failed", "error": "http_503"}}
+        self.assertEqual(self.view(stale)["state"], "failing")
+        # 404(모델 이름·키 문제)는 일시 실패가 아니다
+        real = {**ok, "last_result": {"action": "failed", "error": "http_404"}}
+        self.assertEqual(self.view(real)["state"], "failing")
+
     def test_no_heartbeat_age_so_the_fingerprint_is_stable(self):
         a = self.view({"last_heartbeat": iso(20), "last_result": {"action": "idle"}})
         b = self.view({"last_heartbeat": iso(30), "last_result": {"action": "idle"}})
