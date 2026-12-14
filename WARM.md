@@ -1,4 +1,4 @@
-version: 1.6.0 · updated: 2026-11-30T07:10:59+09:00
+version: 1.6.0 · updated: 2026-12-15T00:43:12+09:00
 # WARM — 색인 (한 줄 = 한 항목)
 
 읽기: 이 파일을 통째로 읽지 않는다. `python3 external-memory/tools/query.py "검색어" --cold` 로 항목만 꺼낸다.
@@ -190,3 +190,4 @@ W-0181|2026-12-11T06:04:56+09:00|rule|답변 끝 사용량 꼬리표 형식 변�
 W-0182|2026-12-11T08:07:43+09:00|rule|작업 제안·예상 소모 표기 시 '(예상 +N%p)' 대신 '(예상: N%)' 형식으로 고정 #e672f342f83f|notes/inbox-2026-12-11.jsonl#L10
 W-0183|2026-12-12T12:02:00+09:00|rule|어느 AI 앱에서 채팅·작업하든 그 AI가 핵심과 진행 작업을 /4ai/board(status·add·note)에 남겨 나머지 3개 AI가 같은 맥락을 실시간으로 나눠 보고, 강점/약점 매트릭스대로 약점 작업은 강점 AI에게 넘긴다 #773ad687fd45|notes/inbox-2026-12-12.jsonl#L1
 W-0184|2026-12-12T12:04:00+09:00|rule|피클 앱·Claude 앱·ChatGPT·Gemini 각각에서 사용자가 채팅·지시한 내용과 그 AI가 한 작업을 보드에 올려 4개 AI가 서로의 대화·작업을 공유한다(각 AI 지침에도 같은 문장을 넣는다) #b291f09be874|notes/inbox-2026-12-12.jsonl#L2
+W-0185|2026-12-15T00:43:12+09:00|state|PR120(gemini 일시 503·429 경고 흔들림) main 병합(60464c8) 후 오라클 1·2호기 selfupdate 반영 완료(build 1ca086a05b12 in_sync True, gemini_worker 재기동), WARM 헤더·HOT 시각을 최신 항목에 맞춰 호기 테스트 4건(backup_audit·squad_telemetry·github_worker_squad·hot_warm_version) 복구 #9217d41560d3|notes/inbox-2026-12-15.jsonl#L1
