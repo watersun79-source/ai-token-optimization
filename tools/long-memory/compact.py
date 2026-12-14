@@ -128,6 +128,13 @@ def shard(entries: list[dict], keep_days: int) -> tuple[list[dict], int]:
 
 def learn(entries: list[dict], others: list[str]) -> int:
     """이번 주에 배운 것 3줄 — 새 방법·새 네트워크·실패한 접근."""
+    # 2026-12-15 수리: 하루 한 번만 적는다. 주간 유지보수가 실패하면 같은 날 다시 불리는데,
+    #   그때마다 같은 요지가 새 ID 로 쌓여 check.py '같은 요지 중복'·MANIFEST SHA 실패를 만들었다.
+    today = C.now_kst().strftime("%Y-%m-%d")
+    for e in entries:
+        if str(e.get("where", "")).startswith("notes/self-upgrade-log.md") and str(e.get("ts", ""))[:10] == today:
+            print("학습 3줄 → 오늘 이미 기록됨(건너뜀)")
+            return 0
     log = (C.NOTES / "self-upgrade-log.md")
     lines: list[str] = []
     if log.exists():
@@ -149,14 +156,25 @@ def learn(entries: list[dict], others: list[str]) -> int:
     lines.append("이번 주 실패한 접근: " + (", ".join(fails[-3:]) if fails else "없음(검사 전건 통과)"))
     lines.append(f"이번 주 색인: WARM {len(entries)}항목 · HOT {C.nbytes(C.HOT.read_text(encoding='utf-8')) if C.HOT.exists() else 0:,}B")
     new_id_base = int(C.next_id(entries)[2:])
+    # 2026-12-15 수리: 같은 문장이 이미 색인에 있으면 다시 넣지 않는다.
+    #   이 함수는 주간 유지보수가 실패하면 다시 불리는데, 그때마다 같은 3줄이 새 ID로 쌓여
+    #   check.py 'WARM 같은 요지 중복'(W-0031=W-0186) 실패와 WARM SHA 불일치를 만들었다.
+    existing = {str(e.get("text", "")).strip() for e in entries}
     added = 0
-    for i, text in enumerate(lines[:3]):
-        eid = f"W-{new_id_base + i:04d}"
+    for text in lines[:3]:
+        key = text[:160].strip()
+        if key in existing:
+            continue
+        eid = f"W-{new_id_base + added:04d}"
         entries.append({"id": eid, "ts": C.ts_iso(), "type": "event", "text": text[:160],
                         "where": "notes/self-upgrade-log.md"})
+        existing.add(key)
         added += 1
-    C.write_warm(sorted(entries, key=C.sort_key), others)
-    print(f"학습 3줄 → 색인 {added}줄")
+    if added:
+        C.write_warm(sorted(entries, key=C.sort_key), others)
+        print(f"학습 3줄 → 색인 {added}줄")
+    else:
+        print("학습 3줄 → 새 항목 없음(이미 색인에 있는 문장)")
     return added
 
 

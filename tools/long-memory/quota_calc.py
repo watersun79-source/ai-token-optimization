@@ -69,11 +69,14 @@ def load_state():
         d["used_pct"] = 0
         d["last_cal_pct"] = 0.0
         d["pred_since_cal"] = 0.0
+        d["events_since_cal"] = {}
         d["turns_today"] = 0
         d["calibrated_at"] = now_kst()
     d.setdefault("cycle_id", cid)
     d["cycle_id"] = cid
-    d.setdefault("scale", 1.10)
+    d.setdefault("scale", 1.00)
+    d.setdefault("cost_mult", {})
+    d.setdefault("events_since_cal", {})
     d.setdefault("last_cal_pct", float(d.get("exact_pct", d.get("used_pct", 0))))
     d.setdefault("pred_since_cal", 0.0)
     return d
@@ -108,32 +111,53 @@ def main():
         actual = float(args.pct)
         pred_delta = float(d.get("pred_since_cal", 0.0))
         last_cal = float(d.get("last_cal_pct", actual))
+        ev_map = d.get("events_since_cal") or {}
         if pred_delta >= 0.3 and actual >= last_cal:
             actual_delta = actual - last_cal
-            ratio = max(0.75, min(2.00, actual_delta / pred_delta))
-            old_scale = float(d.get("scale", 1.10))
-            d["scale"] = round(max(0.75, min(2.00, old_scale * 0.50 + ratio * 0.50)), 3)
+            ratio = max(0.50, min(2.50, actual_delta / pred_delta))
+            cm = d.setdefault("cost_mult", {})
+            if ev_map:
+                total_w = sum(ev_map.values()) or 1.0
+                for k, w in ev_map.items():
+                    share = min(1.0, w / total_w)
+                    old_m = float(cm.get(k, 1.0))
+                    # 해당 작업이 차지한 비중만큼만 개별 단가 배율을 학습
+                    target_m = old_m * ratio
+                    new_m = old_m * (1.0 - 0.60 * share) + target_m * (0.60 * share)
+                    cm[k] = round(max(0.40, min(3.00, new_m)), 3)
+                d["scale"] = 1.0
+            else:
+                old_scale = float(d.get("scale", 1.00))
+                d["scale"] = round(max(0.75, min(2.00, old_scale * 0.50 + ratio * 0.50)), 3)
         d["exact_pct"] = actual
         d["last_cal_pct"] = actual
         d["pred_since_cal"] = 0.0
+        d["events_since_cal"] = {}
         d["calibrated_at"] = now_kst()
         d = save_state(d)
         hub = push_hub_usage(d["used_pct"])
     elif args.cmd == "add":
-        scale = float(d.get("scale", 1.10))
+        scale = float(d.get("scale", 1.00))
+        cm = d.setdefault("cost_mult", {})
+        ev_map = d.setdefault("events_since_cal", {})
         turns = int(d.get("turns_today", 0)) + 1
         d["turns_today"] = turns
         # 대화가 길어질수록(턴 누적) 입력 토큰 증가분 반영 (최대 +80%)
         ctx_factor = 1.0 + min(0.80, turns * 0.015)
         raw_delta = 0.0
         for e in args.events:
+            name = e.split(":", 1)[0] if ":" in e and e.split(":", 1)[1].isdigit() else e
+            mult = float(cm.get(name, 1.0))
             if ":" in e and e.split(":", 1)[1].isdigit():
-                name, cnt = e.split(":", 1)
+                _, cnt = e.split(":", 1)
                 base = costs.get(name, 0.5)
-                raw_delta += base + max(0, int(cnt) - 1) * round(costs.get("read", 0.3), 2)
+                part = (base + max(0, int(cnt) - 1) * round(costs.get("read", 0.3), 2)) * mult
             else:
-                raw_delta += costs.get(e, 0.5)
-        raw_delta = round(raw_delta * ctx_factor, 3)
+                part = costs.get(name, 0.5) * mult
+            part_ctx = round(part * ctx_factor, 3)
+            raw_delta += part_ctx
+            ev_map[name] = round(float(ev_map.get(name, 0.0)) + part_ctx, 3)
+        raw_delta = round(raw_delta, 3)
         delta = round(raw_delta * scale, 2)
         d["exact_pct"] = float(d.get("exact_pct", d["used_pct"])) + delta
         d["pred_since_cal"] = round(float(d.get("pred_since_cal", 0.0)) + raw_delta, 2)

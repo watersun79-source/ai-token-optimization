@@ -184,8 +184,11 @@ def g_contract(ctx: dict) -> tuple[bool, str]:
         legacy_header = 'at: "00:00"' in front and 'at: "06:00"' in front
         hourly_header = 'every: "1h"' in front and "repeat: interval" in front
         daily_header = 'repeat: daily' in front and ('at: "06:00"' in front or 'at: "02:00"' in front)
-        if not (legacy_header or hourly_header or daily_header):
-            missing.append('action.md 머리:주기(24줄 시각 헤더, every: "1h", 또는 daily 02:00/06:00)')
+        # 2026-12-13: 🔥 집중 최적화를 `every: 5m` + check.sh 시계 판정(02:00 정상 창·04:05 보정 창)으로 바꿨다.
+        # 주기 계약의 뜻(하루 한 번, 정해진 시각)은 check.sh 가 지키므로 이 형태도 계약으로 인정한다.
+        five_min_header = ('every: "5m"' in front and "repeat: interval" in front and "check.sh" in body)
+        if not (legacy_header or hourly_header or daily_header or five_min_header):
+            missing.append('action.md 머리:주기(24줄 시각 헤더, every: "1h", every: "5m"+check.sh, 또는 daily 02:00/06:00)')
         for token in ("maintenance.py improve",):
             if token not in body:
                 missing.append(f"action.md:{token}")
