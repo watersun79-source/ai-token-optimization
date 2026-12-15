@@ -33,11 +33,18 @@ def mmdd(ts: str) -> str:
 
 
 def render(state_chars=STATE_CHARS, rule_chars=RULE_CHARS) -> str:
-    entries = [e for e in C.warm_all_entries() if "[SUPERSEDED" not in e.get("text", "")]
+    every = C.warm_all_entries()
+    entries = [e for e in every if "[SUPERSEDED" not in e.get("text", "")]
     tone = C.tone_line()
     states = [e for e in entries if e["type"] == "state"][-3:]
     recent = [e for e in entries if e["type"] in ("rule", "decision")][-5:]
-    stamp = C.ts_iso()
+    # 2026-12-16 수리: HOT 은 WARM 색인에서 뽑은 것이라 담긴 내용이 색인보다 앞설 수 없다.
+    #   생성 시각(ts_iso)을 적으면 새 항목이 없는 날에도 HOT 만 하루씩 앞서
+    #   hot_lag_days > 1.0 이 되어 backup_audit·squad_telemetry·github_worker_squad·
+    #   hot_warm_version 4건이 매일 04:04 재생성 때마다 깨졌다(12-15·12-16 반복).
+    #   그래서 '담고 있는 최신 항목 시각'을 적는다 — 색인에 새 항목이 들어오면 그때 앞으로 간다.
+    stamps = [e.get("ts", "") for e in every if e.get("ts")]
+    stamp = max(stamps) if stamps else C.ts_iso()
     out = [
         tone,
         f"version: {VERSION} · updated: {stamp}",
