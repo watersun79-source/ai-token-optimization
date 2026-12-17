@@ -116,6 +116,31 @@ class TestCloudflare(Tmp):
         self.assertNotIn(TOKEN, raw)
         self.assertNotIn(ACCT, raw)
 
+    def test_day_start_zero_is_not_kept_for_an_hour(self):
+        """UTC 00:00 직후 잰 0 은 아직 쌓이기 전 값 — 10분만 믿고 다시 잰다(2026-12-17 KV 한도 장애)."""
+        calls = []
+
+        def post(token, body):
+            calls.append(body)
+            zero = {"data": {"viewer": {"accounts": [{"workersInvocationsAdaptive": [{"sum": {"requests": 0}}],
+                                                      "kvOperationsAdaptiveGroups": []}]}}, "errors": None}
+            if len(calls) == 1:
+                return 200, zero, ""
+            return 200, self.GOOD, ""
+        keys = {"CF_ANALYTICS_TOKEN": TOKEN, "CF_ACCOUNT_ID": ACCT}
+        midnight = NOON - (NOON % 86400)          # 그날 00:00 UTC
+        first = U.cf_usage(self.root, midnight + 13, keys, post=post)
+        self.assertEqual(first["requests"], 0)
+        # 5분 뒤 — 아직은 첫 표본을 믿는다(10분 안)
+        U.cf_usage(self.root, midnight + 313, keys, post=post)
+        self.assertEqual(len(calls), 1)
+        # 11분 뒤 — 첫 표본(0)을 붙들지 않고 다시 묻는다
+        U.cf_usage(self.root, midnight + 700, keys, post=post)
+        self.assertEqual(len(calls), 2)
+        # 이제 값이 있으니 한 시간은 다시 묻지 않는다
+        U.cf_usage(self.root, midnight + 1800, keys, post=post)
+        self.assertEqual(len(calls), 2)
+
     def test_error_keeps_todays_numbers_and_says_why(self):
         keys = {"CF_ANALYTICS_TOKEN": TOKEN, "CF_ACCOUNT_ID": ACCT}
         U.cf_usage(self.root, NOON, keys, post=lambda t, b: (200, self.GOOD, ""))
