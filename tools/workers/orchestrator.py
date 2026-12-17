@@ -30,8 +30,8 @@ the GIL), with `--mode thread` fallback and per-worker timeout. Two finishers fo
 14. encoding_worker: UTF-8 corruption and NUL bytes fail; CRLF / missing final newline are info.
 15. warm_consistency_worker: WARM index integrity (dup IDs/tags, bad stamps, unknown types,
    chronology backjumps, tag coverage).
-16. hub_selfupdate_worker: 4-AI 허브 설치본(~/4ai-hub)이 있는 호기(오라클)에서만, 이 저장소 사본의
-   허브 코드와 다르면 `4ai.py selfupdate`(시험 통과 시에만 교체 · 실패 시 되돌림)를 백그라운드로 띄운다.
+16. hub_selfupdate_worker: 4-AI 허브 설치본(~/AI-hub)이 있는 호기(오라클)에서만, 이 저장소 사본의
+   허브 코드와 다르면 `ai_hub_cli.py selfupdate`(시험 통과 시에만 교체 · 실패 시 되돌림)를 백그라운드로 띄운다.
    설치본이 없는 곳(GitHub 러너 · 개발 PC)에서는 아무것도 하지 않는다.
 """
 from __future__ import annotations
@@ -765,13 +765,13 @@ def warm_consistency_worker() -> dict:
     }
 
 
-HUB_SOURCE = ROOT / "tools" / "4ai-hub"
+HUB_SOURCE = ROOT / "tools" / "AI-hub"
 _SELFUPDATE_OFF = ("0", "off", "no", "false")
 _spawn = subprocess.Popen  # 시험에서 바꿔 끼운다
 
 
 def _hub_target() -> Path:
-    return Path(os.environ.get("FOURAI_ROOT") or (Path.home() / "4ai-hub")).expanduser()
+    return Path(os.environ.get("FOURAI_ROOT") or (Path.home() / "AI-hub")).expanduser()
 
 
 def hub_selfupdate_worker() -> dict:
@@ -784,16 +784,16 @@ def hub_selfupdate_worker() -> dict:
     """
     base = {"worker": "hub_selfupdate_worker", "ok": True}
     target = _hub_target()
-    if not ((target / "4ai.py").is_file() and (target / "config.json").is_file()):
+    if not ((target / "ai_hub_cli.py").is_file() and (target / "config.json").is_file()):
         return {**base, "action": "not_installed"}
     if (os.environ.get("FOURAI_SELFUPDATE", "1").strip().lower() in _SELFUPDATE_OFF
             or (target / "STOPPED").exists() or (target / "NO_SELFUPDATE").exists()):
         return {**base, "action": "disabled"}
-    if not (HUB_SOURCE / "4ai.py").is_file():
+    if not (HUB_SOURCE / "ai_hub_cli.py").is_file():
         return {**base, "ok": False, "action": "no_source"}
     if str(HUB_SOURCE) not in sys.path:
         sys.path.insert(0, str(HUB_SOURCE))
-    from four_ai_hub import selfupdate as SU  # noqa: E402 - 허브 코드는 이 저장소 사본에서 읽는다
+    from ai_hub import selfupdate as SU  # noqa: E402 - 허브 코드는 이 저장소 사본에서 읽는다
 
     plan = SU.plan(HUB_SOURCE, target)
     info = {"build": SU.build_id(target), "source_build": SU.build_id(HUB_SOURCE),
@@ -802,7 +802,7 @@ def hub_selfupdate_worker() -> dict:
         return {**base, "ok": False, "action": "no_source", **info}
     if not plan["changed"]:
         return {**base, "action": "none", **info}
-    cmd = [sys.executable, "-B", str(HUB_SOURCE / "4ai.py"), "selfupdate",
+    cmd = [sys.executable, "-B", str(HUB_SOURCE / "ai_hub_cli.py"), "selfupdate",
            "--source", str(HUB_SOURCE), "--target", str(target), "--restart-serve"]
     if shutil.which("timeout"):
         cmd = ["timeout", "900"] + cmd
