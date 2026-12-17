@@ -41,6 +41,10 @@ SAMPLE_FILE = "usage-sample.json"
 CF_FILE = "cf-usage.json"
 CF_EVERY_S = 3600
 CF_STALE_S = 3 * 3600
+# 날이 바뀐 직후(UTC 00:00)에 잰 0 은 아직 쌓이기 전의 값이다 — 한 시간 동안 0 을 붙들면
+# 실제로는 한도를 넘겨 가며 쓰고 있어도 0/90000 으로 보인다(2026-12-17 KV 읽기 10만 초과 장애).
+CF_EARLY_S = 600          # 이 시각 전에 잰 표본은 '첫 표본'
+CF_EARLY_RECHECK_S = 600  # 첫 표본을 믿는 시간은 10분까지
 CF_GQL = "https://api.cloudflare.com/client/v4/graphql"
 HOT_PCT = 70
 PROCS = (("relay_worker", "relay_worker.py"), ("gemini_worker", "gemini_worker.py"),
@@ -277,10 +281,12 @@ def cf_usage(root, now: float, keys: dict, post=_post_gql, force: bool = False) 
     cached = _read_json(path)
     day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
     at = cached.get("checked_at")
-    if (not force and cached.get("day") == day and isinstance(at, (int, float))
-            and 0 <= now - at < CF_EVERY_S):
-        return cached
     start = datetime.fromisoformat(day + "T00:00:00+00:00")
+    early = isinstance(at, (int, float)) and 0 <= at - start.timestamp() < CF_EARLY_S and not (
+        cached.get("requests") or any((cached.get("kv") or {}).values()))
+    if (not force and cached.get("day") == day and isinstance(at, (int, float))
+            and 0 <= now - at < (CF_EARLY_RECHECK_S if early else CF_EVERY_S)):
+        return cached
     body = {"query": CF_QUERY, "variables": {
         "acct": keys["CF_ACCOUNT_ID"].strip(), "day": day,
         "start": start.isoformat().replace("+00:00", "Z"),
