@@ -115,6 +115,10 @@ def main():
         if pred_delta >= 0.3 and actual >= last_cal:
             actual_delta = actual - last_cal
             ratio = max(0.50, min(2.50, actual_delta / pred_delta))
+            # 소표본 완화(2026-12-19): 예측 누적이 작은 창(12-18 14:46 calibrate 44 — 직전 보정 68분 뒤,
+            # 예측 1.02%p 대 실제 +3%p)에서는 기록 안 된 대화 턴이 끼어 비율이 2.5 로 튀어 hourly 배율이
+            # 1.9배로 부풀었다. 누적 6%p 이상이면 그대로, 그보다 작으면 표본 크기에 비례해서만 반영한다.
+            ratio = 1.0 + (ratio - 1.0) * min(1.0, pred_delta / 6.0)
             cm = d.setdefault("cost_mult", {})
             if ev_map:
                 total_w = sum(ev_map.values()) or 1.0
