@@ -45,7 +45,7 @@ COSTS_15X = {
     "heavy": 3.00,      # 무거운 브라우저/작업
     "subagent": 3.50,   # 브라우저 서브에이전트 1회 (12-09 2회 실측 보정)
 }
-COSTS_10X = {k: round(v * 1.25, 2) for k, v in COSTS_15X.items()}
+COSTS_10X = {k: round(v * 1.00, 2) for k, v in COSTS_15X.items()}  # 2026-12-17 실측 보정(1.25→1.00)
 COSTS_20X = {k: round(v * 0.75, 2) for k, v in COSTS_15X.items()}  # ~2026-12-16 2배 이벤트 기준
 
 def now_dt():
@@ -142,8 +142,8 @@ def main():
         ev_map = d.setdefault("events_since_cal", {})
         turns = int(d.get("turns_today", 0)) + 1
         d["turns_today"] = turns
-        # 대화가 길어질수록(턴 누적) 입력 토큰 증가분 반영 (최대 +80%)
-        ctx_factor = 1.0 + min(0.80, turns * 0.015)
+        # 대화가 길어질수록(턴 누적) 입력 토큰 증가분 반영 (감시 턴 누적 과대 반영 방지: 최대 +25%)
+        ctx_factor = 1.0 + min(0.25, turns * 0.004)
         raw_delta = 0.0
         for e in args.events:
             name = e.split(":", 1)[0] if ":" in e and e.split(":", 1)[1].isdigit() else e
