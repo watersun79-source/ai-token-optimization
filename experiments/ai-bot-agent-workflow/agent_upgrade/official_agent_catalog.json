@@ -1,0 +1,48 @@
+{
+  "schema": "AI_BOT_UPSTREAM_OFFICIAL_AGENT_INDEX_V1",
+  "source_kind": "Official GitHub repo file via connected GitHub read on 2026-11-29 KST",
+  "notice": "Indexes document/design patterns. No third-party code or dependencies vendored, installed, or run.",
+  "agents": [
+    {
+      "name": "LangGraph",
+      "license": "MIT",
+      "archived": false,
+      "selected_pattern": true,
+      "url": "https://github.com/langchain-ai/langgraph",
+      "license_url": "https://github.com/langchain-ai/langgraph/blob/main/LICENSE",
+      "github_blob_sha": "fc0602feecdd6748623c852ab534e1ca612673c7",
+      "readme_blob_sha": "97c31e9cb4d8fe56be8d768ce3eb5e22400e897e",
+      "integration": "flow control reference only; NOT installed"
+    },
+    {
+      "name": "CrewAI",
+      "license": "MIT",
+      "archived": false,
+      "selected_pattern": false,
+      "url": "https://github.com/crewAIInc/crewAI",
+      "license_url": "https://github.com/crewAIInc/crewAI/blob/main/LICENSE",
+      "github_blob_sha": "a6ee25527ec07201e4373fcbf89f128f304a6f2e",
+      "integration": "role separation reference only; model calls blocked"
+    },
+    {
+      "name": "smolagents",
+      "license": "Apache-2.0",
+      "archived": false,
+      "selected_pattern": false,
+      "url": "https://github.com/huggingface/smolagents",
+      "license_url": "https://github.com/huggingface/smolagents/blob/main/LICENSE",
+      "github_blob_sha": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "integration": "code execution agent not enabled without sandbox"
+    },
+    {
+      "name": "AutoGen",
+      "license": "MIT (code)",
+      "archived": true,
+      "selected_pattern": false,
+      "url": "https://github.com/microsoft/autogen",
+      "license_url": "https://github.com/microsoft/autogen/blob/main/LICENSE-CODE",
+      "github_blob_sha": "not independently read this task",
+      "integration": "archived; not adopted"
+    }
+  ]
+}
