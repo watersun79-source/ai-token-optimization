@@ -184,7 +184,9 @@ W-0179|2026-12-11T03:57:28+09:00|rule|모든 AI 매시 정각 협업·토론: 4-
 W-0180|2026-12-11T06:01:59+09:00|rule|유동 총 지휘자(피클·ChatGPT·Claude·Gemini 교대 가능) + 매시 정각 4-AI 원탁회의(문제·해결·최적화·기억·말투/iOS 스타일 공유) + 06:00 한 화면 통합 보고 #10586f6837bf|notes/inbox-2026-12-11.jsonl#L8
 W-0181|2026-12-11T06:04:56+09:00|rule|답변 끝 사용량 꼬리표 형식 변경: 📊 예상: NN% #f458f1a4b7cf|notes/inbox-2026-12-11.jsonl#L9
 W-0182|2026-12-11T08:07:43+09:00|rule|작업 제안·예상 소모 표기 시 '(예상 +N%p)' 대신 '(예상: N%)' 형식으로 고정 #e672f342f83f|notes/inbox-2026-12-11.jsonl#L10
-W-0183|2026-12-12T12:02:00+09:00|rule|어느 AI 앱에서 채팅·작업하든 그 AI가 핵심과 진행 작업을 /4ai/board(status·add·note)에 남겨 나머지 3개 AI가 같은 맥락을 실시간으로 나눠 보고, 강점/약점 매트릭스대로 약점 작업은 강점 AI에게 넘긴다 #773ad687fd45|notes/inbox-2026-12-12.jsonl#L1
-W-0184|2026-12-12T12:04:00+09:00|rule|피클 앱·Claude 앱·ChatGPT·Gemini 각각에서 사용자가 채팅·지시한 내용과 그 AI가 한 작업을 보드에 올려 4개 AI가 서로의 대화·작업을 공유한다(각 AI 지침에도 같은 문장을 넣는다) #b291f09be874|notes/inbox-2026-12-12.jsonl#L2
+W-0183|2026-12-12T12:02:00+09:00|rule|어느 AI 앱에서 notes/inbox-2026-12-19.jsonl·작업하든 그 AI가 핵심과 진행 작업을 /4ai/board(status·add·note)에 남겨 나머지 3개 AI가 같은 맥락을 실시간으로 나눠 보고, 강점/약점 매트릭스대로 약점 작업은 강점 AI에게 넘긴다 #773ad687fd45|notes/inbox-2026-12-12.jsonl#L1
+W-0184|2026-12-12T12:04:00+09:00|rule|피클 앱·Claude 앱·ChatGPT·Gemini 각각에서 사용자가 notes/inbox-2026-12-19.jsonl·지시한 내용과 그 AI가 한 작업을 보드에 올려 4개 AI가 서로의 대화·작업을 공유한다(각 AI 지침에도 같은 문장을 넣는다) #b291f09be874|notes/inbox-2026-12-12.jsonl#L2
 W-0185|2026-12-15T00:43:12+09:00|state|PR120(gemini 일시 503·429 경고 흔들림) main 병합(60464c8) 후 오라클 1·2호기 selfupdate 반영 완료(build 1ca086a05b12 in_sync True, gemini_worker 재기동), WARM 헤더·HOT 시각을 최신 항목에 맞춰 호기 테스트 4건(backup_audit·squad_telemetry·github_worker_squad·hot_warm_version) 복구 #9217d41560d3|notes/inbox-2026-12-15.jsonl#L1
 W-0186|2026-12-18T06:29:00+09:00|rule|뮤즈 실시간 소통: 보드 owner=muse + [즉시] 태그로 즉시 기상, 정형 인사는 1~3초 즉답, 답글은 보드 note([뮤즈])·SSE /ai/events, ack와 본작업 분리 #ee2fae76d8b6|notes/muse-realtime-rules-2026-12-18.md
+W-0187|2026-12-19T12:08:35+09:00|rule|피클·뮤즈 실시간 협업 6대 규칙 확정 및 보드 T216 동기화 #50d49163e476|notes/inbox-2026-12-19.jsonl
+W-0188|2026-12-20T04:02:11+09:00|decision|직제 변경(뮤즈 메인 팀장·피클 서브·피클앱은 피클 메인) 공용 기억 등록 #d5b363e54a9e|notes/inbox-2026-12-20.jsonl
