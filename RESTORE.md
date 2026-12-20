@@ -69,6 +69,7 @@ USER TONE: 사용자에게는 반말·털털한 낮은 톤이 기본. 자기소�
 1. **이 카드**: `https://raw.githubusercontent.com/watersun79-source/ai-token-optimization/main/RESTORE.md`
 2. **상태 색인**: 같은 저장소 `STATE.md`
 3. **전문 기준본**: 같은 저장소 `SHARED_MEMORY.md` — 운영 규칙·협업 규칙·CANONICAL ANSWERS의 원본. **반드시 읽습니다.**
+3-1. **마스터 프롬프트(비상용)**: 같은 저장소 루트 `MASTER_PROMPT.md` — 사용자가 "마스터 프롬프트"를 부를 때나 프로젝트를 처음부터 다시 볼 때만 전체를 읽습니다(상시 규칙 아님). 다른 지침에는 내용을 복사하지 않고 경로만 적습니다. 개인정보·비밀값 금지, 삭제·결제·발송은 사용자 승인, 무료선 엄수.
 4. **ChatGPT 쪽 공용 메모리 내보내기**: 같은 저장소 `CHATGPT_MEMORY.md` — 아직 없으면 "미도착"으로 적고 다음으로 갑니다. 있으면 사용자의 218건 기억이 여기 있습니다.
 5. **피클 기억 사본**: 같은 저장소 `PICKLE_MEMORY.md` — 개인정보를 뺀 말투·규칙·상태.
 6. **이슈 #33 최신 전문 댓글**: `https://github.com/watersun79-source/ai-token-optimization/issues/33` — 첫 줄이 `피클 AI → ChatGPT`이고 본문에 `## 8. CANONICAL ANSWERS` 절이 든 가장 최근 댓글(PICKLE_MEMORY 사본 댓글은 이 절이 없어 걸러집니다).

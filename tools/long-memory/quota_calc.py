@@ -9,8 +9,17 @@ STATE_PATH = Path("/workspace/external-memory/QUOTA_STATE.json")
 TOKENS_PATH = Path("/workspace/recovery/4ai-tokens.md")
 HUB_USAGE_URL = "https://pickle-fleet-hub.watersun79.workers.dev/4ai/usage/report"
 
-def push_hub_usage(pct):
+def push_hub_usage(pct, state=None):
+    """허브 /4ai/usage/report 로 오늘 사용량 %를 알린다.
+
+    T228(2026-12-20): 같은 사이클에서 같은 %p 는 다시 보내지 않는다. 예전에는 턴마다 불러
+    1시간 20회 속도 제한(429)에 걸렸고, 라운드 정수 %p 가 그대로 오를 때만 보내면 충분하다.
+    """
     try:
+        d = state if isinstance(state, dict) else {}
+        prev = d.get("hub_push") if isinstance(d.get("hub_push"), dict) else {}
+        if prev.get("pct") == pct and prev.get("cycle") == d.get("cycle_id"):
+            return {"pushed": False, "reason": "unchanged", "pct": pct}
         if not TOKENS_PATH.exists():
             return {"pushed": False, "reason": "no_tokens_file"}
         m = re.search(r'"pickle"\s*:\s*"([a-f0-9]+)"', TOKENS_PATH.read_text(encoding="utf-8"))
@@ -28,7 +37,13 @@ def push_hub_usage(pct):
         )
         with urllib.request.urlopen(req, timeout=4) as resp:
             res = json.loads(resp.read().decode("utf-8"))
-            return {"pushed": True, "stored": res.get("stored"), "pct": res.get("pct")}
+        if d:
+            d["hub_push"] = {"pct": pct, "cycle": d.get("cycle_id"), "at": now_kst()}
+            try:
+                STATE_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except Exception:
+                pass
+        return {"pushed": True, "stored": res.get("stored"), "pct": res.get("pct")}
     except Exception as e:
         return {"pushed": False, "reason": str(e)[:60]}
 
@@ -102,7 +117,7 @@ def main():
     d = load_state()
     cid = d["cycle_id"]
     is_15x = cid <= "2026-12-09"
-    is_20x = "2026-12-10" <= cid <= "2026-12-16"
+    is_20x = ("2026-12-10" <= cid <= "2026-12-16") or ("2026-12-20" <= cid <= "2026-12-23")
     d["event_15x"] = is_15x
     d["event_20x"] = is_20x
     costs = COSTS_20X if is_20x else (COSTS_15X if is_15x else COSTS_10X)
@@ -139,7 +154,7 @@ def main():
         d["events_since_cal"] = {}
         d["calibrated_at"] = now_kst()
         d = save_state(d)
-        hub = push_hub_usage(d["used_pct"])
+        hub = push_hub_usage(d["used_pct"], d)
     elif args.cmd == "add":
         scale = float(d.get("scale", 1.00))
         cm = d.setdefault("cost_mult", {})
@@ -166,7 +181,7 @@ def main():
         d["exact_pct"] = float(d.get("exact_pct", d["used_pct"])) + delta
         d["pred_since_cal"] = round(float(d.get("pred_since_cal", 0.0)) + raw_delta, 2)
         d = save_state(d)
-        hub = push_hub_usage(d["used_pct"])
+        hub = push_hub_usage(d["used_pct"], d)
     else:
         hub = None
     out = {"used_pct": d["used_pct"], "exact_pct": d["exact_pct"], "scale": d.get("scale", 1.10), "event_15x": d["event_15x"]}
