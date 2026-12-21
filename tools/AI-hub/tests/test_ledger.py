@@ -425,6 +425,15 @@ class TestPacing(unittest.TestCase):
         self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=noon))
         self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날
 
+    def test_line_is_capped_at_limit_late_in_day(self):
+        # 2026-12-21: 기준선 30 × 0.96 + 3 = 31.8 > 상한 30 — 상한에 닿았으면 늦은 시각에도 고르게 쓰기가 막아야 한다
+        late = self.day + 83000
+        self.use(29, late)
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=late))       # 한 자리 남음
+        self.use(1, late)
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))        # 30/30 — 예전에는 False
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날 풀림
+
     def test_only_daily_windows_and_known_resources(self):
         self.assertFalse(self.led.paced("copilot_claude"))  # 월 창은 고르게 하지 않는다
         self.assertFalse(self.led.paced("no_such"))
