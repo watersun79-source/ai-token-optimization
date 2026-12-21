@@ -198,7 +198,10 @@ class Ledger:
             row = self.Q.status(self.conn, {resource: spec}, now=t)[0]
             left = self.Q.reset_at(spec["window"], t) - t
             elapsed = max(0.0, min(1.0, 1.0 - left / 86400.0))
-            return float(row["used"]) >= float(spec["limit"]) * elapsed + PACE_BURST
+            limit = float(spec["limit"])
+            # 2026-12-21: 기준선(상한 × 지난 몫 + 버스트)이 저녁에 상한을 넘으면(claude 22 → 20:44 KST) 상한에 닿은 뒤에도
+            # False 가 돼 차례가 열렸다(쉼은 429 로만 생겨 blocked_all 도 0). 기준선을 상한으로 자른다.
+            return float(row["used"]) >= min(limit, limit * elapsed + PACE_BURST)
         except Exception:  # noqa: BLE001 - fail-open
             return False
 
