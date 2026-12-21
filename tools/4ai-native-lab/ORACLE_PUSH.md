@@ -1,0 +1,6 @@
+# Oracle push pilot (T17)
+GitHub signed PR event → HTTPS ingress → Oracle mailbox commit → thread wake → native Claude route, only if its existing eligible quota permits. No five-second network polling and no fallback model. The idle worker waits on a local event; a restart drains already committed work. Quota recovery needs an explicit local signal. A retryable or ambiguous Claude response never resubmits automatically.
+
+This PR ships a WSGI receiver and in-process wake worker, not a deployed endpoint. Validate the raw signature and scope, authenticate the originating native ChatGPT receipt, run one fenced Oracle consumer, and connect it to a trusted HTTPS ingress with body/time limits before enabling. Preserve the raw body and GitHub headers. GitHub deliveries to this draft have not been registered, and no public port, Worker, cron or native task has changed. Only opaque test identifiers go through the demonstration; no real tokens or task content.
+
+Production acceptance: one dedicated signed test event, one Oracle ingest receipt, one original Claude launch and reply, and one original ChatGPT Work return receipt. Replaying the same event must create no new run. Measure end-to-end latency separately from the local wake. If quota state or identity is unknown, keep pending or leave isolated. Do not use public issue #33 as the test channel.

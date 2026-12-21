@@ -1,0 +1,9 @@
+# T17: ChatGPT Work ↔ Claude Code direct pilot
+Status: offline contract only. No live trigger, endpoint, posting, paid usage, or scheduling change in this PR.
+
+1. A dedicated PR carries only fixed-format, non-sensitive markers; no task text. The inbound GitHub webhook receiver must authenticate raw bytes, verify repository and PR, allowlist a GitHub sender, and independently verify the originating ChatGPT Work run. A GitHub user ID by itself is not proof of app authorship. Use the immutable GitHub comment ID for replay protection.
+2. Once free headroom and billing protection are verified, invoke the existing, authorized Claude Code routine with the event ID and task reference. No redirects, retries, or substitute model; the routine token is scoped and supplied out of band. Anthropic HTTP 200 proves only that a Claude Code session was created.
+3. A trusted reader of that actual Claude Code session must verify the reply ID against the original session and event before publication. The example returns a marker but never posts. The separate return publisher must use a dedicated PR, persist/reconcile the comment ID before any retry, and never include private output. The Work trigger is specific to that PR and must ignore request markers, unrelated comments and duplicate reply markers. Confirm the actual Work receipt before claiming round-trip delivery.
+4. Do not enable a live pilot until both original receipt readers, the trigger authorization, and Claude included-usage mode are verified. No new subscription, token issuance, or extra usage billing. Keep all existing schedules, Pickle, Gemini, and production unchanged.
+
+References: [OpenAI event-triggered tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt), [Anthropic routine Fire](https://platform.claude.com/docs/en/api/claude-code/routines-fire), [GitHub signed deliveries](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
