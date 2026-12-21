@@ -31,7 +31,7 @@ def get_task(tok, tid):
 def _is_ack(state, note):
     return state in ("doing", "done") or "[뮤즈]" in (note or "")
 
-def wait_task(tok, tid, timeout_s=240, t0=None):
+def wait_task(tok, tid, timeout_s=240, t0=None, ack_only=False):
     t0 = t0 or time.time()
     deadline = t0 + timeout_s
     tid_u = str(tid).upper()
@@ -51,6 +51,8 @@ def wait_task(tok, tid, timeout_s=240, t0=None):
             if st["ack_s"] is None and _is_ack(state, note):
                 st["ack_s"] = now
                 st["ack_src"] = source
+                if ack_only:
+                    done_ev.set()
             if state == "done" and st["done_s"] is None:
                 st["done_s"] = now
                 st["done_src"] = source
@@ -120,6 +122,9 @@ def wait_task(tok, tid, timeout_s=240, t0=None):
         done_ev.wait(0.05)
 
     with lock:
+        if st["done_s"] is None and ack_only and st["ack_s"] is not None:
+            return {"ok": True, "id": tid, "state": "acked", "ack_s": st["ack_s"], "done_s": None,
+                    "ack_src": st["ack_src"], "done_src": None, "note": st["note"], "events": st["events"]}
         if st["done_s"] is not None:
             return {"ok": True, "id": tid, "state": "done", "ack_s": st["ack_s"], "done_s": st["done_s"],
                     "ack_src": st["ack_src"], "done_src": st["done_src"], "note": st["note"],
@@ -133,10 +138,11 @@ def main():
     ap.add_argument("--note", default="", help="Task note")
     ap.add_argument("--wait-id", help="Wait on existing task id")
     ap.add_argument("--timeout", type=int, default=240)
+    ap.add_argument("--ack-only", action="store_true", help="ack 받는 즉시 반환(완료는 감시 슬롯이 추적)")
     args = ap.parse_args()
     tok = load_token()
     if args.wait_id:
-        print(json.dumps(wait_task(tok, args.wait_id, args.timeout), ensure_ascii=False))
+        print(json.dumps(wait_task(tok, args.wait_id, args.timeout, ack_only=args.ack_only), ensure_ascii=False))
         return
     if not args.title:
         raise SystemExit("--title or --wait-id required")
@@ -160,7 +166,7 @@ def main():
     if not tid:
         print(json.dumps({"ok": False, "error": "no_id", "post": res}, ensure_ascii=False))
         return
-    out = wait_task(tok, tid, args.timeout, t0)
+    out = wait_task(tok, tid, args.timeout, t0, ack_only=args.ack_only)
     out["post_s"] = post_s
     out["duplicate"] = res.get("duplicate", False)
     print(json.dumps(out, ensure_ascii=False))
