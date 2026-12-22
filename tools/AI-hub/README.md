@@ -13,6 +13,7 @@
 |---|---|
 | `ai_hub_cli.py` | CLI — `read`·`status`·`round`·`submit`·`serve`·`guide`·`pull`·`push`·`verify` |
 | `gemini_worker.py` | gemini 차례를 무료 API 로 수 초 만에 제출하는 상시 폴링 워커(10초). 코드가 바뀌면 스스로 다시 뜬다 |
+| `claude_fire_watcher.py` | 1호기 상시 워커 — claude 차례가 열렸거나 호기 장애가 새로 감지될 때만 Claude 예약 작업을 Fire 로 깨운다(최소 간격 · 일일 상한 24 · 쿨다운 · 킬 스위치). 비밀값은 `~/.claude_fire_env`(600)에만. 배포: `CLAUDE_FIRE_WATCHER_DEPLOY.md` |
 | `pickle_turn.py` | gemini(3/4) 직후 pickle(4/4) 턴을 그 자리에서 채워 즉시 완주 |
 | `ai_hub/schema.py` | 제출 스키마·정규화·개인정보 치환 |
 | `ai_hub/consensus.py` | 묶음(cluster)·교차 합의·충돌 감지 |
