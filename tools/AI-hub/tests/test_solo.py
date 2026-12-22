@@ -83,6 +83,8 @@ class TestPick(unittest.TestCase):
         self.assertIn("자세히: Gemini · Workers AI 만", p)
         self.assertIn("개인정보", p)
         self.assertIn('{"answer":"답"}', p)
+        self.assertIn("조사 · 요약 · 교차검증만", p)                         # Gemini 몫 범위(피클 결정)
+        self.assertNotIn("조사 · 요약 · 교차검증만", S.prompt(TASKS[1], "chatgpt"))
         self.assertEqual(S.answer_of('{"answer": "  가  나 "}'), "가 나")
         self.assertEqual(S.answer_of("그냥 글\n둘째 줄"), "그냥 글 둘째 줄")
         self.assertEqual(S.answer_of(None), "")
@@ -118,6 +120,16 @@ class TestRun(SoloCase):
         self.assertEqual(self.go(fake, now=1000.0 + S.GAP_S - 1)["action"], "wait")
         self.assertEqual(len(fake.calls), 3)                      # 10분 안에는 판도 다시 보지 않는다
         self.assertEqual(self.go(fake, agent="chatgpt", now=1001.0)["id"], "T6")   # 다른 AI 는 따로 센다
+
+    def test_wake_skips_ten_minute_gap_once_but_keeps_two_minutes(self):
+        fake = FakeWorker()
+        self.assertEqual(self.go(fake, now=1000.0)["action"], "done")
+        self.assertTrue(S.wake(self.root, "gemini", now=1050.0))
+        self.assertEqual(self.go(fake, now=1000.0 + S.WAKE_MIN_S - 1)["action"], "wait")   # 2분은 지킨다
+        out = self.go(fake, now=1000.0 + S.WAKE_MIN_S + 1)
+        self.assertNotEqual(out["action"], "wait")                                         # 깨우기로 10분 건너뜀
+        self.assertEqual(self.go(fake, now=1000.0 + S.WAKE_MIN_S + 200)["action"], "wait")  # 한 번만
+        self.assertFalse(S.wake(self.root, "claude"))
 
     def test_quota_defers_without_writing(self):
         fake = FakeWorker()
