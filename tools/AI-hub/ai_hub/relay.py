@@ -16,7 +16,8 @@
     :20·:50 selfupdate)은 그대로 — 웹훅이 빠지면 크론이 폴링 백업이다.
   · 판 이벤트 주제 큐(type=evt, topic=board, 2026-12-23 PR-B · fleet-hub docs/DO_WS_EXTENSION.md):
     AI 가 받을 todo 일이 판에 오면 evt-inbox.jsonl 에 적고 evt_ack 한다. owner=pickle 이면 피클 인수인계 큐에 넣는다
-    ([즉시]=warn). chatgpt·claude·gemini 는 기록만(깨우기는 PR-C — Fire 감시 · Gemini 워커가 판 일을 받는 길이 아직 없다).
+    ([즉시]=warn). owner=gemini 면 solo.wake 로 Gemini 단독 일(조사 · 요약 · 교차검증)을 10분 간격 없이 곧 돌게 한다(PR-C).
+    chatgpt·claude 는 기록만(claude 깨우기는 h1 로컬 Fire 감시를 고쳐야 해서 보류).
     끄기 FOURAI_EVT=0(caps 에서 뺌). 5분 판 감시는 그대로 — 폴링 백업.
 
 지키미(ensure) — 회차마다(1호기 10분 · 2호기 30분) 부른다
@@ -314,7 +315,7 @@ class Relay:
 
     def _evt(self, items) -> None:
         """판 이벤트(topic=board) → evt-inbox.jsonl · evt_ack. owner=pickle 은 피클 인수인계 큐로."""
-        ids, n_pickle = [], 0
+        ids, n_pickle, n_gemini = [], 0, 0
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict) or not it.get("id") or it.get("topic") != "board":
                 continue
@@ -327,13 +328,20 @@ class Relay:
                    "title": title or None, "rx_at": _now_iso(self.clock())}
             _append_capped(self.root / EVT_INBOX, rec)
             ids.append(rec["id"])
+            if owner == "gemini" and bid:
+                try:
+                    from . import solo as SO
+                    if SO.wake(self.root, "gemini", now=self.clock()):
+                        n_gemini += 1
+                except Exception:  # noqa: BLE001 - 깨우기 실패는 10분 간격이 메운다
+                    pass
             if owner == "pickle" and bid:
                 HO.push(self.root, "board", f"board:{bid}",
                         f"[판 {bid}{' · 즉시' if rec['urgent'] else ''}] {title or '(제목 없음)'} (get_board 로 확인)",
                         level="warn" if rec["urgent"] else "info", node=self.node)
                 n_pickle += 1
         if ids:
-            log(self.root, {"event": "evt", "topic": "board", "n": len(ids), "pickle": n_pickle})
+            log(self.root, {"event": "evt", "topic": "board", "n": len(ids), "pickle": n_pickle, "gemini_wake": n_gemini})
             self.send({"type": "evt_ack", "ids": ids, "node": self.node})
 
     def _wake_selfupdate(self) -> None:

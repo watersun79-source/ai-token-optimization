@@ -174,6 +174,17 @@ class TestRelayMessages(Base):
                                                         "data": {"board_id": "T9", "owner": "pickle"}}]}))
         self.assertEqual(len(HO.listing(self.root)["items"]), 1)   # 같은 판 항목은 한 항목
 
+    def test_evt_gemini_item_wakes_solo(self):
+        clock = [T]
+        rl = R.Relay(self.root, "h1", lambda m: None, environ={}, clock=lambda: clock[0], threaded=False,
+                     spawn=lambda c: None)
+        rl.handle(json.dumps({"type": "evt", "items": [{"id": "e9", "topic": "board",
+                                                        "data": {"board_id": "T11", "owner": "gemini", "state": "todo"}}]}))
+        from ai_hub import board as BD
+        self.assertEqual(BD._read_mark(self.root).get("solo_gemini_wake"), T)
+        self.assertEqual(HO.listing(self.root)["items"], [])            # gemini 일은 인수인계 큐에 넣지 않는다
+        self.assertIn('"gemini_wake": 1', (self.root / R.LOG).read_text(encoding="utf-8"))
+
     def test_evt_caps_toggle(self):
         self.assertIn("evt:board", R.caps({}))
         self.assertNotIn("evt:board", R.caps({"FOURAI_EVT": "0"}))

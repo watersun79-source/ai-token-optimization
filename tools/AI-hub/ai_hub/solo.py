@@ -11,6 +11,9 @@
   · ChatGPT 는 허브 크론(ai_hub_cli.py round --pipeline)이 회차 뒤에, Gemini 는 상주 워커(gemini_worker.py)가 쉬는 틈에 부른다.
   · Claude · 피클 몫은 여기서 하지 않는다 — Claude 는 예약 루틴, 피클은 10분 점검(brief.board.for_pickle)이 본다.
   · FOURAI_BOARD=0 또는 FOURAI_SOLO=0 이면 끈다(시험 helpers 는 FOURAI_BOARD=0 — 실제 판 · 실제 AI 를 부르지 않는다).
+  · 깨우기(2026-12-23 PR-C): 판 이벤트(relay evt:board)로 그 AI 몫 todo 가 오면 wake() 표시를 남긴다 → 다음 호출에서
+    10분 간격을 한 번 건너뛴다(직전 처리 뒤 WAKE_MIN_S=2분은 지킨다). 5분 판 감시 · 10분 간격은 그대로 백업.
+  · Gemini 몫은 조사 · 요약 · 교차검증만(2026-12-23 피클 결정) — 실행 · 변경 요청은 하지 않고 그렇게 답한다.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from . import board as B
 from .bridge import _config, _request
 
 GAP_S = 600
+WAKE_MIN_S = 120
 NOTE_MAX = 400
 ANSWER_MAX = 380
 AGENTS = ("chatgpt", "gemini")
@@ -30,6 +34,20 @@ NAME = {"chatgpt": "ChatGPT", "gemini": "Gemini"}
 
 def enabled() -> bool:
     return B.enabled() and os.environ.get("FOURAI_SOLO", "1").strip() not in ("0", "false", "off", "no")
+
+
+def wake(root, agent: str, now: float | None = None) -> bool:
+    """판 이벤트가 그 AI 몫 todo 를 알렸다 — 다음 run 이 10분 간격을 한 번 건너뛰게 표시만 남긴다."""
+    if agent not in AGENTS:
+        return False
+    B._write_mark(root, **{f"solo_{agent}_wake": time.time() if now is None else float(now)})
+    return True
+
+
+SCOPE = {
+    "gemini": "Gemini 몫은 조사 · 요약 · 교차검증만 한다. 실행 · 변경 · 발송 · 결제 · 가입 · 코드나 설정 수정 요청이면 하지 않고, "
+              "그 일에 필요한 조사 · 요약 · 검증 결과만 쓰고 '실행은 담당 AI·사용자 몫'이라고 한 줄 덧붙인다.\n",
+}
 
 
 def pick(tasks: list, agent: str) -> dict | None:
@@ -95,6 +113,7 @@ def prompt(task: dict, agent: str, web: dict | None = None) -> str:
         f"일: {str(task.get('title') or '').strip()}\n"
         + (f"자세히: {detail[:400]}\n" if detail else "")
         + page
+        + SCOPE.get(agent, "")
         + "규칙: 한국어로 350자 안에서, 바로 쓸 수 있는 답만 쓴다. 모르거나 확인이 필요하면 그렇다고 하고 확인할 방법을 "
         "한 줄로 적는다. 개인정보(이름·전화·주소·계좌)는 쓰지 않는다. 결제 · 가입 · 발송은 하지 않는다. 내보내기 전 교차 PASS/FAIL 4문항(사실 일치·간결/형식·과거 실패 회피·무수정 전달 가능)으로 자체 검수한다.\n"
         'JSON 하나만 출력한다: {"answer":"답"}'
@@ -145,7 +164,10 @@ def run(root, agent: str, ready, ask, keys_path=None, now: float | None = None) 
         return {"action": "no_bridge"}
     t = time.time() if now is None else now
     key = f"solo_{agent}_at"
-    if t - float(B._read_mark(root).get(key) or 0) < GAP_S:
+    mark = B._read_mark(root)
+    last = float(mark.get(key) or 0)
+    woke = float(mark.get(f"solo_{agent}_wake") or 0) > last and t - last >= WAKE_MIN_S
+    if t - last < GAP_S and not woke:
         return {"action": "wait"}
     if B._cooling(root, t):
         return {"action": "cooling"}
