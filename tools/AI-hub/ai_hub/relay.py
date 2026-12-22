@@ -14,6 +14,10 @@
     이 저장소(ai-token-optimization) main push 면 저장소 사본 동기화(git pull --ff-only) + selfupdate 를 바로 띄운다
     (5분에 한 번까지 · FOURAI_GH_WAKE=0 이면 안 띄움 · FOURAI_GH=0 이면 caps 에서 뺌). 크론(:05·:35 동기화 ·
     :20·:50 selfupdate)은 그대로 — 웹훅이 빠지면 크론이 폴링 백업이다.
+  · 판 이벤트 주제 큐(type=evt, topic=board, 2026-12-23 PR-B · fleet-hub docs/DO_WS_EXTENSION.md):
+    AI 가 받을 todo 일이 판에 오면 evt-inbox.jsonl 에 적고 evt_ack 한다. owner=pickle 이면 피클 인수인계 큐에 넣는다
+    ([즉시]=warn). chatgpt·claude·gemini 는 기록만(깨우기는 PR-C — Fire 감시 · Gemini 워커가 판 일을 받는 길이 아직 없다).
+    끄기 FOURAI_EVT=0(caps 에서 뺌). 5분 판 감시는 그대로 — 폴링 백업.
 
 지키미(ensure) — 회차마다(1호기 10분 · 2호기 30분) 부른다
   disabled   FOURAI_RELAY=0
@@ -63,6 +67,8 @@ GH_WAKE = "gh-wake.json"
 GH_INBOX_MAX = 256 * 1024   # 넘으면 뒤쪽 절반만 남긴다
 GH_WAKE_MIN_S = 300         # 웹훅이 몰려도 selfupdate 는 5분에 한 번까지
 GH_SELF_REPO = "watersun79-source/ai-token-optimization"
+EVT_INBOX = "evt-inbox.jsonl"
+EVT_BOARD_OWNERS = ("claude", "gemini", "chatgpt", "pickle")
 GH_FIELDS = ("id", "delivery", "event", "repo", "ref", "after", "before", "commits", "forced", "deleted",
              "default_branch", "action", "number", "merged", "draft", "head", "head_ref", "base_ref", "title", "ts")
 _OFF = ("0", "false", "no", "off")
@@ -168,6 +174,8 @@ def caps(environ=None) -> list[str]:
     out = ["fetch", "memory"]
     if str(_env(environ).get("FOURAI_GH", "1")).strip().lower() not in _OFF:
         out.append("gh")   # GitHub 웹훅 큐를 받는다(2026-12-23)
+    if str(_env(environ).get("FOURAI_EVT", "1")).strip().lower() not in _OFF:
+        out.append("evt:board")   # 판 이벤트 주제 큐(2026-12-23 PR-B)
     if B.browser_python(environ):
         out.append("render")
     if K._creds()["configured"] and K.cli(environ):
@@ -221,6 +229,8 @@ class Relay:
             self._memory(msg.get("notes"))
         elif kind == "gh":
             self._gh(msg.get("items"))
+        elif kind == "evt":
+            self._evt(msg.get("items"))
 
     def _job(self, msg: dict) -> None:
         jid = str(msg.get("id") or "")[:64]
@@ -301,6 +311,30 @@ class Relay:
             self.send({"type": "gh_ack", "ids": ids, "node": self.node})
         if wake:
             self._wake_selfupdate()
+
+    def _evt(self, items) -> None:
+        """판 이벤트(topic=board) → evt-inbox.jsonl · evt_ack. owner=pickle 은 피클 인수인계 큐로."""
+        ids, n_pickle = [], 0
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict) or not it.get("id") or it.get("topic") != "board":
+                continue
+            d = it.get("data") if isinstance(it.get("data"), dict) else {}
+            owner = d.get("owner") if d.get("owner") in EVT_BOARD_OWNERS else None
+            bid = "".join(ch for ch in str(d.get("board_id") or "") if ch.isalnum() or ch == "-")[:12]
+            title = " ".join(str(d.get("title") or "").split())[:80]
+            rec = {"id": str(it["id"])[:40], "topic": "board", "board_id": bid or None, "owner": owner,
+                   "state": str(d.get("state") or "")[:12] or None, "urgent": d.get("urgent") is True,
+                   "title": title or None, "rx_at": _now_iso(self.clock())}
+            _append_capped(self.root / EVT_INBOX, rec)
+            ids.append(rec["id"])
+            if owner == "pickle" and bid:
+                HO.push(self.root, "board", f"board:{bid}",
+                        f"[판 {bid}{' · 즉시' if rec['urgent'] else ''}] {title or '(제목 없음)'} (get_board 로 확인)",
+                        level="warn" if rec["urgent"] else "info", node=self.node)
+                n_pickle += 1
+        if ids:
+            log(self.root, {"event": "evt", "topic": "board", "n": len(ids), "pickle": n_pickle})
+            self.send({"type": "evt_ack", "ids": ids, "node": self.node})
 
     def _wake_selfupdate(self) -> None:
         if str(_env(self.env).get("FOURAI_GH_WAKE", "1")).strip().lower() in _OFF:
