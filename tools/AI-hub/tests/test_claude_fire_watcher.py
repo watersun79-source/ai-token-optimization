@@ -256,3 +256,117 @@ class Guards(unittest.TestCase):
 
 if __name__ == "__main__":
     sys.exit(unittest.main())
+
+
+class BoardWake(unittest.TestCase):
+    """2026-12-23 PR-C — relay 가 남긴 evt-inbox.jsonl 의 claude · [즉시] · todo 판 일로 한 번 깨운다."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.inbox = d / "evt-inbox.jsonl"
+        self.saved = {k: getattr(cfw, k) for k in ("EVT_INBOX", "OFF_PATH", "http_json", "local_pipeline",
+                                                    "fire", "record_fire", "log", "load_env", "BOARD_ON")}
+        self.current = "gemini"
+        self.fires = []
+        self.fire_ok = True
+        cfw.EVT_INBOX = self.inbox
+        cfw.OFF_PATH = d / "off-not-there"
+        cfw.BOARD_ON = True
+        healthy = {"nodes": {"h1": {"ok": True, "tests_ok": True, "age_s": 10},
+                             "h2": {"ok": True, "tests_ok": True, "age_s": 10}}}
+
+        def http_json(url, timeout=20):
+            if url.endswith("/4ai/state"):
+                return True, {"round_id": "r4-X", "pipeline_at": "2026-12-23T05:00:00+09:00",
+                              "pipeline": {"id": "p1", "current": self.current, "progress": "2/4"}}
+            return True, healthy
+        cfw.http_json = http_json
+        cfw.local_pipeline = lambda: {}
+        cfw.record_fire = lambda **kw: True
+        cfw.log = lambda event: None
+        cfw.load_env = lambda: {"FOURAI_CLAUDE_TOKEN": "slot-xyz"}
+
+        def fire(kind, text, env):
+            self.fires.append((kind, text))
+            return self.fire_ok, {"http": 200 if self.fire_ok else 500}
+        cfw.fire = fire
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(cfw, k, v)
+        self.tmp.cleanup()
+
+    def write(self, *recs):
+        with open(self.inbox, "a", encoding="utf-8") as fh:
+            for r in recs:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    def rec(self, bid, owner="claude", urgent=True, state="todo", title="웹훅 확인"):
+        return {"id": "e-" + bid, "topic": "board", "board_id": bid, "owner": owner, "state": state,
+                "urgent": urgent, "title": title}
+
+    def test_urgent_claude_todo_fires_once_with_board_task(self):
+        self.write(self.rec("T9", owner="gemini"), self.rec("T10", urgent=False), self.rec("T11", state="doing"),
+                   self.rec("T12"))
+        st = {}
+        out = cfw.check_once(st)
+        self.assertEqual(out["action"], "fired")
+        self.assertEqual(out["board"], "T12")
+        kind, text = self.fires[0]
+        self.assertEqual(kind, "board")
+        self.assertIn("BOARD_TASK=T12", text)
+        self.assertIn("FOURAI_CLAUDE_TOKEN=slot-xyz", text)
+        self.assertEqual(st["board_seen"], ["T12"])
+        st["last_fire_ts"] = 0                                   # 전역 최소 간격은 따로 시험한다
+        out = cfw.check_once(st)
+        self.assertEqual(len(self.fires), 1)                     # 같은 판 일은 다시 쏘지 않는다
+        self.assertNotEqual(out["action"], "fired")
+
+    def test_board_gap_and_reserve(self):
+        self.write(self.rec("T1"), self.rec("T2"))
+        st = {}
+        cfw.check_once(st)
+        st["last_fire_ts"] = 0
+        out = cfw.check_once(st)
+        self.assertEqual(len(self.fires), 1)
+        self.assertTrue(out["why"].startswith("board_gap_"))     # 판 발사 사이 30분
+        st["board_last_ts"] = 0
+        st["count"] = cfw.DAILY_CAP - cfw.BOARD_RESERVE
+        out = cfw.check_once(st)
+        self.assertEqual(len(self.fires), 1)
+        self.assertEqual(out["why"], "board_reserve")           # 하루 상한에서 파이프라인 몫을 남긴다
+
+    def test_claude_turn_takes_precedence_and_switch_off(self):
+        self.write(self.rec("T5"))
+        self.current = "claude"
+        out = cfw.check_once({})
+        self.assertEqual(self.fires[0][0], "turn")
+        self.assertNotIn("board", out)
+        self.current = "gemini"
+        self.fires.clear()
+        cfw.BOARD_ON = False
+        out = cfw.check_once({})
+        self.assertEqual(self.fires, [])
+
+    def test_failed_board_fire_gives_up_after_max_attempts(self):
+        self.write(self.rec("T7"))
+        self.fire_ok = False
+        st = {}
+        for _ in range(cfw.MAX_ATTEMPTS):
+            st["last_fire_ts"] = 0
+            st["board_last_ts"] = 0
+            st["backoff_until"] = 0
+            cfw.check_once(st)
+        self.assertEqual(len(self.fires), cfw.MAX_ATTEMPTS)
+        self.assertIn("T7", st["board_seen"])                   # 접고 매시 협업 예약에 맡긴다
+        st.update(last_fire_ts=0, board_last_ts=0, backoff_until=0)
+        cfw.check_once(st)
+        self.assertEqual(len(self.fires), cfw.MAX_ATTEMPTS)
+
+    def test_missing_inbox_and_bad_ids_are_ignored(self):
+        self.assertIsNone(cfw.board_pending({}))
+        self.write({"owner": "claude", "urgent": True, "state": "todo", "board_id": "../x"}, "not json")
+        with open(self.inbox, "a", encoding="utf-8") as fh:
+            fh.write("{broken\n")
+        self.assertIsNone(cfw.board_pending({}))
