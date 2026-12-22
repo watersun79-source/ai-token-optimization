@@ -88,6 +88,69 @@ class TestRelayMessages(Base):
         rl.handle(json.dumps({"type": "memory", "notes": [{"id": "n1", "agent": "chatgpt", "text": "again"}]}))
         self.assertEqual(len(HO.listing(self.root)["items"]), 1)  # 같은 메모 id 는 한 항목
 
+    def test_gh_items_go_to_inbox_acked_and_main_push_wakes_selfupdate_once(self):
+        clock = [T]
+        sent, spawned = [], []
+        rl = R.Relay(self.root, "h1", sent.append, environ={}, clock=lambda: clock[0], threaded=False,
+                     spawn=spawned.append)
+        push = {"id": "g1", "delivery": "d-1", "event": "push", "repo": R.GH_SELF_REPO, "ref": "refs/heads/main",
+                "after": "b" * 40, "commits": 2, "secret": "x"}
+        pr = {"id": "g2", "event": "pull_request", "repo": "watersun79-source/fleet-hub", "action": "opened",
+              "number": 7, "title": "  여러   칸  제목  "}
+        rl.handle(json.dumps({"type": "gh", "items": [push, pr, {"no": "id"}]}))
+        self.assertEqual(sent, [{"type": "gh_ack", "ids": ["g1", "g2"], "node": "h1"}])
+        lines = [json.loads(x) for x in (self.root / R.GH_INBOX).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["id"] for x in lines], ["g1", "g2"])
+        self.assertNotIn("secret", lines[0])          # 아는 칸만 적는다
+        self.assertEqual(lines[1]["title"], "여러 칸 제목")
+        self.assertEqual(len(spawned), 1)              # 이 저장소 main push → 깨우기 한 번
+        self.assertIn("selfupdate", spawned[0][-1])
+        self.assertIn("git pull --ff-only", spawned[0][-1])
+        clock[0] = T + 60
+        rl.handle(json.dumps({"type": "gh", "items": [{**push, "id": "g3"}]}))
+        self.assertEqual(len(spawned), 1)              # 5분 안 두 번째는 건너뜀(크론이 백업)
+        clock[0] = T + R.GH_WAKE_MIN_S + 1
+        rl.handle(json.dumps({"type": "gh", "items": [{**push, "id": "g4"}]}))
+        self.assertEqual(len(spawned), 2)
+        log = (self.root / R.LOG).read_text(encoding="utf-8")
+        self.assertIn('"event": "gh_wake"', log)
+        self.assertIn('"skip": "recent"', log)
+
+    def test_gh_other_repo_branch_or_delete_does_not_wake(self):
+        spawned = []
+        rl = R.Relay(self.root, "h1", lambda m: None, environ={}, threaded=False, spawn=spawned.append)
+        rl.handle(json.dumps({"type": "gh", "items": [
+            {"id": "a", "event": "push", "repo": "watersun79-source/fleet-hub", "ref": "refs/heads/main"},
+            {"id": "b", "event": "push", "repo": R.GH_SELF_REPO, "ref": "refs/heads/feature"},
+            {"id": "c", "event": "push", "repo": R.GH_SELF_REPO, "ref": "refs/heads/main", "deleted": True},
+            {"id": "d", "event": "pull_request", "repo": R.GH_SELF_REPO, "ref": "refs/heads/main", "merged": True}]}))
+        self.assertEqual(spawned, [])
+
+    def test_gh_wake_can_be_turned_off_and_spawn_errors_are_contained(self):
+        push = {"id": "g1", "event": "push", "repo": R.GH_SELF_REPO, "ref": "refs/heads/main"}
+        spawned = []
+        rl = R.Relay(self.root, "h1", lambda m: None, environ={"FOURAI_GH_WAKE": "0"}, threaded=False,
+                     spawn=spawned.append)
+        rl.handle(json.dumps({"type": "gh", "items": [push]}))
+        self.assertEqual(spawned, [])
+
+        def boom(cmd):
+            raise OSError("no sh")
+        sent = []
+        rl2 = R.Relay(self.root, "h1", sent.append, environ={}, clock=lambda: T + 9999, threaded=False, spawn=boom)
+        rl2.handle(json.dumps({"type": "gh", "items": [{**push, "id": "g2"}]}))
+        self.assertEqual(sent[0]["ids"], ["g2"])     # 깨우기가 실패해도 ack 는 간다
+        self.assertIn('"error": "OSError"', (self.root / R.LOG).read_text(encoding="utf-8"))
+
+    def test_gh_caps_and_wake_command_uses_config_repo(self):
+        self.assertIn("gh", R.caps({}))
+        self.assertNotIn("gh", R.caps({"FOURAI_GH": "0"}))
+        (self.root / "config.json").write_text(json.dumps({"repo": "/srv/repo copy"}), encoding="utf-8")
+        cmd = R.wake_command(self.root, {})
+        self.assertEqual(cmd[:2], ["/bin/sh", "-c"])
+        self.assertIn("cd '/srv/repo copy' &&", cmd[2])  # 경로는 따옴표로 감싼다
+        self.assertIn("timeout 900", cmd[2])
+
     def test_noise_is_ignored_but_counts_as_alive(self):
         clock = [T]
         rl = R.Relay(self.root, "h1", lambda m: None, clock=lambda: clock[0], threaded=False)

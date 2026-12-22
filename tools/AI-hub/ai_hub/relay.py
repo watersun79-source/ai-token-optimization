@@ -10,6 +10,10 @@
   · KV 를 쓰지 않는다(무료 쓰기 1,000/일 보호). 쉬는 동안 DO 는 잠들고(hibernation) ping 은 자동 응답이라 요청으로 세지 않는다.
   · 한 호기는 한 번에 일 하나(마이크로 인스턴스 1GB). 두 호기가 붙어 있으면 DO 가 메모리가 넉넉한 쪽으로 보낸다.
   · 메모(remember)는 받는 즉시 피클 인수인계 큐(handoff, kind=memory)에 넣고 DO 에 받았다고 알린다.
+  · GitHub 웹훅 큐(type=gh, 2026-12-23): Worker 가 서명을 확인한 요약을 gh-inbox.jsonl 에 적고 gh_ack 한다.
+    이 저장소(ai-token-optimization) main push 면 저장소 사본 동기화(git pull --ff-only) + selfupdate 를 바로 띄운다
+    (5분에 한 번까지 · FOURAI_GH_WAKE=0 이면 안 띄움 · FOURAI_GH=0 이면 caps 에서 뺌). 크론(:05·:35 동기화 ·
+    :20·:50 selfupdate)은 그대로 — 웹훅이 빠지면 크론이 폴링 백업이다.
 
 지키미(ensure) — 회차마다(1호기 10분 · 2호기 30분) 부른다
   disabled   FOURAI_RELAY=0
@@ -26,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -53,6 +58,14 @@ INSTALL_MARK = "browser-install.json"
 INSTALL_LOCK = "browser-install.lock"
 INSTALL_LOG = "browser-install.log"
 LP_INSTALL_MARK = "lightpanda-install.json"
+GH_INBOX = "gh-inbox.jsonl"
+GH_WAKE = "gh-wake.json"
+GH_INBOX_MAX = 256 * 1024   # 넘으면 뒤쪽 절반만 남긴다
+GH_WAKE_MIN_S = 300         # 웹훅이 몰려도 selfupdate 는 5분에 한 번까지
+GH_SELF_REPO = "watersun79-source/ai-token-optimization"
+GH_FIELDS = ("id", "delivery", "event", "repo", "ref", "after", "before", "commits", "forced", "deleted",
+             "default_branch", "action", "number", "merged", "draft", "head", "head_ref", "base_ref", "title", "ts")
+_OFF = ("0", "false", "no", "off")
 PING_S = 40            # DO 의 자동 응답(ping→pong)은 요청으로 세지 않는다
 SILENT_RX_S = 150      # 이만큼 아무것도 못 받으면 연결이 죽은 것으로 보고 다시 붙는다
 BEAT_S = 10
@@ -147,8 +160,14 @@ def bridge(keys: dict | None = None) -> tuple[str, str]:
     return "wss://" + url[len("https://"):] + "/relay/connect", token
 
 
+def _env(environ=None) -> dict:
+    return os.environ if environ is None else environ
+
+
 def caps(environ=None) -> list[str]:
     out = ["fetch", "memory"]
+    if str(_env(environ).get("FOURAI_GH", "1")).strip().lower() not in _OFF:
+        out.append("gh")   # GitHub 웹훅 큐를 받는다(2026-12-23)
     if B.browser_python(environ):
         out.append("render")
     if K._creds()["configured"] and K.cli(environ):
@@ -169,9 +188,10 @@ def _host(url) -> str:
 class Relay:
     """메시지 한 통 → 할 일. 보내기(send)는 밖에서 꽂는다 — 시험은 가짜 send 로 돈다."""
 
-    def __init__(self, root, node: str, send, environ=None, clock=time.time, threaded: bool = True):
+    def __init__(self, root, node: str, send, environ=None, clock=time.time, threaded: bool = True, spawn=None):
         self.root, self.node, self.send, self.env, self.clock = Path(root), node, send, environ, clock
         self.threaded = threaded
+        self.spawn = spawn or _spawn_detached
         self.busy = False
         self.last_rx = clock()
         self.last_job: dict | None = None
@@ -199,6 +219,8 @@ class Relay:
             self._job(msg)
         elif kind == "memory":
             self._memory(msg.get("notes"))
+        elif kind == "gh":
+            self._gh(msg.get("items"))
 
     def _job(self, msg: dict) -> None:
         jid = str(msg.get("id") or "")[:64]
@@ -255,6 +277,90 @@ class Relay:
         if ids:
             log(self.root, {"event": "memory", "n": len(ids)})
             self.send({"type": "memory_ack", "ids": ids, "node": self.node})
+
+
+    def _gh(self, items) -> None:
+        """GitHub 웹훅 요약 → gh-inbox.jsonl · gh_ack. 이 저장소 main push 면 selfupdate 를 바로 깨운다."""
+        ids, wake = [], False
+        self_repo = str(_env(self.env).get("FOURAI_GH_SELF_REPO") or GH_SELF_REPO)
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict) or not it.get("id"):
+                continue
+            rec = {k: it[k] for k in GH_FIELDS if k in it}
+            rec["id"] = str(it["id"])[:40]
+            if isinstance(rec.get("title"), str):
+                rec["title"] = " ".join(rec["title"].split())[:120]
+            rec["rx_at"] = _now_iso(self.clock())
+            _append_capped(self.root / GH_INBOX, rec)
+            ids.append(rec["id"])
+            if (it.get("event") == "push" and it.get("repo") == self_repo and it.get("ref") == "refs/heads/main"
+                    and not it.get("deleted")):
+                wake = True
+        if ids:
+            log(self.root, {"event": "gh", "n": len(ids)})
+            self.send({"type": "gh_ack", "ids": ids, "node": self.node})
+        if wake:
+            self._wake_selfupdate()
+
+    def _wake_selfupdate(self) -> None:
+        if str(_env(self.env).get("FOURAI_GH_WAKE", "1")).strip().lower() in _OFF:
+            log(self.root, {"event": "gh_wake", "ok": False, "skip": "disabled"})
+            return
+        now = self.clock()
+        mark = self.root / GH_WAKE
+        try:
+            last = float(json.loads(mark.read_text(encoding="utf-8")).get("at") or 0)
+        except (OSError, ValueError, AttributeError):
+            last = 0.0
+        if now - last < GH_WAKE_MIN_S:
+            log(self.root, {"event": "gh_wake", "ok": False, "skip": "recent", "age_s": int(now - last)})
+            return
+        try:
+            mark.write_text(json.dumps({"at": now, "iso": _now_iso(now)}), encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            self.spawn(wake_command(self.root, self.env))
+            log(self.root, {"event": "gh_wake", "ok": True})
+        except Exception as e:  # noqa: BLE001 - 깨우기 실패는 크론(폴링 백업)이 메운다
+            log(self.root, {"event": "gh_wake", "ok": False, "error": type(e).__name__})
+
+
+def _append_capped(path: Path, rec: dict) -> None:
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if path.stat().st_size > GH_INBOX_MAX:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            path.write_text("\n".join(lines[len(lines) // 2:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def gh_repo_dir(root, environ=None) -> Path:
+    """selfupdate 원본과 같은 저장소 사본(config.json 의 repo · FOURAI_REPO · 기본 ~/pickle-memory/repo)."""
+    repo = ""
+    try:
+        repo = json.loads((Path(root) / "config.json").read_text(encoding="utf-8")).get("repo") or ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    repo = repo or _env(environ).get("FOURAI_REPO") or "~/pickle-memory/repo"
+    return Path(repo).expanduser()
+
+
+def wake_command(root, environ=None) -> list[str]:
+    """저장소 사본을 main 으로 당기고(실패해도 진행) 크론과 같은 selfupdate 를 돌리는 셸 한 줄."""
+    root = Path(root)
+    cli = Path(__file__).resolve().parents[1] / "ai_hub_cli.py"
+    script = (f"cd {shlex.quote(str(gh_repo_dir(root, environ)))} && timeout 60 git pull --ff-only -q >/dev/null 2>&1; "
+              f"nice -n 19 timeout 900 {shlex.quote(sys.executable)} {shlex.quote(str(cli))} selfupdate "
+              f">> {shlex.quote(str(root / 'selfupdate.log'))} 2>&1")
+    return ["/bin/sh", "-c", script]
+
+
+def _spawn_detached(cmd: list[str]) -> None:
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, close_fds=True)
 
 
 def log(root, event: dict) -> None:
