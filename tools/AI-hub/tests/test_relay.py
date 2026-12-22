@@ -151,6 +151,33 @@ class TestRelayMessages(Base):
         self.assertIn("cd '/srv/repo copy' &&", cmd[2])  # 경로는 따옴표로 감싼다
         self.assertIn("timeout 900", cmd[2])
 
+    def test_evt_board_items_inbox_ack_and_pickle_handoff(self):
+        sent = []
+        rl = R.Relay(self.root, "h1", sent.append, environ={}, threaded=False, spawn=lambda c: None)
+        rl.handle(json.dumps({"type": "evt", "items": [
+            {"id": "e1", "topic": "board", "data": {"board_id": "T9", "owner": "pickle", "state": "todo",
+                                                     "urgent": True, "title": "  장보기   목록 정리 "}},
+            {"id": "e2", "topic": "board", "data": {"board_id": "T10", "owner": "claude", "state": "todo",
+                                                     "urgent": False, "title": "코드 확인"}},
+            {"id": "e3", "topic": "nope", "data": {}},
+            {"no": "id"}]}))
+        self.assertEqual(sent, [{"type": "evt_ack", "ids": ["e1", "e2"], "node": "h1"}])
+        lines = [json.loads(x) for x in (self.root / R.EVT_INBOX).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(x["board_id"], x["owner"], x["urgent"]) for x in lines],
+                         [("T9", "pickle", True), ("T10", "claude", False)])
+        self.assertEqual(lines[0]["title"], "장보기 목록 정리")
+        items = HO.listing(self.root)["items"]
+        self.assertEqual(len(items), 1)                     # claude 일은 인수인계 큐에 넣지 않는다
+        self.assertEqual((items[0]["kind"], items[0]["level"]), ("board", "warn"))
+        self.assertIn("[판 T9 · 즉시] 장보기 목록 정리", items[0]["text"])
+        rl.handle(json.dumps({"type": "evt", "items": [{"id": "e4", "topic": "board",
+                                                        "data": {"board_id": "T9", "owner": "pickle"}}]}))
+        self.assertEqual(len(HO.listing(self.root)["items"]), 1)   # 같은 판 항목은 한 항목
+
+    def test_evt_caps_toggle(self):
+        self.assertIn("evt:board", R.caps({}))
+        self.assertNotIn("evt:board", R.caps({"FOURAI_EVT": "0"}))
+
     def test_noise_is_ignored_but_counts_as_alive(self):
         clock = [T]
         rl = R.Relay(self.root, "h1", lambda m: None, clock=lambda: clock[0], threaded=False)
