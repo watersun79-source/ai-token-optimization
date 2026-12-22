@@ -38,6 +38,7 @@
 | `CLAUDE_FIRE_STATE` · `CLAUDE_FIRE_LOG` · `CLAUDE_FIRE_LOCK` · `CLAUDE_FIRE_OFF` · `CLAUDE_FIRE_STATS` | 선택 | 상태 · 로그 · 잠금 · 킬 스위치 · 집계 파일 경로 |
 | `CLAUDE_FIRE_POLL`(60) · `CLAUDE_FIRE_MIN_INTERVAL`(300) · `CLAUDE_FIRE_FAIL_COOLDOWN`(1800) · `CLAUDE_FIRE_MAX_ATTEMPTS`(3) · `CLAUDE_FIRE_RETRY_AFTER`(900) · `CLAUDE_FIRE_STALE_S`(1200) · `CLAUDE_FIRE_MIRROR_LAG`(900) | 선택 | 기본값 유지 권장 |
 | `CLAUDE_FIRE_DAILY_CAP` | 고정 | **24 — 바꾸지 않는다** |
+| `CLAUDE_FIRE_BOARD`(1) · `CLAUDE_FIRE_BOARD_GAP`(1800) · `CLAUDE_FIRE_BOARD_RESERVE`(4) · `CLAUDE_FIRE_EVT`(`~/AI-hub/evt-inbox.jsonl`) | 선택 | 판 깨우기(2026-12-23 PR-C): relay 가 남긴 claude · [즉시] · todo 판 일로 한 번 발사(`BOARD_TASK=T번호`). 끄기 `CLAUDE_FIRE_BOARD=0` |
 | `CLAUDE_FIRE_DRY` | 선택 | `1` 이면 발사 없이 판정만 한다 (시험 전용 — 실제 상태 파일에 쓰지 않는다) |
 
 토큰 회전: claude.ai 예약 작업 편집에서 API 트리거 토큰을 Regenerate 하고 `~/.claude_fire_env` 의
