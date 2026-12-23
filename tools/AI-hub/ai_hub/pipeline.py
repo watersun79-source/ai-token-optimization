@@ -202,6 +202,7 @@ def summary(pipeline: dict | None) -> dict | None:
         "order": list(ORDER),
         "id": pipeline.get("id"),
         "question": pipeline.get("question"),
+        "created_at": pipeline.get("created_at"),
         "status": pipeline.get("status"),
         "progress": progress(pipeline) if pipeline.get("turns") else "0/4",
         "current": cur,
@@ -216,6 +217,9 @@ def _public_turn(t: dict) -> dict:
     out = {k: t.get(k) for k in ("seq", "agent", "status", "mode", "submission_id", "completed_at")}
     if t.get("status") == "skipped" and t.get("skip_reason"):
         out["skip_reason"] = str(t["skip_reason"])[:60]
+        # skip_now(몫 고갈 · 파이어 없음 등)도 mode 가 "timeout" 으로 실려 '~10분 시한'으로 오해됐다(T403).
+        # 즉시 건너뜀과 실제 시한 초과를 읽는 쪽이 가를 수 있게 한 줄을 더 싣는다(동작 변화 없음).
+        out["skip_now"] = str(t["skip_reason"]).endswith(";skip_now")
     return out
 
 
