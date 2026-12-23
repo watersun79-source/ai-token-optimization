@@ -27,8 +27,13 @@ from pathlib import Path
 
 SKIP_AFTER_S = 900  # 이만큼 넘게 쉬어야 하면 그 차례를 바로 건너뛴다(짧은 분당 제한은 기다린다)
 PACE_BURST = 3  # 하루 창이 막 시작했어도 이만큼은 바로 쓴다
+# 2026-12-24 T461(대표님 승인): 기준선 = 상한 × 지난 몫 + 버스트 는 21.6시간(06:36 KST)에 30 에 닿아,
+# 12-24 06:04 KST 합동 점검(T458) 때 이미 30/30 — 09:00 리셋까지 약 3시간 chatgpt 차례가 비었다. 여기 든 자원은
+# 기준선 = (상한 − 버스트) × 지난 몫 + 버스트 로 리셋 순간에 상한에 닿게 편다(하루 총량 그대로).
+# 끄기: FOURAI_PACE_SPREAD=0 → 예전 식. (PACE_SPREAD 는 CHATGPT_BRIDGE 정의 뒤에 둔다)
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
 CHATGPT_BRIDGE = "workers_ai_gpt_oss"
+PACE_SPREAD = (CHATGPT_BRIDGE,)
 # claude 차례는 오라클 claude_fire_watcher 가 Claude 예약 작업을 Fire 로 깨워 채운다. Fire 한 번이 Claude 세션
 # 하나(구독 사용량)이고 감시의 하루 상한(24, 00:00 KST)이 오후에 바닥나 밤새 차례가 30분씩 섰다(2026-12-07).
 CLAUDE_ROUTINE = "claude_routine_runs"
@@ -38,6 +43,12 @@ PACED_AGENTS = ("chatgpt", "claude")
 BRIDGE_UNCOUNTED = ("daily_cap", "http_400", "http_401", "http_403", "http_405", "http_413", "http_503")
 _OFF = ("0", "false", "no", "off")
 _CACHE: dict[tuple[str, str], "Ledger"] = {}
+
+
+def spread_on(environ=None) -> bool:
+    """T461 기준선 펴기 스위치 — FOURAI_PACE_SPREAD (기본 켜짐)."""
+    env = os.environ if environ is None else environ
+    return str(env.get("FOURAI_PACE_SPREAD", "1")).strip().lower() not in _OFF
 
 
 def pace_on(environ=None, agent: str = "chatgpt") -> bool:
@@ -199,9 +210,14 @@ class Ledger:
             left = self.Q.reset_at(spec["window"], t) - t
             elapsed = max(0.0, min(1.0, 1.0 - left / 86400.0))
             limit = float(spec["limit"])
+            burst = min(float(PACE_BURST), limit)
+            if resource in PACE_SPREAD and spread_on():
+                line = (limit - burst) * elapsed + burst      # 리셋 순간에 상한(T461)
+            else:
+                line = limit * elapsed + burst
             # 2026-12-21: 기준선(상한 × 지난 몫 + 버스트)이 저녁에 상한을 넘으면(claude 22 → 20:44 KST) 상한에 닿은 뒤에도
             # False 가 돼 차례가 열렸다(쉼은 429 로만 생겨 blocked_all 도 0). 기준선을 상한으로 자른다.
-            return float(row["used"]) >= min(limit, limit * elapsed + PACE_BURST)
+            return float(row["used"]) >= min(limit, line)
         except Exception:  # noqa: BLE001 - fail-open
             return False
 

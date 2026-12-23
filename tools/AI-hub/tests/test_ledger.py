@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -427,12 +428,39 @@ class TestPacing(unittest.TestCase):
 
     def test_line_is_capped_at_limit_late_in_day(self):
         # 2026-12-21: 기준선 30 × 0.96 + 3 = 31.8 > 상한 30 — 상한에 닿았으면 늦은 시각에도 고르게 쓰기가 막아야 한다
+        # (예전 식으로 잰다 — 2026-12-24 T461 펴기는 FOURAI_PACE_SPREAD=0 으로 끈다)
+        off = mock.patch.dict(os.environ, {"FOURAI_PACE_SPREAD": "0"})
+        off.start()
+        self.addCleanup(off.stop)
         late = self.day + 83000
         self.use(29, late)
         self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=late))       # 한 자리 남음
         self.use(1, late)
         self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))        # 30/30 — 예전에는 False
         self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날 풀림
+
+    def test_spread_reaches_limit_only_at_reset_for_bridge(self):
+        # 2026-12-24 T461: 기준선 = (30 − 3) × 지난 몫 + 3 — 버스트는 그대로, 상한은 리셋 순간에만
+        start = self.day + 60
+        self.use(3, start)
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=start))      # 3 < 3.02 (버스트 3 그대로)
+        self.use(1, start)
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=start))
+        t21 = self.day + int(0.8875 * 86400)                               # 21.3h: 27 × 0.8875 + 3 = 26.96
+        self.use(22, t21)                                                  # 누계 26
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=t21))
+        self.use(1, t21)                                                   # 27 ≥ 26.96 → 아낀다
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=t21))
+        with mock.patch.dict(os.environ, {"FOURAI_PACE_SPREAD": "0"}):      # 예전 식 30 × 0.8875 + 3 = 29.6
+            self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=t21))
+        end = self.day + 86400 - 30                                        # 리셋 30초 전: 기준선 ≈ 29.99
+        self.use(2, end)                                                   # 누계 29
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=end))
+        self.use(1, end)                                                   # 30 = 상한
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=end))
+        self.assertEqual(L.PACE_SPREAD, (L.CHATGPT_BRIDGE,))               # claude 예약 실행은 예전 식 그대로
+        self.assertTrue(L.spread_on({}))
+        self.assertFalse(L.spread_on({"FOURAI_PACE_SPREAD": "off"}))
 
     def test_only_daily_windows_and_known_resources(self):
         self.assertFalse(self.led.paced("copilot_claude"))  # 월 창은 고르게 하지 않는다
