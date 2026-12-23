@@ -398,7 +398,9 @@ class TestPipelineSkipsOnQuota(unittest.TestCase):
 
 @needs_res
 class TestPacing(unittest.TestCase):
-    """브리지 하루 상한(30)을 하루에 고르게 — 저녁에 바닥나 밤새 chatgpt 차례가 비지 않게."""
+    """하루 상한을 하루에 고르게 — 저녁에 바닥나 밤새 차례가 비지 않게(workers_ai 외 하루 자원의 종전 기준선)."""
+
+    OTHER = "github_models_high"  # limit 45 · day_utc — workers_ai 를 뺀 다른 하루 자원
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -411,28 +413,29 @@ class TestPacing(unittest.TestCase):
 
     def use(self, n, at):
         for _ in range(n):
-            self.led.note(L.CHATGPT_BRIDGE, 200, now=at)
+            self.led.note(self.OTHER, 200, now=at)
 
     def test_burst_at_day_start_then_share_of_elapsed_time(self):
         start = self.day + 60
         self.use(3, start)
-        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=start))      # 3 < 3 + 30 × (60/86400)
+        self.assertFalse(self.led.paced(self.OTHER, now=start))      # 3 < 3 + 45 × (60/86400)
         self.use(1, start)
-        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=start))       # 버스트를 넘었다
-        noon = self.day + 43200                                            # 30 × 0.5 + 3 = 18
-        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=noon))
-        self.use(15, noon)
-        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=noon))
-        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날
+        self.assertTrue(self.led.paced(self.OTHER, now=start))       # 버스트를 넘었다
+        noon = self.day + 43200                                      # 45 × 0.5 + 3 = 25.5
+        self.use(21, noon)                                           # 25 < 25.5
+        self.assertFalse(self.led.paced(self.OTHER, now=noon))
+        self.use(1, noon)                                            # 26 ≥ 25.5
+        self.assertTrue(self.led.paced(self.OTHER, now=noon))
+        self.assertFalse(self.led.paced(self.OTHER, now=self.day + 86400 + 60))  # 다음 날
 
     def test_line_is_capped_at_limit_late_in_day(self):
-        # 2026-12-21: 기준선 30 × 0.96 + 3 = 31.8 > 상한 30 — 상한에 닿았으면 늦은 시각에도 고르게 쓰기가 막아야 한다
+        # 2026-12-21: 기준선 45 × 0.96 + 3 = 46.2 > 상한 45 — 상한에 닿았으면 늦은 시각에도 고르게 쓰기가 막아야 한다
         late = self.day + 83000
-        self.use(29, late)
-        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=late))       # 한 자리 남음
+        self.use(44, late)
+        self.assertFalse(self.led.paced(self.OTHER, now=late))       # 한 자리 남음
         self.use(1, late)
-        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))        # 30/30 — 예전에는 False
-        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))  # 다음 날 풀림
+        self.assertTrue(self.led.paced(self.OTHER, now=late))        # 45/45 — 예전에는 False
+        self.assertFalse(self.led.paced(self.OTHER, now=self.day + 86400 + 60))  # 다음 날 풀림
 
     def test_only_daily_windows_and_known_resources(self):
         self.assertFalse(self.led.paced("copilot_claude"))  # 월 창은 고르게 하지 않는다
@@ -451,6 +454,63 @@ class TestPacing(unittest.TestCase):
         self.assertEqual(a["gemini_flash"]["state"], "resting")
         self.assertIn("rest_until", a["gemini_flash"])
         self.assertEqual(a["gemini_flash_lite"], {"used": 0, "limit": 450, "state": "green"})
+
+
+@needs_res
+class TestWorkersAiEvenPacing(unittest.TestCase):
+    """T461(2026-12-24): workers_ai_gpt_oss 만 '1.2 × 경과 시간(h) + 1' 기준선(상한 30 으로 자름)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+        self.day = self.led.Q.reset_at("day_utc", 1_796_600_000.0)  # 어느 UTC 자정
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def use(self, n, at):
+        for _ in range(n):
+            self.led.note(L.CHATGPT_BRIDGE, 200, now=at)
+
+    def test_line_is_1_2_per_hour_plus_one_and_capped_at_limit(self):
+        for hours, want in ((0.0, 1.0), (1.0, 2.2), (10.0, 13.0), (21.3, 26.56), (24.0, 29.8)):
+            with self.subTest(hours=hours):
+                self.assertAlmostEqual(L.pace_line(L.CHATGPT_BRIDGE, hours / 24.0, 30.0), want, places=6)
+        self.assertEqual(L.pace_line(L.CHATGPT_BRIDGE, 1.0, 10.0), 10.0)  # 상한을 넘지 않는다
+
+    def test_other_resources_keep_the_old_line(self):
+        # 12h 지점: claude_routine_runs(22, day_kst) 몫 22 × 0.5 + 3 = 14 — 종전 기준선 그대로
+        self.assertAlmostEqual(L.pace_line(L.CLAUDE_ROUTINE, 0.5, 22.0), 14.0, places=6)
+        self.assertEqual(L.pace_line("github_models_high", 1.0, 45.0), 45.0)
+
+    def paced_at(self, hours, used):
+        """그 시각에 used 만큼 쓴 새 장부로 paced() — 경계값마다 독립적으로 잰다."""
+        self.tmp.cleanup()
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+        at = self.day + hours * 3600.0
+        if used:
+            self.use(used, at)
+        return self.led.paced(L.CHATGPT_BRIDGE, now=at), at
+
+    def test_boundaries_through_the_day(self):
+        # 0h 1 · 1h 2.2 · 10h 13 · 21.3h 26.56 · 24h 직전 29.8 — 기준선 미만은 열고, 이상은 막는다
+        for hours, used, want in ((0.0, 0, False), (0.0, 1, True),
+                                  (1.0, 2, False), (1.0, 3, True),
+                                  (10.0, 12, False), (10.0, 13, True),
+                                  (21.3, 26, False), (21.3, 27, True),
+                                  (23.999, 29, False), (23.999, 30, True)):
+            with self.subTest(hours=hours, used=used):
+                paced, _at = self.paced_at(hours, used)
+                self.assertEqual(paced, want, f"{hours}h · {used}회")
+
+    def test_new_day_opens_again(self):
+        late = self.day + 86399.0
+        self.use(30, late)
+        self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))
+        self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))
 
 
 @needs_res

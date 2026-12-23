@@ -29,6 +29,11 @@ SKIP_AFTER_S = 900  # 이만큼 넘게 쉬어야 하면 그 차례를 바로 건
 PACE_BURST = 3  # 하루 창이 막 시작했어도 이만큼은 바로 쓴다
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
 CHATGPT_BRIDGE = "workers_ai_gpt_oss"
+# 2026-12-24 (T461): workers_ai_gpt_oss(하루 상한 30, 00:00 UTC 리셋)는 종전 기준선 '상한 × 경과율 + 3' 이 너무 빨라
+# 09:00 KST 무렵 30/30 에 닿았다(실측 1.41회/h). 이 자원만 '1.2 × 경과 시간(h) + 1' 로 고르게 쓴다 — 21.3h 26.5.
+# 다른 하루 자원(claude_routine_runs 등)은 종전 기준선 그대로다.
+WORKERS_AI_EVEN_PER_H = 1.2
+WORKERS_AI_EVEN_START = 1.0
 # claude 차례는 오라클 claude_fire_watcher 가 Claude 예약 작업을 Fire 로 깨워 채운다. Fire 한 번이 Claude 세션
 # 하나(구독 사용량)이고 감시의 하루 상한(24, 00:00 KST)이 오후에 바닥나 밤새 차례가 30분씩 섰다(2026-12-07).
 CLAUDE_ROUTINE = "claude_routine_runs"
@@ -38,6 +43,17 @@ PACED_AGENTS = ("chatgpt", "claude")
 BRIDGE_UNCOUNTED = ("daily_cap", "http_400", "http_401", "http_403", "http_405", "http_413", "http_503")
 _OFF = ("0", "false", "no", "off")
 _CACHE: dict[tuple[str, str], "Ledger"] = {}
+
+
+def pace_line(resource: str, elapsed: float, limit: float) -> float:
+    """고르게 쓰기 기준선 — 이 이상 쓴 양이면 paced(True). elapsed 는 창 경과율(0~1).
+
+    workers_ai_gpt_oss 만 시간당 1.2 + 시작 1 로 올리고(상한으로 자름), 나머지 하루 창 자원은 종전
+    '상한 × 경과율 + PACE_BURST' 를 쓴다.
+    """
+    if resource == CHATGPT_BRIDGE:
+        return min(limit, WORKERS_AI_EVEN_PER_H * (elapsed * 24.0) + WORKERS_AI_EVEN_START)
+    return min(limit, limit * elapsed + PACE_BURST)
 
 
 def pace_on(environ=None, agent: str = "chatgpt") -> bool:
@@ -184,9 +200,10 @@ class Ledger:
             return None
 
     def paced(self, resource: str | None, now: float | None = None) -> bool:
-        """하루 한도를 하루 전체에 고르게 쓴다 — 쓴 양이 '지난 시간 몫 + PACE_BURST' 이상이면 True.
+        """하루 한도를 하루 전체에 고르게 쓴다 — 쓴 양이 pace_line 기준선 이상이면 True.
 
         2026-12-07 실측: 브리지 하루 상한 30 이 저녁 7~8시 KST 에 닿아 밤새 chatgpt 차례가 비었다.
+        2026-12-24 (T461): workers_ai_gpt_oss 는 '1.2 × 경과 시간 + 1' 기준선(pace_line 참고).
         하루 창(day_*)만 고르게 한다. 장부 오류는 False(막지 않음).
         """
         spec = self.limits.get(resource or "")
@@ -201,7 +218,7 @@ class Ledger:
             limit = float(spec["limit"])
             # 2026-12-21: 기준선(상한 × 지난 몫 + 버스트)이 저녁에 상한을 넘으면(claude 22 → 20:44 KST) 상한에 닿은 뒤에도
             # False 가 돼 차례가 열렸다(쉼은 429 로만 생겨 blocked_all 도 0). 기준선을 상한으로 자른다.
-            return float(row["used"]) >= min(limit, limit * elapsed + PACE_BURST)
+            return float(row["used"]) >= pace_line(resource, elapsed, limit)
         except Exception:  # noqa: BLE001 - fail-open
             return False
 
