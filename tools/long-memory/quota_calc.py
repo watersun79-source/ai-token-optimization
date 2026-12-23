@@ -50,18 +50,24 @@ def push_hub_usage(pct, state=None):
 # 1.5배 이벤트 기간(~2026-12-09) 기준 실측 단가 (%p)
 COSTS_15X = {
     "chat": 0.40,       # 툴 없는 짧은 대화
+    "chat_light": 0.50, # 가벼운 대화
+    "light": 0.60,      # 가벼운 조회/답변
     "read": 0.35,       # 파일 읽기/검색 1회
     "edit": 0.50,       # 파일 수정 1회
     "shell": 0.60,      # 가벼운 shell/API 1회
     "tool": 0.75,       # 툴 호출 포함 일반 대화 1턴
+    "work": 1.00,       # 일반 작업 1턴
+    "chat_docs": 1.10,  # 문서 포함 대화
+    "docs": 1.20,       # 문서·패치·인계 작업
     "image": 1.60,      # 이미지 첨부 턴 (고해상도 스크린샷 입력 토큰)
     "write": 1.60,      # 큰 파일 전체 작성 (HTML/코드 출력 토큰)
+    "browser_task": 1.80, # 브라우저 조작 작업
     "hourly": 1.00,     # 매시 정각 경량 점검 1회 (12:40~18:07 실측 검증)
     "heavy": 3.00,      # 무거운 브라우저/작업
     "subagent": 3.50,   # 브라우저 서브에이전트 1회 (12-09 2회 실측 보정)
 }
 COSTS_10X = {k: round(v * 1.00, 2) for k, v in COSTS_15X.items()}  # 2026-12-17 실측 보정(1.25→1.00)
-COSTS_20X = {k: round(v * 0.75, 2) for k, v in COSTS_15X.items()}  # ~2026-12-16 2배 이벤트 기준
+COSTS_20X = {k: round(v * 0.90, 2) for k, v in COSTS_15X.items()}  # 2026-12-22 T270 보정(0.75→0.90, 4~5%p 지연 해소)
 
 def now_dt():
     return datetime.now(KST)
