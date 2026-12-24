@@ -9,6 +9,9 @@
   fetch   urllib 로 받아 HTML 을 글로(가볍다 — 메모리 수 MB)
   render  헤드리스 브라우저(Playwright, 별도 venv · 하위 프로세스) — JS 로 그리는 페이지 · 클릭 · 입력.
           Lightpanda(가벼운 CDP 브라우저 — 2026-12-09 실측 최고 메모리 25~102MB)를 먼저, 안 되면 Chromium(346~485MB).
+  actions 선택 단계(최대 MAX_ACTIONS=10) — MCP 경계에서 validate_actions 로 엄격히 검사하고 render 로 강제한다.
+          click · fill · type · press · wait · scroll · select · screenshot(1장, base64 는 300KB 까지).
+          actions 가 있으면 10분 캐시를 건너뛰고, 값이 틀리면 조용히 버리지 않고 bad_actions 로 거절한다.
   auto   fetch 해 보고 글이 거의 없거나 JS 가 필요하다고 하면 render
   문서   fetch 가 PDF · docx · xlsx · pptx 를 받으면 MarkItDown(MIT, 오라클 venv 의 별도 venv · 하위 프로세스)으로
          마크다운 글로 바꾼다(2026-12-24 대표님 지시). 안 깔렸거나 FOURAI_MARKITDOWN=0 이면 예전처럼 unsupported_type.
@@ -53,7 +56,14 @@ FALLBACK_MIN_S = 5
 RENDER_MIN_MEM_MB = 220
 LIGHTPANDA_MIN_MEM_MB = 120   # Lightpanda 만 — 이보다 적으면 render 를 하지 않는다
 LIGHTPANDA_VERSION = "1.0.7"  # browser_install.sh 의 LP_VERSION 과 같아야 한다(시험이 본다)
-MAX_ACTIONS = 8
+MAX_ACTIONS = 10           # browse actions 최대 단계(2026-12-25 T16 — Worker 스키마 maxItems 와 같아야 한다)
+MAX_ACTION_SELECTOR = 300
+MAX_ACTION_TEXT = 2000
+MAX_ACTION_WAIT_MS = 5000
+MAX_ACTION_WAIT_TOTAL_MS = 10000   # 한 번의 browse 에서 기다리는 시간 합 상한
+MAX_SCREENSHOTS = 1
+MAX_SHOT_BYTES = 300_000   # PNG 한 장 상한(300KB → base64 400KB · DO 메시지 1MB 안)
+ACTION_KINDS = ("click", "fill", "type", "press", "wait", "scroll", "select", "screenshot")
 # 문서 → 마크다운(MarkItDown). 판은 browser_install.sh 의 MD_VERSION 과 같아야 한다(시험이 본다).
 MARKITDOWN_VERSION = "0.1.10"
 DOC_TYPES = {
@@ -474,24 +484,95 @@ def mem_available_mb(meminfo: str | None = None) -> int | None:
 
 
 def clean_actions(actions) -> list[dict]:
-    """허용된 동작만(클릭 · 입력 · 키 · 기다림 · 스크롤 · 고르기), 최대 MAX_ACTIONS 개."""
+    """허용된 동작만(클릭 · 입력 · 키 · 기다림 · 스크롤 · 고르기 · 스크린샷), 최대 MAX_ACTIONS 개.
+
+    render_page 안의 마지막 방어다(모르는 동작은 버리고 시한 값은 자른다). MCP 경계에서는 validate_actions 가
+    더 엄격하게 먼저 거른다 — 형식이 틀리면 조용히 버리지 않고 구조화된 실패를 돌려준다.
+    """
     out = []
     for a in actions if isinstance(actions, list) else []:
         if not isinstance(a, dict) or len(out) >= MAX_ACTIONS:
             continue
-        if isinstance(a.get("click"), str):
-            out.append({"click": a["click"][:300]})
+        if isinstance(a.get("click"), str) and a["click"].strip():
+            out.append({"click": a["click"][:MAX_ACTION_SELECTOR]})
         elif isinstance(a.get("fill"), list) and len(a["fill"]) == 2 and all(isinstance(x, str) for x in a["fill"]):
-            out.append({"fill": [a["fill"][0][:300], a["fill"][1][:2000]]})
+            out.append({"fill": [a["fill"][0][:MAX_ACTION_SELECTOR], a["fill"][1][:MAX_ACTION_TEXT]]})
+        elif isinstance(a.get("type"), list) and len(a["type"]) == 2 and all(isinstance(x, str) for x in a["type"]):
+            out.append({"type": [a["type"][0][:MAX_ACTION_SELECTOR], a["type"][1][:MAX_ACTION_TEXT]]})
         elif isinstance(a.get("press"), str):
             out.append({"press": a["press"][:40]})
-        elif isinstance(a.get("wait"), (int, float)):
-            out.append({"wait": max(0, min(5000, int(a["wait"])))})
-        elif isinstance(a.get("scroll"), (int, float)):
+        elif isinstance(a.get("wait"), (int, float)) and not isinstance(a.get("wait"), bool):
+            out.append({"wait": max(0, min(MAX_ACTION_WAIT_MS, int(a["wait"])))})
+        elif isinstance(a.get("scroll"), (int, float)) and not isinstance(a.get("scroll"), bool):
             out.append({"scroll": max(1, min(10, int(a["scroll"])))})
         elif isinstance(a.get("select"), list) and len(a["select"]) == 2 and all(isinstance(x, str) for x in a["select"]):
-            out.append({"select": [a["select"][0][:300], a["select"][1][:200]]})
+            out.append({"select": [a["select"][0][:MAX_ACTION_SELECTOR], a["select"][1][:200]]})
+        elif a.get("screenshot") is True:
+            out.append({"screenshot": True})
     return out
+
+
+def _action_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v  # bool · NaN 제외
+
+
+def validate_actions(actions) -> tuple[list[dict], str]:
+    """MCP 경계의 엄격한 actions 검사 — (단계 목록, 까닭). 까닭이 비어 있지 않으면 실행하지 않는다.
+
+    · list 만 · 최대 MAX_ACTIONS 단계(넘으면 거부 — 조용히 자르지 않는다)
+    · 단계마다 허용 동작(ACTION_KINDS) 한 가지만 든 객체
+    · wait ≤ MAX_ACTION_WAIT_MS · 합 ≤ MAX_ACTION_WAIT_TOTAL_MS · scroll 1~10 · screenshot 은 True 한 장까지
+    """
+    if not isinstance(actions, list):
+        return [], "bad_actions:not_list"
+    if len(actions) > MAX_ACTIONS:
+        return [], f"too_many_actions:{len(actions)}>{MAX_ACTIONS}"
+    out, waits, shots = [], 0, 0
+    for i, a in enumerate(actions):
+        if not isinstance(a, dict) or len(a) != 1:
+            return [], f"bad_actions:{i}:shape"
+        kind, val = next(iter(a.items()))
+        if kind not in ACTION_KINDS:
+            return [], f"bad_actions:{i}:unknown"
+        if kind == "click":
+            if not isinstance(val, str) or not val.strip() or len(val) > MAX_ACTION_SELECTOR:
+                return [], f"bad_actions:{i}:click"
+            out.append({"click": val})
+        elif kind in ("fill", "type"):
+            if (not isinstance(val, (list, tuple)) or len(val) != 2 or not all(isinstance(x, str) for x in val)
+                    or not val[0].strip() or len(val[0]) > MAX_ACTION_SELECTOR or len(val[1]) > MAX_ACTION_TEXT):
+                return [], f"bad_actions:{i}:{kind}"
+            out.append({kind: [val[0], val[1]]})
+        elif kind == "press":
+            if not isinstance(val, str) or not val.strip() or len(val) > 40:
+                return [], f"bad_actions:{i}:press"
+            out.append({"press": val})
+        elif kind == "wait":
+            if not _action_num(val) or val < 0 or val > MAX_ACTION_WAIT_MS:
+                return [], f"bad_actions:{i}:wait"
+            waits += int(val)
+            if waits > MAX_ACTION_WAIT_TOTAL_MS:
+                return [], f"actions_too_slow:{waits}>{MAX_ACTION_WAIT_TOTAL_MS}"
+            out.append({"wait": int(val)})
+        elif kind == "scroll":
+            if not _action_num(val) or val != int(val) or not (1 <= int(val) <= 10):
+                return [], f"bad_actions:{i}:scroll"
+            out.append({"scroll": int(val)})
+        elif kind == "select":
+            if (not isinstance(val, (list, tuple)) or len(val) != 2 or not all(isinstance(x, str) for x in val)
+                    or not val[0].strip() or len(val[0]) > MAX_ACTION_SELECTOR or len(val[1]) > 200):
+                return [], f"bad_actions:{i}:select"
+            out.append({"select": [val[0], val[1]]})
+        elif kind == "screenshot":
+            if val is not True:
+                return [], f"bad_actions:{i}:screenshot"
+            shots += 1
+            if shots > MAX_SCREENSHOTS:
+                return [], f"too_many_screenshots:{shots}>{MAX_SCREENSHOTS}"
+            out.append({"screenshot": True})
+    if not out:
+        return [], "bad_actions:empty"
+    return out, ""
 
 
 def _run_render(cmd, stdin_text: str, timeout: float, cwd: str) -> subprocess.CompletedProcess:
@@ -580,6 +661,9 @@ def run_browse(args: dict, environ=None, fetch=fetch_page, render=render_page, c
     mode = str((args or {}).get("mode") or "auto")
     actions = (args or {}).get("actions")
     if actions:
+        actions, why = validate_actions(actions)
+        if why:
+            return {"ok": False, "error": why}
         mode = "render"
     if mode == "fetch":
         return fetch(url)
