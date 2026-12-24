@@ -10,6 +10,10 @@
   render  헤드리스 브라우저(Playwright, 별도 venv · 하위 프로세스) — JS 로 그리는 페이지 · 클릭 · 입력.
           Lightpanda(가벼운 CDP 브라우저 — 2026-12-09 실측 최고 메모리 25~102MB)를 먼저, 안 되면 Chromium(346~485MB).
   auto   fetch 해 보고 글이 거의 없거나 JS 가 필요하다고 하면 render
+  문서   fetch 가 PDF · docx · xlsx · pptx 를 받으면 MarkItDown(MIT, 오라클 venv 의 별도 venv · 하위 프로세스)으로
+         마크다운 글로 바꾼다(2026-12-24 대표님 지시). 안 깔렸거나 FOURAI_MARKITDOWN=0 이면 예전처럼 unsupported_type.
+         LLM 클라이언트를 넘기지 않으므로 바깥 API 를 부르지 않는다(무료). 하위 프로세스는 비밀 없는 환경 · 시한 ·
+         oom_score_adj 1000 · 남은 메모리 MD_MIN_MEM_MB 이상일 때만.
 
 안전
   · http/https 만. 호스트가 가리키는 주소가 모두 공인(global) IP 여야 한다 — 사설망 · 루프백 · 링크 로컬
@@ -50,6 +54,18 @@ RENDER_MIN_MEM_MB = 220
 LIGHTPANDA_MIN_MEM_MB = 120   # Lightpanda 만 — 이보다 적으면 render 를 하지 않는다
 LIGHTPANDA_VERSION = "1.0.7"  # browser_install.sh 의 LP_VERSION 과 같아야 한다(시험이 본다)
 MAX_ACTIONS = 8
+# 문서 → 마크다운(MarkItDown). 판은 browser_install.sh 의 MD_VERSION 과 같아야 한다(시험이 본다).
+MARKITDOWN_VERSION = "0.1.10"
+DOC_TYPES = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+}
+DOC_EXT_TYPES = {v: k for k, v in DOC_TYPES.items()}
+DOC_BYTES = 8_000_000     # 문서는 HTML 보다 크다 — 바꿀 수 있을 때만 이만큼 받는다
+MD_TIMEOUT_S = 20         # 받기(20초) + 바꾸기(20초) < JOB_BUDGET_S
+MD_MIN_MEM_MB = 250       # 2026-12-24 실측 바꾸기 한 번 최고 메모리 164~168MB(magika 포함)
 # JS 앱이 그려질 자리(빈 껍데기의 표시). 짧은 정적 페이지 끝의 분석용 <script> 하나로는 Chromium 을 띄우지 않는다
 # (2026-12-09 실측: example.com 이 <script src=/s.js> 를 달자 매번 Chromium 으로 갔다).
 MOUNT_HINT = re.compile(r"""id=["']?(root|app|__next|__nuxt|svelte|main-app)["'\s>]|<app-root|ng-version=|data-reactroot""", re.I)
@@ -234,8 +250,21 @@ def app_shell(text: str, html: str) -> bool:
     return n < SHELL_EMPTY_TEXT or bool(MOUNT_HINT.search(html[:200000]))
 
 
+def doc_kind(ctype: str, url: str) -> tuple[str, str] | None:
+    """(mimetype, 확장자) — MarkItDown 으로 바꿀 문서면. 형식이 octet-stream · 비었으면 주소 끝 확장자로 본다."""
+    low = (ctype or "").split(";")[0].strip().lower()
+    if low in DOC_TYPES:
+        return low, DOC_TYPES[low]
+    if low in ("", "application/octet-stream", "binary/octet-stream", "application/x-download"):
+        path = urllib.parse.urlsplit(str(url)).path.lower()
+        for ext, mime in DOC_EXT_TYPES.items():
+            if path.endswith(ext):
+                return mime, ext
+    return None
+
+
 def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES,
-               timeout: float = FETCH_TIMEOUT_S) -> dict:
+               timeout: float = FETCH_TIMEOUT_S, environ=None, convert=None) -> dict:
     ok, why = check(url)
     if not ok:
         return {"ok": False, "error": f"blocked:{why}"}
@@ -244,11 +273,15 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
         "User-Agent": UA, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.3",
         "Accept-Language": "ko,en;q=0.8"})
     t0 = time.time()
+    kind = None
     try:
         with opener.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200)
             final = resp.geturl()
             ctype = resp.headers.get("content-type", "")
+            kind = doc_kind(ctype, final) if markitdown_python(environ) else None
+            if kind:
+                max_bytes = max(max_bytes, DOC_BYTES)
             body = resp.read(max_bytes + 1)
     except urllib.error.HTTPError as exc:
         status, final, ctype = exc.code, url, exc.headers.get("content-type", "") if exc.headers else ""
@@ -264,12 +297,27 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
     out = {"ok": True, "status": status, "final_url": final, "content_type": ctype.split(";")[0][:60],
            "bytes": len(body), "via": "fetch", "ms": int((time.time() - t0) * 1000)}
     low = ctype.lower()
+    if kind and status < 400:
+        # openxmlformats 형식 이름에는 'xml' 이 들어 있다 — 글 갈래보다 먼저 본다(zip 바이트를 글로 풀지 않게)
+        if truncated:
+            return {"ok": False, "error": f"doc_too_large:>{max_bytes // 1_000_000}MB", "status": status,
+                    "final_url": final}
+        res = (convert or convert_doc)(body, kind[0], kind[1], environ=environ)
+        if not res.get("ok"):
+            return {"ok": False, "error": str(res.get("error") or "doc_failed")[:120], "status": status,
+                    "final_url": final}
+        out.update({"title": str(res.get("title") or "")[:200], "text": tidy(str(res.get("text") or "")),
+                    "links": [], "via": "fetch+markitdown", "doc": kind[1][1:]})
+        out["ms"] = int((time.time() - t0) * 1000)
+        out["text"] = out["text"][:MAX_TEXT]
+        out["source_truncated"] = False
+        return out
     text = body.decode(_charset(ctype, body[:2048]), "replace")
     if "html" in low or (not low and text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))):
         out.update(html_to_text(text, final))
         out["js_hint"] = bool(JS_HINT.search(text[:200000])) and len(out["text"]) < 1500
         out["app_shell"] = app_shell(out["text"], text)
-    elif low.startswith("text/") or "json" in low or "xml" in low:
+    elif low.startswith("text/") or "json" in low or ("xml" in low and "openxmlformats" not in low):
         out.update({"title": "", "text": tidy(text), "links": []})
     else:
         return {"ok": False, "error": f"unsupported_type:{out['content_type'] or '?'}", "status": status,
@@ -277,6 +325,94 @@ def fetch_page(url: str, check=url_ok, opener=None, max_bytes: int = FETCH_BYTES
     out["text"] = out["text"][:MAX_TEXT]
     out["source_truncated"] = truncated
     return out
+
+
+# ------------------------------------------------------------------ 문서 → 마크다운 (MarkItDown)
+
+_MD_CHILD = r"""
+import io, json, sys
+try:
+    with open("/proc/self/oom_score_adj", "w") as fh:
+        fh.write("1000")
+except OSError:
+    pass
+mime, ext = sys.argv[1], sys.argv[2]
+data = sys.stdin.buffer.read()
+from markitdown import MarkItDown, StreamInfo
+res = MarkItDown(enable_plugins=False).convert_stream(io.BytesIO(data), stream_info=StreamInfo(mimetype=mime, extension=ext))
+sys.stdout.write(json.dumps({"ok": True, "title": res.title or "", "text": res.markdown or ""}, ensure_ascii=False))
+"""
+
+
+def _md_dir(env) -> Path:
+    return _venv(env) / "md"
+
+
+def markitdown_python(environ=None) -> str | None:
+    """MarkItDown 이 깔린 파이썬. FOURAI_MARKITDOWN=0 이면 안 쓴다.
+    FOURAI_MARKITDOWN_PYTHON > <브라우저 venv>/md/bin/python(설치 스크립트가 'ok' 를 남긴 때만)."""
+    env = os.environ if environ is None else environ
+    if str(env.get("FOURAI_MARKITDOWN", "1")).strip().lower() in _OFF:
+        return None
+    given = env.get("FOURAI_MARKITDOWN_PYTHON")
+    if given:
+        return given if Path(given).exists() else None
+    py = _md_dir(env) / "bin" / "python"
+    try:
+        ok = (_md_dir(env) / "markitdown.status").read_text(encoding="utf-8").startswith("ok")
+    except OSError:
+        ok = False
+    return str(py) if ok and py.exists() else None
+
+
+def markitdown_state(environ=None) -> str:
+    """ready · off · missing · 설치 스크립트가 남긴 까닭(pip_failed · selftest_failed …)."""
+    env = os.environ if environ is None else environ
+    if str(env.get("FOURAI_MARKITDOWN", "1")).strip().lower() in _OFF:
+        return "off"
+    if markitdown_python(env):
+        return "ready"
+    try:
+        why = (_md_dir(env) / "markitdown.status").read_text(encoding="utf-8").strip().splitlines()[0][:60]
+    except (OSError, IndexError):
+        why = ""
+    return why if why and not why.startswith("ok") else "missing"
+
+
+def convert_doc(body: bytes, mime: str, ext: str, environ=None, timeout: float = MD_TIMEOUT_S) -> dict:
+    """문서 바이트 → {ok, title, text}. 하위 프로세스(비밀 없는 환경 · 시한)에서 MarkItDown 을 돌린다."""
+    env = os.environ if environ is None else environ
+    py = markitdown_python(env)
+    if not py:
+        return {"ok": False, "error": "markitdown_missing"}
+    mem = mem_available_mb()
+    if mem is not None and mem < MD_MIN_MEM_MB:
+        return {"ok": False, "error": f"low_memory:{mem}MB"}
+    clean = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LANG": "C.UTF-8"}
+    try:
+        proc = subprocess.Popen([py, "-I", "-c", _MD_CHILD, mime, ext], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=clean, start_new_session=True)
+    except OSError as exc:
+        return {"ok": False, "error": f"doc_spawn:{type(exc).__name__}"}
+    try:
+        out, err = proc.communicate(body, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _killpg(proc.pid)
+        try:
+            proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+        return {"ok": False, "error": "doc_timeout"}
+    _killpg(proc.pid)
+    try:
+        res = json.loads((out or b"").decode("utf-8", "replace").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        tail = (err or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
+        return {"ok": False, "error": f"doc_failed:{proc.returncode}:{tail[0][:100]}"}
+    if not isinstance(res, dict) or not res.get("ok"):
+        return {"ok": False, "error": "doc_bad_output"}
+    res["text"] = str(res.get("text") or "")[:MAX_TEXT * 2]
+    return res
 
 
 # ------------------------------------------------------------------ render (Chromium)
@@ -432,8 +568,8 @@ def render_page(url: str, actions=None, check=url_ok, environ=None, run=subproce
 
 
 def needs_render(res: dict) -> bool:
-    if not res.get("ok"):
-        return False  # 막힌 주소 · 받지 못하는 형식은 Chromium 도 같다
+    if not res.get("ok") or res.get("doc"):
+        return False  # 막힌 주소 · 받지 못하는 형식 · 문서(MarkItDown)는 Chromium 도 같다
     # 짧아도 스크립트 없는 정적 페이지는 그대로 — JS 앱 껍데기 · JS 요구 문구만 Chromium 으로
     return bool(res.get("js_hint")) or bool(res.get("app_shell")) or not (res.get("text") or "").strip()
 

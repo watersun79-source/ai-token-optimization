@@ -29,6 +29,8 @@
   ok
   Chromium 이 없으면 browser_install.sh 를 하루 한 번까지 분리 실행한다(FOURAI_BROWSER_INSTALL=0 이면 안 한다).
   Chromium 은 있고 Lightpanda 만 없으면 browser_install.sh lightpanda 로 그것만 하루 한 번까지 깐다(FOURAI_LIGHTPANDA=0 이면 안 쓴다).
+  Chromium 이 준비되면 문서 → 마크다운(MarkItDown)도 browser_install.sh markitdown 으로 하루 한 번까지 깐다
+  (브라우저 venv 안의 별도 venv md/ · FOURAI_MARKITDOWN=0 이면 안 깔고 안 쓴다 · 2026-12-24).
 """
 from __future__ import annotations
 
@@ -63,6 +65,7 @@ INSTALL_MARK = "browser-install.json"
 INSTALL_LOCK = "browser-install.lock"
 INSTALL_LOG = "browser-install.log"
 LP_INSTALL_MARK = "lightpanda-install.json"
+MD_INSTALL_MARK = "markitdown-install.json"
 GH_INBOX = "gh-inbox.jsonl"
 GH_WAKE = "gh-wake.json"
 GH_INBOX_MAX = 256 * 1024   # 넘으면 뒤쪽 절반만 남긴다
@@ -84,6 +87,7 @@ COOLDOWN_S = 900
 INSTALL_COOLDOWN_S = 24 * 3600
 INSTALL_MIN_DISK_MB = 1200
 LP_INSTALL_MIN_DISK_MB = 400
+MD_INSTALL_MIN_DISK_MB = 900   # 2026-12-24 실측: markitdown[pdf,docx,xlsx,pptx] 0.1.10 venv 319MB
 BACKOFF_MIN_S, BACKOFF_MAX_S = 5, 300
 BACKOFF_HARD_S = 900   # 401 · 403 · 404 — 토큰이 틀렸거나 Worker 가 아직 중계를 배포하지 않았다
 NAP_S = 30             # 긴 쉼도 이 조각마다 심장박동을 남긴다(HUNG_S 보다 한참 짧게)
@@ -657,6 +661,48 @@ def ensure_browser(root, code_dir, now: float | None = None, environ=None, spawn
     return "lightpanda_install_started" if lp_only else "install_started"
 
 
+def ensure_markitdown(root, code_dir, now: float | None = None, environ=None, spawn=None,
+                      disk_free_mb=None) -> str:
+    """문서 → 마크다운(MarkItDown) — 없으면 하루 한 번까지 browser_install.sh markitdown 을 분리 실행한다.
+    브라우저 venv 가 있어야 한다(같은 python3-venv 로 그 안에 md/ 를 만든다). 설치 잠금은 브라우저 설치와 같이 쓴다."""
+    env = os.environ if environ is None else environ
+    t = time.time() if now is None else float(now)
+    root, code_dir = Path(root), Path(code_dir)
+    state = B.markitdown_state(env)
+    if state in ("ready", "off"):
+        return state
+    if str(env.get("FOURAI_BROWSER_INSTALL", "1")).strip().lower() in _OFF:
+        return state
+    if not (B._venv(env) / "bin" / "python").exists():
+        return "no_venv"
+    if lock_held(root / INSTALL_LOCK):
+        return "installing"
+    mark = _read(root / MD_INSTALL_MARK)
+    last = mark.get("at")
+    if isinstance(last, (int, float)) and 0 <= t - last < INSTALL_COOLDOWN_S:
+        return f"cooldown:{state}"
+    script = code_dir / "browser_install.sh"
+    if not script.is_file():
+        return "no_script"
+    free = disk_free_mb() if disk_free_mb else shutil.disk_usage(Path.home()).free // (1024 * 1024)
+    if free < MD_INSTALL_MIN_DISK_MB:
+        return f"low_disk:{free}MB"
+    _write(root / MD_INSTALL_MARK, {"at": t, "at_iso": _now_iso(t), "was": state})
+    cmd = ["flock", "-n", str(root / INSTALL_LOCK), "bash", str(script), "markitdown"]
+    if shutil.which("timeout"):
+        cmd = ["timeout", "1800"] + cmd
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "19"] + cmd
+    spawn = spawn or subprocess.Popen
+    try:
+        with open(root / INSTALL_LOG, "a", encoding="utf-8") as fh:
+            spawn(cmd, cwd=str(code_dir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                  start_new_session=True)
+    except OSError:
+        return "spawn_failed"
+    return "install_started"
+
+
 def ensure(root, code_dir, node: str = "h1", now: float | None = None, environ=None, keys=None, spawn=None,
            kill=os.kill, sleep=time.sleep, browser=True) -> dict:
     """판정하고 필요하면 다시 띄운다. 실패해도 회차를 막지 않는다."""
@@ -667,6 +713,8 @@ def ensure(root, code_dir, node: str = "h1", now: float | None = None, environ=N
         out: dict = {}
         if browser and enabled(env):
             out["browser"] = ensure_browser(root, code_dir, now=t, environ=env, spawn=spawn)
+            if out["browser"] == "ready":
+                out["markitdown"] = ensure_markitdown(root, code_dir, now=t, environ=env, spawn=spawn)
         if not (code_dir / "relay_worker.py").is_file():
             return {"action": "not_installed", **out}
         v = check(root, code_dir, now=t, environ=env, keys=keys)
@@ -696,6 +744,7 @@ def public(root) -> dict | None:
             "browser": "ready" if B.browser_python() else (
                 "installing" if lock_held(Path(root) / INSTALL_LOCK) else "missing"),
             "lightpanda": B.lightpanda_state(),
+            "markitdown": B.markitdown_state(),
             "selftest": selftest_public(root)}
 
 
