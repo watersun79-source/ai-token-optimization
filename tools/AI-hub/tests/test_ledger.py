@@ -480,8 +480,8 @@ class TestWorkersAiEvenPacing(unittest.TestCase):
         self.assertEqual(L.pace_line(L.CHATGPT_BRIDGE, 1.0, 10.0), 10.0)  # 상한을 넘지 않는다
 
     def test_other_resources_keep_the_old_line(self):
-        # 12h 지점: claude_routine_runs(22, day_kst) 몫 22 × 0.5 + 3 = 14 — 종전 기준선 그대로
-        self.assertAlmostEqual(L.pace_line(L.CLAUDE_ROUTINE, 0.5, 22.0), 14.0, places=6)
+        # claude_routine_runs 는 2026-12-25 부터 따로(TestClaudeRoutineEvenPacing) — 나머지는 종전 기준선 그대로
+        self.assertAlmostEqual(L.pace_line("github_models_high", 0.5, 45.0), 25.5, places=6)
         self.assertEqual(L.pace_line("github_models_high", 1.0, 45.0), 45.0)
 
     def paced_at(self, hours, used):
@@ -511,6 +511,60 @@ class TestWorkersAiEvenPacing(unittest.TestCase):
         self.use(30, late)
         self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))
         self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))
+
+
+@needs_res
+class TestClaudeRoutineEvenPacing(unittest.TestCase):
+    """2026-12-25: claude_routine_runs 도 '상한/24 × 경과 시간(h) + 1' 기준선(상한 22 로 자름).
+
+    12-24 실측: 옛 기준선(상한 × 경과율 + 3)은 20:00 KST 에 22/22 로 조기 소진 → 20:00~24:00 4시간 claude 차례
+    전부 quota_paced(done 0). 22/24 = 0.917/h + 1 → 0h 1 · 12h 12 · 20h 19.33 · 22.91h 상한 22.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+        self.day = self.led.Q.reset_at("day_kst", 1_796_600_000.0)  # 어느 KST 자정
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def use(self, n, at):
+        for _ in range(n):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=at)
+
+    def test_line_is_limit_over_24_per_hour_plus_one_and_capped_at_limit(self):
+        for hours, want in ((0.0, 1.0), (12.0, 12.0), (20.0, 19.333333), (24.0, 22.0)):
+            with self.subTest(hours=hours):
+                self.assertAlmostEqual(L.pace_line(L.CLAUDE_ROUTINE, hours / 24.0, 22.0), want, places=5)
+        self.assertEqual(L.pace_line(L.CLAUDE_ROUTINE, 1.0, 10.0), 10.0)  # 상한을 넘지 않는다
+
+    def paced_at(self, hours, used):
+        self.tmp.cleanup()
+        self.tmp = tempfile.TemporaryDirectory()
+        store = store_with_ledger(Path(self.tmp.name))
+        self.led = L.open_ledger(store.root, store.repo())
+        at = self.day + hours * 3600.0
+        if used:
+            self.use(used, at)
+        return self.led.paced(L.CLAUDE_ROUTINE, now=at), at
+
+    def test_boundaries_through_the_day(self):
+        # 0h 1 · 12h 12 · 20h 19.33 · 24h 직전 22(상한) — 기준선 미만은 열고, 이상은 막는다
+        for hours, used, want in ((0.0, 0, False), (0.0, 1, True),
+                                  (12.0, 11, False), (12.0, 12, True),
+                                  (20.0, 19, False), (20.0, 20, True),
+                                  (23.999, 21, False), (23.999, 22, True)):
+            with self.subTest(hours=hours, used=used):
+                paced, _at = self.paced_at(hours, used)
+                self.assertEqual(paced, want, f"{hours}h · {used}회")
+
+    def test_new_day_opens_again(self):
+        late = self.day + 86399.0
+        self.use(22, late)
+        self.assertTrue(self.led.paced(L.CLAUDE_ROUTINE, now=late))
+        self.assertFalse(self.led.paced(L.CLAUDE_ROUTINE, now=self.day + 86400 + 60))
 
 
 @needs_res
