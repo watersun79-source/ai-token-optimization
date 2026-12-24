@@ -136,6 +136,145 @@ class TestFetch(unittest.TestCase):
         self.assertLessEqual(out["bytes"], 1000)
 
 
+class TestDocToMarkdown(unittest.TestCase):
+    """2026-12-24: PDF · docx · xlsx · pptx 는 MarkItDown(하위 프로세스)으로 글이 된다 — 없으면 예전 그대로."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.venv = Path(tmp.name) / "venv"
+        (self.venv / "md" / "bin").mkdir(parents=True)
+        self.env = {"FOURAI_BROWSER_VENV": str(self.venv)}
+
+    def ready(self):
+        (self.venv / "md" / "bin" / "python").write_text("")
+        (self.venv / "md" / "markitdown.status").write_text(f"ok {B.MARKITDOWN_VERSION}\n")
+        return self.env
+
+    def test_state_and_python(self):
+        self.assertEqual(B.markitdown_state(self.env), "missing")
+        (self.venv / "md" / "markitdown.status").write_text("pip_failed\n")
+        self.assertEqual(B.markitdown_state(self.env), "pip_failed")
+        (self.venv / "md" / "markitdown.status").write_text("ok 0.1.10\n")  # 됐다더니 파이썬이 없다
+        self.assertEqual(B.markitdown_state(self.env), "missing")
+        env = self.ready()
+        self.assertEqual(B.markitdown_state(env), "ready")
+        self.assertEqual(B.markitdown_python(env), str(self.venv / "md" / "bin" / "python"))
+        self.assertEqual(B.markitdown_state({**env, "FOURAI_MARKITDOWN": "0"}), "off")
+        self.assertIsNone(B.markitdown_python({**env, "FOURAI_MARKITDOWN": "off"}))
+
+    def test_doc_kind(self):
+        self.assertEqual(B.doc_kind("application/pdf; qs=1", "https://e.com/a"), ("application/pdf", ".pdf"))
+        self.assertEqual(B.doc_kind("application/octet-stream", "https://e.com/r/Report.DOCX?x=1"),
+                         (B.DOC_EXT_TYPES[".docx"], ".docx"))
+        self.assertIsNone(B.doc_kind("text/html", "https://e.com/a.pdf"))   # 형식이 말하면 형식대로
+        self.assertIsNone(B.doc_kind("application/zip", "https://e.com/a.pdf"))
+
+    def test_pdf_becomes_markdown_and_never_goes_to_render(self):
+        env, seen = self.ready(), []
+
+        def convert(body, mime, ext, environ=None):
+            seen.append((body, mime, ext))
+            return {"ok": True, "title": "제목", "text": "# 보고서\n\n\n\n본문"}
+
+        op = _Opener(_Resp(b"%PDF-1.4 ...", ctype="application/pdf", url="https://e.com/r.pdf"))
+        out = B.fetch_page("https://e.com/r.pdf", check=OK, opener=op, environ=env, convert=convert)
+        self.assertEqual(seen, [(b"%PDF-1.4 ...", "application/pdf", ".pdf")])
+        self.assertEqual((out["ok"], out["via"], out["doc"], out["title"]), (True, "fetch+markitdown", "pdf", "제목"))
+        self.assertEqual(out["text"], "# 보고서\n\n본문")
+        self.assertFalse(B.needs_render(out))
+        self.assertFalse(B.needs_render({**out, "text": ""}))   # 빈 문서라도 Chromium 을 띄우지 않는다
+
+    def test_openxml_is_not_decoded_as_text(self):
+        # 형식 이름의 'openxmlformats' 에 'xml' 이 들어 있다 — 예전에는 zip 바이트를 글로 풀었다
+        ctype = B.DOC_EXT_TYPES[".xlsx"]
+        out = B.fetch_page("https://e.com/a.xlsx", check=OK, opener=_Opener(_Resp(b"PK\x03\x04zip", ctype=ctype)),
+                           environ=self.env)
+        self.assertEqual(out["error"], f"unsupported_type:{ctype[:60]}")
+        out = B.fetch_page("https://e.com/a.xlsx", check=OK, opener=_Opener(_Resp(b"PK\x03\x04zip", ctype=ctype)),
+                           environ=self.ready(), convert=lambda *a, **k: {"ok": True, "text": "| a |"})
+        self.assertEqual((out["doc"], out["text"]), ("xlsx", "| a |"))
+
+    def test_missing_off_failed_and_too_large(self):
+        pdf = _Resp(b"%PDF", ctype="application/pdf")
+        boom = lambda *a, **k: self.fail("바꾸면 안 된다")  # noqa: E731
+        self.assertEqual(B.fetch_page("https://e.com/a.pdf", check=OK, opener=_Opener(pdf), environ=self.env,
+                                      convert=boom)["error"], "unsupported_type:application/pdf")
+        env = self.ready()
+        off = {**env, "FOURAI_MARKITDOWN": "0"}
+        self.assertEqual(B.fetch_page("https://e.com/a.pdf", check=OK, opener=_Opener(_Resp(b"%PDF", "application/pdf")),
+                                      environ=off, convert=boom)["error"], "unsupported_type:application/pdf")
+        out = B.fetch_page("https://e.com/a.pdf", check=OK, opener=_Opener(_Resp(b"%PDF", "application/pdf")),
+                           environ=env, convert=lambda *a, **k: {"ok": False, "error": "doc_timeout"})
+        self.assertEqual((out["ok"], out["error"], out["status"]), (False, "doc_timeout", 200))
+        with mock.patch.object(B, "DOC_BYTES", 10):
+            out = B.fetch_page("https://e.com/a.pdf", check=OK, opener=_Opener(_Resp(b"%PDF" + b"x" * 50,
+                               "application/pdf")), environ=env, max_bytes=10, convert=boom)
+        self.assertTrue(out["error"].startswith("doc_too_large"))
+
+    def test_convert_doc_guards(self):
+        self.assertEqual(B.convert_doc(b"x", "application/pdf", ".pdf", environ=self.env)["error"],
+                         "markitdown_missing")
+        env = self.ready()
+        with mock.patch.object(B, "mem_available_mb", return_value=100):
+            self.assertEqual(B.convert_doc(b"x", "application/pdf", ".pdf", environ=env)["error"], "low_memory:100MB")
+
+    def test_convert_doc_child_env_has_no_secrets(self):
+        env = {**self.ready(), "FOURAI_MARKITDOWN_PYTHON": sys.executable}
+        fake = mock.Mock()
+        fake.communicate.return_value = (b'{"ok": true, "title": "", "text": "hi"}', b"")
+        fake.pid, fake.returncode = 999999, 0
+        with mock.patch.dict(os.environ, {"FOURAI_ORACLE_TOKEN": "tok-secret"}), \
+                mock.patch.object(B.subprocess, "Popen", return_value=fake) as po, \
+                mock.patch.object(B, "_killpg"):
+            out = B.convert_doc(b"%PDF", "application/pdf", ".pdf", environ=env)
+        self.assertEqual((out["ok"], out["text"]), (True, "hi"))
+        kw = po.call_args.kwargs
+        self.assertNotIn("FOURAI_ORACLE_TOKEN", kw["env"])
+        self.assertEqual(set(kw["env"]), {"PATH", "HOME", "LANG"})
+        self.assertTrue(kw["start_new_session"])
+        self.assertEqual(po.call_args.args[0][:3], [sys.executable, "-I", "-c"])
+
+    def test_convert_doc_timeout_and_bad_output(self):
+        env = {**self.ready(), "FOURAI_MARKITDOWN_PYTHON": sys.executable}
+        fake = mock.Mock(pid=999999, returncode=1)
+        fake.communicate.side_effect = [subprocess.TimeoutExpired("py", 1), (b"", b"")]
+        with mock.patch.object(B.subprocess, "Popen", return_value=fake), mock.patch.object(B, "_killpg") as kp:
+            self.assertEqual(B.convert_doc(b"%PDF", "application/pdf", ".pdf", environ=env)["error"], "doc_timeout")
+        kp.assert_called_once_with(999999)
+        fake = mock.Mock(pid=999999, returncode=1)
+        fake.communicate.return_value = (b"", b"Traceback\nValueError: nope")
+        with mock.patch.object(B.subprocess, "Popen", return_value=fake), mock.patch.object(B, "_killpg"):
+            self.assertEqual(B.convert_doc(b"%PDF", "application/pdf", ".pdf", environ=env)["error"],
+                             "doc_failed:1:ValueError: nope")
+
+    def test_install_script_pins_markitdown(self):
+        sh = (Path(B.__file__).resolve().parents[1] / "browser_install.sh").read_text(encoding="utf-8")
+        self.assertIn(f'MD_VERSION="{B.MARKITDOWN_VERSION}"', sh)
+        self.assertIn('"markitdown[pdf,docx,xlsx,pptx]==$MD_VERSION"', sh)
+
+    @unittest.skipUnless(os.environ.get("FOURAI_TEST_MARKITDOWN_PYTHON"), "실제 MarkItDown venv 가 있을 때만(수동)")
+    def test_real_markitdown_docx(self):
+        import zipfile
+        buf = io.BytesIO()
+        ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxml'
+                       'formats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+                       '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
+                       'officedocument.wordprocessingml.document.main+xml"/></Types>')
+            z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+                       'officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+            z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document xmlns:w="{ns}"><w:body><w:p><w:r>'
+                       '<w:t>안녕 문서</w:t></w:r></w:p></w:body></w:document>')
+        env = {"FOURAI_MARKITDOWN_PYTHON": os.environ["FOURAI_TEST_MARKITDOWN_PYTHON"]}
+        out = B.convert_doc(buf.getvalue(), B.DOC_EXT_TYPES[".docx"], ".docx", environ=env)
+        self.assertTrue(out["ok"], out)
+        self.assertIn("안녕 문서", out["text"])
+
+
 class TestRender(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

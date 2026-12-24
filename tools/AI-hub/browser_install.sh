@@ -3,11 +3,14 @@
 # ai_hub.relay.ensure_browser 가 하루 한 번까지 분리 실행한다(flock · timeout · nice). 끄기: FOURAI_BROWSER_INSTALL=0.
 # 시스템 패키지(python3-venv · Chromium 의존 라이브러리)는 비밀번호 없는 sudo 가 될 때만 깐다.
 # 인자 lightpanda: Chromium 이 이미 있는 호기에 Lightpanda 만 더 깐다(venv 가 있어야 한다).
+# 인자 markitdown: 문서 → 마크다운(MarkItDown, MIT)을 $VENV/md 별도 venv 에 고정 판(MD_VERSION)으로 깐다
+#   (Playwright · 캐글과 의존성이 섞이지 않게). 결과 · 까닭은 $VENV/md/markitdown.status — 'ok' 일 때만 허브가 쓴다.
 # Lightpanda: 고정 판(LP_VERSION)의 공개 바이너리를 sha256 으로 확인해 쓴다. 고치지 않고 따로 띄운다(AGPL-3.0).
 #   glibc 가 모자라면(x86_64 2.35 · aarch64 2.38) 받지 않고 $VENV/lightpanda.status 에 까닭만 남긴다 — Chromium 으로 계속.
 set -u
 VENV="${FOURAI_BROWSER_VENV:-$HOME/.4ai-browser}"
 LP_VERSION="1.0.7"
+MD_VERSION="0.1.10"
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) browser_install: $*"; }
 SUDO=""
 if sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
@@ -42,6 +45,32 @@ install_lightpanda() {
   mv -f "$part" "$dest"
   lp_status "ok $LP_VERSION"
 }
+
+md_status() { mkdir -p "$VENV/md"; echo "$1" > "$VENV/md/markitdown.status"; log "markitdown: $1"; }
+
+install_markitdown() {
+  MD="$VENV/md"
+  if [ ! -x "$MD/bin/python" ]; then
+    python3 -m venv "$MD" 2>/dev/null || { md_status "venv_failed"; return 0; }
+  fi
+  "$MD/bin/python" -m pip install -q --disable-pip-version-check --upgrade pip >/dev/null 2>&1 || true
+  "$MD/bin/python" -m pip install -q --disable-pip-version-check "markitdown[pdf,docx,xlsx,pptx]==$MD_VERSION" \
+    || { md_status "pip_failed"; return 0; }
+  "$MD/bin/python" -I - <<'PY' || { md_status "selftest_failed"; return 0; }
+import io
+from markitdown import MarkItDown, StreamInfo
+r = MarkItDown(enable_plugins=False).convert_stream(io.BytesIO(b"<h1>ok</h1>"), stream_info=StreamInfo(mimetype="text/html", extension=".html"))
+assert "ok" in (r.markdown or ""), r.markdown
+print("markitdown ok")
+PY
+  md_status "ok $MD_VERSION"
+}
+
+if [ "${1:-}" = "markitdown" ]; then
+  [ -x "$VENV/bin/python" ] || { log "venv 없음 — 전체 설치가 먼저"; exit 2; }
+  install_markitdown
+  exit 0
+fi
 
 if [ "${1:-}" = "lightpanda" ]; then
   [ -x "$VENV/bin/python" ] || { log "venv 없음 — 전체 설치가 먼저"; exit 2; }

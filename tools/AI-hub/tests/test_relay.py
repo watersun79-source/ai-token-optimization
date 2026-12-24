@@ -535,6 +535,76 @@ class TestBrowserInstall(Base):
         self.assertEqual(R.ensure_browser(self.root, self.code, environ={"FOURAI_BROWSER_PYTHON": str(py),
                                                                          "FOURAI_LIGHTPANDA": "0"}), "ready")
 
+    def md_env(self):
+        venv = self.code / "venv"
+        (venv / "bin").mkdir(parents=True, exist_ok=True)
+        return {"FOURAI_BROWSER_VENV": str(venv), "FOURAI_BROWSER_INSTALL": "1"}, venv
+
+    def test_markitdown_install_once_a_day_then_ready(self):
+        env, venv = self.md_env()
+        spawned = []
+        sp = lambda c, **k: spawned.append(c)  # noqa: E731
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ=env, spawn=sp), "no_venv")
+        (venv / "bin" / "python").write_text("")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ=env, spawn=sp), "no_script")
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ=env, spawn=sp,
+                                             disk_free_mb=lambda: 500), "low_disk:500MB")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ=env, spawn=sp,
+                                             disk_free_mb=lambda: 5000), "install_started")
+        self.assertEqual(spawned[0][-2:], [str(self.code / "browser_install.sh"), "markitdown"])
+        self.assertIn(str(self.root / R.INSTALL_LOCK), spawned[0])   # 브라우저 설치와 같은 잠금
+        # 하루 안에는 다시 띄우지 않는다
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T + 3600, environ=env, spawn=sp,
+                                             disk_free_mb=lambda: 5000), "cooldown:missing")
+        # 실패 까닭은 남고, 하루 뒤 다시 해 본다
+        (venv / "md").mkdir()
+        (venv / "md" / "markitdown.status").write_text("pip_failed\n")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T + 3700, environ=env, spawn=sp,
+                                             disk_free_mb=lambda: 5000), "cooldown:pip_failed")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T + 86400 + 1, environ=env, spawn=sp,
+                                             disk_free_mb=lambda: 5000), "install_started")
+        self.assertEqual(len(spawned), 2)
+        # 깔렸으면 ready — 더 띄우지 않는다
+        (venv / "md" / "bin").mkdir()
+        (venv / "md" / "bin" / "python").write_text("")
+        (venv / "md" / "markitdown.status").write_text("ok 0.1.10\n")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T + 3 * 86400, environ=env, spawn=sp),
+                         "ready")
+        self.assertEqual(len(spawned), 2)
+
+    def test_markitdown_switches(self):
+        env, venv = self.md_env()
+        (venv / "bin" / "python").write_text("")
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        boom = lambda c, **k: self.fail("띄우면 안 된다")  # noqa: E731
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ={**env, "FOURAI_MARKITDOWN": "0"},
+                                             spawn=boom, disk_free_mb=lambda: 5000), "off")
+        self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T,
+                                             environ={**env, "FOURAI_BROWSER_INSTALL": "0"}, spawn=boom,
+                                             disk_free_mb=lambda: 5000), "missing")
+        (self.root / R.INSTALL_LOCK).write_text("")
+        with mock.patch.object(R, "lock_held", return_value=True):
+            self.assertEqual(R.ensure_markitdown(self.root, self.code, now=T, environ=env, spawn=boom,
+                                                 disk_free_mb=lambda: 5000), "installing")
+
+    def test_ensure_runs_markitdown_only_when_browser_ready(self):
+        env, venv = self.md_env()
+        (venv / "bin" / "python").write_text("")
+        (self.code / "browser_install.sh").write_text("#!/bin/bash\n")
+        with mock.patch.object(R, "ensure_browser", return_value="installing"), \
+                mock.patch.object(R, "ensure_markitdown") as em, mock.patch.object(R, "check",
+                                                                                   return_value={"verdict": "ok"}):
+            out = R.ensure(self.root, self.code, now=T, environ={**env, "FOURAI_RELAY": "1"}, keys=KEYS)
+        em.assert_not_called()
+        self.assertNotIn("markitdown", out)
+        with mock.patch.object(R, "ensure_browser", return_value="ready"), \
+                mock.patch.object(R, "ensure_markitdown", return_value="install_started") as em, \
+                mock.patch.object(R, "check", return_value={"verdict": "ok"}):
+            out = R.ensure(self.root, self.code, now=T, environ={**env, "FOURAI_RELAY": "1"}, keys=KEYS)
+        em.assert_called_once()
+        self.assertEqual(out["markitdown"], "install_started")
+
     def lp_env(self):
         py = self.code / "py"
         py.write_text("")
