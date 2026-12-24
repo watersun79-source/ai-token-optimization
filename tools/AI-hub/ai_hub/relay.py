@@ -264,8 +264,10 @@ class Relay:
         except Exception as exc:  # noqa: BLE001 - 일 하나가 중계를 죽이지 않는다
             res = {"ok": False, "error": f"exception:{type(exc).__name__}"}
         ms = int((self.clock() - t0) * 1000)
+        acts = args.get("actions") if kind == "browse" else None
         self.last_job = {"type": kind, "ok": bool(res.get("ok")), "ms": ms, "at": _now_iso(self.clock()),
-                         "error": res.get("error"), "via": res.get("via"), "host": _host(args.get("url"))}
+                         "error": res.get("error"), "via": res.get("via"), "host": _host(args.get("url")),
+                         "actions": len(acts) if isinstance(acts, list) else 0}
         self.jobs += 1
         log(self.root, {"event": "job", **self.last_job})
         try:

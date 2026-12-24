@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """원격 브라우저 작업(ai_hub/browse.py) — 밖으로 나가지 않는다(가짜 DNS · 가짜 opener · 가짜 Chromium)."""
+import base64
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.error
 from pathlib import Path
@@ -496,7 +498,8 @@ class FakeFrame:
 class FakePage:
     """Playwright 없이 _browse · _snapshot · _settle 을 본다 — 엔터가 페이지를 늦게 넘기는 경우를 흉내 낸다."""
 
-    def __init__(self, snaps, nav_after_press=False, url="https://a.example/"):
+    def __init__(self, snaps, nav_after_press=False, url="https://a.example/", screenshot_bytes=b"\x89PNG\r\n\x1a\nfake",
+                 fail_on=None):
         self.main_frame = FakeFrame()
         self.url = url
         self.handlers = {}
@@ -504,6 +507,9 @@ class FakePage:
         self.calls = []
         self.nav_after_press = nav_after_press
         self.keyboard = self
+        self.mouse = self
+        self.screenshot_bytes = screenshot_bytes
+        self.fail_on = set(fail_on or [])
 
     # 이벤트
     def on(self, ev, fn):
@@ -531,6 +537,24 @@ class FakePage:
 
     def fill(self, sel, text):
         self.calls.append(("fill", sel))
+
+    def click(self, sel):
+        self.calls.append(("click", sel))
+        if "click" in self.fail_on:
+            raise FakeErr("Timeout 8000ms exceeded waiting for selector")
+
+    def type(self, text):
+        self.calls.append(("type", text))
+
+    def select_option(self, sel, val):
+        self.calls.append(("select", sel, val))
+
+    def wheel(self, dx, dy):
+        self.calls.append(("wheel", dy))
+
+    def screenshot(self, type=None, full_page=False, timeout=None):
+        self.calls.append(("screenshot", type))
+        return self.screenshot_bytes
 
     def press(self, key):
         self.calls.append(("press", key))
@@ -598,6 +622,163 @@ class TestRenderNavigation(unittest.TestCase):
         self.assertEqual(out["text"], "TEXT")
         self.assertNotIn("navigated", out)
         self.assertNotIn(("event", "framenavigated"), page.calls)
+
+
+class TestRenderActions(unittest.TestCase):
+    """T16 browse_act — type · click · screenshot · 구조화 실패 · 동작 시한 · 정리."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib
+        cls.R = importlib.import_module("browser_render")
+
+    def test_type_click_and_screenshot_return_structured_result(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+        page = FakePage([["https://a.example/after", "After", "AFTER TEXT", []]],
+                        url="https://a.example/after", screenshot_bytes=png)
+        job = {"url": "https://a.example/",
+               "actions": [{"type": ["#email", "a@b.c"]}, {"click": "#next"}, {"screenshot": True}]}
+        state = {"acted": False}
+        out = self.R._browse(page, job, time.time() + 30, state, FakeErr)
+        self.assertEqual(out["text"], "AFTER TEXT")
+        self.assertTrue(state["acted"])
+        self.assertEqual([r["action"] for r in out["actions_result"]], ["type", "click", "screenshot"])
+        self.assertTrue(all(r["ok"] for r in out["actions_result"]))
+        self.assertEqual(out["screenshot"]["mime"], "image/png")
+        self.assertEqual(out["screenshot"]["bytes"], len(png))
+        self.assertEqual(base64.b64decode(out["screenshot"]["b64"]), png)
+        self.assertIn(("click", "#email"), page.calls)
+        self.assertIn(("type", "a@b.c"), page.calls)
+        self.assertNotIn("action_error", out)
+
+    def test_failed_action_stops_and_reports_structured_error(self):
+        page = FakePage([["https://a.example/", "A", "TEXT", []]], fail_on={"click"})
+        job = {"url": "https://a.example/", "actions": [{"click": "#missing"}, {"type": ["#q", "x"]}]}
+        state = {"acted": False}
+        out = self.R._browse(page, job, time.time() + 30, state, FakeErr)
+        self.assertEqual(out["actions_stopped"], "action_failed")
+        self.assertEqual(out["action_error"]["index"], 0)
+        self.assertEqual(out["action_error"]["action"], "click")
+        self.assertIn("Timeout", out["action_error"]["error"])
+        self.assertEqual(len(out["actions_result"]), 1)
+        self.assertFalse(out["actions_result"][0]["ok"])
+        self.assertEqual([c for c in page.calls if c[0] == "type"], [])   # 실패 뒤 단계는 실행하지 않는다
+        self.assertTrue(state["acted"])   # 시도했으니 다른 엔진으로 다시 하지 않는다
+        self.assertTrue(out["actions_done"][0].startswith("click:fail:"))
+
+    def test_action_budget_stops_before_touching_page(self):
+        page = FakePage([["https://a.example/", "A", "TEXT", []]])
+        job = {"url": "https://a.example/", "actions": [{"click": "#go"}]}
+        out = self.R._browse(page, job, time.time() + 3.5, {"acted": False}, FakeErr)
+        self.assertEqual(out["actions_stopped"], "action_budget")
+        self.assertEqual(out["actions_done"], [])
+        self.assertEqual([c for c in page.calls if c[0] in ("click", "type")], [])
+
+    def test_context_and_browser_are_closed_on_error(self):
+        class Ctx:
+            def __init__(self):
+                self.closed = False
+
+            def route(self, *a):
+                pass
+
+            def new_page(self):
+                return object()
+
+            def close(self):
+                self.closed = True
+
+        class Browser:
+            def __init__(self, ctx):
+                self.ctx, self.closed = ctx, False
+
+            def new_context(self, **kw):
+                return self.ctx
+
+            def close(self):
+                self.closed = True
+
+        ctx, br = Ctx(), None
+        br = Browser(ctx)
+        p = types.SimpleNamespace(chromium=types.SimpleNamespace(launch=lambda **kw: br))
+        orig = self.R._browse
+        self.R._browse = mock.Mock(side_effect=FakeErr("boom"))
+        try:
+            out = self.R._chromium(p, {"url": "https://a.example/"}, lambda r: None, time.time() + 30,
+                                   {"acted": False}, FakeErr)
+        finally:
+            self.R._browse = orig
+        self.assertFalse(out["ok"])
+        self.assertIn("chromium:boom", out["error"])
+        self.assertTrue(ctx.closed)
+        self.assertTrue(br.closed)
+
+
+class TestActionValidation(unittest.TestCase):
+    """T16 — MCP 경계의 엄격한 actions 검사(허용 목록 · 최대 단계 · 시한 상한 · SSRF 유지)."""
+
+    def test_valid_actions_all_kinds(self):
+        acts = [{"click": "#go"}, {"fill": ["#q", "질문"]}, {"type": ["#p", "secret"]},
+                {"press": "Enter"}, {"wait": 500}, {"scroll": 2}, {"select": ["#s", "v"]}]
+        out, err = B.validate_actions(acts)
+        self.assertEqual(err, "")
+        self.assertEqual(out, acts)
+        self.assertEqual(B.validate_actions([{"screenshot": True}]), ([{"screenshot": True}], ""))
+
+    def test_too_many_actions_rejected(self):
+        out, err = B.validate_actions([{"click": "#a"}] * (B.MAX_ACTIONS + 1))
+        self.assertEqual(out, [])
+        self.assertTrue(err.startswith("too_many_actions"), err)
+
+    def test_unknown_and_malformed_actions_rejected(self):
+        cases = {
+            "bad_actions:0:unknown": [{"eval": "document.cookie"}],
+            "bad_actions:0:shape": [{"click": "#a", "fill": ["#b", "x"]}],
+            "bad_actions:0:click": [{"click": ""}],
+            "bad_actions:0:fill": [{"fill": ["#only-selector"]}],
+            "bad_actions:0:type": [{"type": ["#q", 123]}],
+            "bad_actions:0:press": [{"press": ""}],
+            "bad_actions:0:scroll": [{"scroll": 0}],
+            "bad_actions:0:select": [{"select": ["#s"]}],
+            "bad_actions:0:screenshot": [{"screenshot": "yes"}],
+            "bad_actions:not_list": "nope",
+        }
+        for want, acts in cases.items():
+            self.assertEqual(B.validate_actions(acts)[1], want, acts)
+        self.assertEqual(B.validate_actions([{"wait": True}])[1], "bad_actions:0:wait")
+        self.assertEqual(B.validate_actions([{"wait": B.MAX_ACTION_WAIT_MS + 1}])[1], "bad_actions:0:wait")
+
+    def test_limits_on_total_wait_and_screenshots(self):
+        self.assertTrue(B.validate_actions([{"wait": 3000}, {"wait": 3000}, {"wait": 5000}])[1]
+                        .startswith("actions_too_slow"))
+        self.assertTrue(B.validate_actions([{"screenshot": True}, {"screenshot": True}])[1]
+                        .startswith("too_many_screenshots"))
+
+    def test_run_browse_rejects_bad_actions_before_touching_network(self):
+        for acts, want in [([{"eval": "x"}], "bad_actions:0:unknown"),
+                           ([{"click": "a"}] * (B.MAX_ACTIONS + 1), "too_many_actions")]:
+            fetch, render = mock.Mock(), mock.Mock()
+            out = B.run_browse({"url": "https://e.com", "actions": acts}, fetch=fetch, render=render)
+            self.assertEqual(out["ok"], False)
+            self.assertTrue(out["error"].startswith(want), out)
+            fetch.assert_not_called()
+            render.assert_not_called()
+
+    def test_run_browse_passes_valid_actions_to_render(self):
+        render = mock.Mock(return_value={"ok": True, "text": "t", "via": "chromium"})
+        out = B.run_browse({"url": "https://e.com", "actions": [{"type": ["#q", "hi"]}, {"press": "Enter"}]},
+                           fetch=mock.Mock(), render=render)
+        self.assertTrue(out["ok"])
+        render.assert_called_once()
+        self.assertEqual(render.call_args[0][1], [{"type": ["#q", "hi"]}, {"press": "Enter"}])
+
+    def test_render_page_keeps_ssrf_guard_with_actions(self):
+        for url, want in [("http://169.254.169.254/latest/meta-data", "blocked:private_ip"),
+                          ("http://127.0.0.1:8080/", "blocked:private_ip"),
+                          ("http://10.0.0.5/", "blocked:private_ip"),
+                          ("file:///etc/passwd", "blocked:scheme")]:
+            out = B.render_page(url, [{"click": "#go"}], environ={"FOURAI_BROWSER": "0"})
+            self.assertEqual(out["error"], want, url)
 
 
 class TestRenderEnginePick(unittest.TestCase):

@@ -18,6 +18,7 @@ Lightpanda 는 timeout 으로 감싸 띄운다 — 이 프로세스가 시한에
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
@@ -33,7 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from ai_hub.browse import url_ok  # noqa: E402
+from ai_hub.browse import MAX_SHOT_BYTES, url_ok  # noqa: E402
 
 ARGS = ["--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--mute-audio",
         "--renderer-process-limit=1", "--disable-background-networking", "--no-first-run",
@@ -52,6 +53,7 @@ NAV_TIMEOUT_MS = 15000    # 응답이 와서 그리기 시작(commit)할 때까�
 DCL_TIMEOUT_MS = 15000    # DOM 다 읽기(domcontentloaded) — 넘으면 읽힌 데까지만(partial)
 IDLE_TIMEOUT_MS = 3000
 ACTION_TIMEOUT_MS = 8000
+ACTIONS_BUDGET_S = 14     # 동작 단계 전체 시한 — 길어도 화면 읽기(스냅샷)까지 시한 안에 남긴다
 LP_START_S = 5            # Lightpanda 가 포트를 열 때까지
 LP_HTTP_TIMEOUT_MS = 12000
 LP_MAX_RESPONSE = 20 * 1024 * 1024
@@ -170,27 +172,55 @@ def _browse(page, job: dict, deadline: float, state: dict, PWError) -> dict:
         except PWError:
             pass
     done = []
-    nav = _track_nav(page) if job.get("actions") else None
-    for act in job.get("actions") or []:
+    results = []
+    action_error = None
+    stopped = None
+    shot = None
+    acts = job.get("actions") or []
+    nav = _track_nav(page) if acts else None
+    act_end = min(deadline - 4.0, time.time() + ACTIONS_BUDGET_S) if acts else 0.0
+    for i, act in enumerate(acts):
+        kind = next(iter(act))
+        if time.time() >= act_end:
+            stopped = "action_budget"
+            break
+        left_ms = max(1000, int((act_end - time.time()) * 1000))
+        state["acted"] = True   # 시도한 것만으로도 된다 — 실패한 뒤 다른 엔진으로 다시 해 두 번 실행되지 않게
         try:
-            if "click" in act:
+            page.set_default_timeout(min(ACTION_TIMEOUT_MS, left_ms))
+            if kind == "click":
                 page.click(act["click"])
-            elif "fill" in act:
+            elif kind == "fill":
                 page.fill(act["fill"][0], act["fill"][1])
-            elif "press" in act:
+            elif kind == "type":
+                page.click(act["type"][0])
+                page.keyboard.type(act["type"][1])
+            elif kind == "press":
                 page.keyboard.press(act["press"])
-            elif "wait" in act:
-                page.wait_for_timeout(int(act["wait"]))
-            elif "scroll" in act:
+            elif kind == "wait":
+                page.wait_for_timeout(min(int(act["wait"]), left_ms))
+            elif kind == "scroll":
                 for _ in range(int(act["scroll"])):
                     page.mouse.wheel(0, 1200)
                     page.wait_for_timeout(300)
-            elif "select" in act:
+            elif kind == "select":
                 page.select_option(act["select"][0], act["select"][1])
-            done.append(next(iter(act)))
-            state["acted"] = True
+            elif kind == "screenshot":
+                raw = page.screenshot(type="png", full_page=False, timeout=min(ACTION_TIMEOUT_MS, left_ms))
+                if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_SHOT_BYTES:
+                    raise PWError(f"screenshot_too_large:{len(raw) if isinstance(raw, (bytes, bytearray)) else 0}")
+                shot = {"mime": "image/png", "bytes": len(raw), "b64": base64.b64encode(bytes(raw)).decode("ascii")}
+            done.append(kind)
+            results.append({"index": i, "action": kind, "ok": True})
         except PWError as exc:
-            done.append(f"{next(iter(act))}:fail:{str(exc).splitlines()[0][:80]}")
+            msg = (str(exc).splitlines()[0][:120] if str(exc) else type(exc).__name__)
+            done.append(f"{kind}:fail:{msg[:80]}")
+            results.append({"index": i, "action": kind, "ok": False, "error": msg})
+            action_error = {"index": i, "action": kind, "error": msg}
+            stopped = "action_failed"
+            break   # 실패한 뒤 다음 단계를 더 누르지 않는다(보내기 · 로그인이 엉뚱하게 두 번 되지 않게)
+    if acts:
+        page.set_default_timeout(min(ACTION_TIMEOUT_MS, _left_ms(deadline, 0.3)))
     if nav is not None:
         _settle(page, nav, deadline, PWError)
     snap = _snapshot(page, max_links, deadline, PWError)
@@ -201,6 +231,14 @@ def _browse(page, job: dict, deadline: float, state: dict, PWError) -> dict:
     out = {"ok": True, "status": resp.status if resp else None, "final_url": snap["href"] or page.url,
            "title": (snap["title"] or "")[:200], "text": snap["text"][:max_text], "links": snap["links"],
            "actions_done": done}
+    if results:
+        out["actions_result"] = results
+    if action_error:
+        out["action_error"] = action_error
+    if stopped:
+        out["actions_stopped"] = stopped
+    if shot:
+        out["screenshot"] = shot
     if nav is not None and nav.get("commit"):
         out["navigated"] = nav["commit"]
     if partial:
@@ -303,6 +341,7 @@ def _chromium(p, job: dict, guard, deadline: float, state: dict, PWError) -> dic
         browser = p.chromium.launch(**launch)
     except PWError as exc:
         return {"ok": False, "error": f"chromium_launch:{str(exc).splitlines()[0][:120]}"}
+    ctx = None
     try:
         ctx = _context(browser)
         ctx.route("**/*", guard)
@@ -310,6 +349,11 @@ def _chromium(p, job: dict, guard, deadline: float, state: dict, PWError) -> dic
     except PWError as exc:
         out = {"ok": False, "error": f"chromium:{str(exc).splitlines()[0][:160]}"}
     finally:
+        try:
+            if ctx is not None:
+                ctx.close()
+        except Exception:  # noqa: BLE001 - 정리 실패가 결과를 덮지 않는다
+            pass
         browser.close()
     out["via"] = "chromium"
     return out
@@ -343,6 +387,7 @@ def _lightpanda(p, job: dict, guard, deadline: float, state: dict, PWError) -> d
             browser = p.chromium.connect_over_cdp(f"ws://127.0.0.1:{port}", timeout=8000)
         except PWError as exc:
             return {"ok": False, "error": f"lightpanda_connect:{str(exc).splitlines()[0][:120]}", "via": "lightpanda"}
+        ctx = None
         try:
             ctx = _context(browser)
             ctx.route("**/*", guard)
@@ -351,6 +396,11 @@ def _lightpanda(p, job: dict, guard, deadline: float, state: dict, PWError) -> d
             out = {"ok": False, "error": f"lightpanda:{str(exc).splitlines()[0][:160]}"}
         finally:
             peak = _peak_mb(proc.pid)
+            try:
+                if ctx is not None:
+                    ctx.close()
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 browser.close()
             except PWError:
