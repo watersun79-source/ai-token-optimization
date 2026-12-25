@@ -458,7 +458,11 @@ class TestPacing(unittest.TestCase):
 
 @needs_res
 class TestWorkersAiEvenPacing(unittest.TestCase):
-    """T461(2026-12-24): workers_ai_gpt_oss 만 '1.2 × 경과 시간(h) + 1' 기준선(상한 30 으로 자름)."""
+    """T461(2026-12-24) → 2026-12-26: workers_ai_gpt_oss 는 '1.0 × 경과 시간(h) + 1' 기준선, 최대 25 (상한 30 으로도 자름).
+
+    12-24 의 '1.2 × h + 1' 은 12-26 08:24 KST 에 30/30(100% 빨강)에 닿았다. 상한 30 은 그대로 두고 기준선만 낮춰
+    0h 1 · 12h 13 · 24h 25 — 리셋(09:00 KST) 직전에도 25/30(83%, 노랑)에서 멈춘다.
+    """
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -473,11 +477,20 @@ class TestWorkersAiEvenPacing(unittest.TestCase):
         for _ in range(n):
             self.led.note(L.CHATGPT_BRIDGE, 200, now=at)
 
-    def test_line_is_1_2_per_hour_plus_one_and_capped_at_limit(self):
-        for hours, want in ((0.0, 1.0), (1.0, 2.2), (10.0, 13.0), (21.3, 26.56), (24.0, 29.8)):
+    def test_line_is_1_per_hour_plus_one_capped_at_25_and_limit(self):
+        for hours, want in ((0.0, 1.0), (1.0, 2.0), (10.0, 11.0), (21.3, 22.3), (23.999, 24.999), (24.0, 25.0)):
             with self.subTest(hours=hours):
                 self.assertAlmostEqual(L.pace_line(L.CHATGPT_BRIDGE, hours / 24.0, 30.0), want, places=6)
-        self.assertEqual(L.pace_line(L.CHATGPT_BRIDGE, 1.0, 10.0), 10.0)  # 상한을 넘지 않는다
+        self.assertEqual(L.pace_line(L.CHATGPT_BRIDGE, 1.0, 10.0), 10.0)  # 상한이 더 작으면 상한을 넘지 않는다
+
+    def test_end_of_day_stays_below_the_red_cap(self):
+        # 리셋(24h) 직전 기준선 24.999 → 막히기 전 마지막 한 회로 25/30(83%). 30/30(100% 빨강)에는 닿지 않는다
+        line = L.pace_line(L.CHATGPT_BRIDGE, 86399.0 / 86400.0, 30.0)
+        self.assertLessEqual(line, 25.0)
+        peak = int(line) + 1                      # 24회까지는 열리고(next allowed) 25회에서 막힌다
+        self.assertEqual(peak, 25)
+        self.assertTrue(24 <= peak <= 26)          # 80~87%(24~26/30) 여유
+        self.assertLess(peak / 30.0, 1.0)          # 100%(빨강)에는 닿지 않는다
 
     def test_other_resources_keep_the_old_line(self):
         # claude_routine_runs 는 2026-12-25 부터 따로(TestClaudeRoutineEvenPacing) — 나머지는 종전 기준선 그대로
@@ -496,19 +509,19 @@ class TestWorkersAiEvenPacing(unittest.TestCase):
         return self.led.paced(L.CHATGPT_BRIDGE, now=at), at
 
     def test_boundaries_through_the_day(self):
-        # 0h 1 · 1h 2.2 · 10h 13 · 21.3h 26.56 · 24h 직전 29.8 — 기준선 미만은 열고, 이상은 막는다
+        # 0h 1 · 1h 2 · 10h 11 · 21.3h 22.3 · 24h 직전 24.999 — 기준선 미만은 열고, 이상은 막는다
         for hours, used, want in ((0.0, 0, False), (0.0, 1, True),
-                                  (1.0, 2, False), (1.0, 3, True),
-                                  (10.0, 12, False), (10.0, 13, True),
-                                  (21.3, 26, False), (21.3, 27, True),
-                                  (23.999, 29, False), (23.999, 30, True)):
+                                  (1.0, 1, False), (1.0, 2, True),
+                                  (10.0, 10, False), (10.0, 11, True),
+                                  (21.3, 22, False), (21.3, 23, True),
+                                  (23.999, 24, False), (23.999, 25, True)):
             with self.subTest(hours=hours, used=used):
                 paced, _at = self.paced_at(hours, used)
                 self.assertEqual(paced, want, f"{hours}h · {used}회")
 
     def test_new_day_opens_again(self):
         late = self.day + 86399.0
-        self.use(30, late)
+        self.use(25, late)
         self.assertTrue(self.led.paced(L.CHATGPT_BRIDGE, now=late))
         self.assertFalse(self.led.paced(L.CHATGPT_BRIDGE, now=self.day + 86400 + 60))
 
