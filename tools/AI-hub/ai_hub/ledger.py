@@ -30,10 +30,13 @@ PACE_BURST = 3  # 하루 창이 막 시작했어도 이만큼은 바로 쓴다
 DEFAULT_GEMINI_MODELS = "gemini-3.5-flash-lite,gemini-3.5-flash"
 CHATGPT_BRIDGE = "workers_ai_gpt_oss"
 # 2026-12-24 (T461): workers_ai_gpt_oss(하루 상한 30, 00:00 UTC 리셋)는 종전 기준선 '상한 × 경과율 + 3' 이 너무 빨라
-# 09:00 KST 무렵 30/30 에 닿았다(실측 1.41회/h). 이 자원은 '1.2 × 경과 시간(h) + 1' 로 고르게 쓴다 — 21.3h 26.5.
+# 09:00 KST 무렵 30/30 에 닿았다(실측 1.41회/h). 이 자원은 시간당 기준선으로 고르게 쓴다 — 시작 1, 시간당 1.0.
+# 2026-12-26: '1.2 × 경과 시간(h) + 1' 은 08:24 KST 에 30/30(100% 빨강)까지 닿았다(사용자 "좀더 여유롭게").
+# 하루 상한 30 은 그대로 두고 기준선만 1.0/h · 최대 25 로 낮춰 리셋(09:00 KST) 직전에도 25/30(83%, 노랑)에서 멈춘다.
 # 다른 하루 자원은 종전 기준선 그대로다.
-WORKERS_AI_EVEN_PER_H = 1.2
+WORKERS_AI_EVEN_PER_H = 1.0
 WORKERS_AI_EVEN_START = 1.0
+WORKERS_AI_EVEN_CAP = 25.0  # 리셋 직전에도 25/30(83%) 이상 쓰지 않는다 — 100% 빨강 경고 방지
 # claude 차례는 오라클 claude_fire_watcher 가 Claude 예약 작업을 Fire 로 깨워 채운다. Fire 한 번이 Claude 세션
 # 하나(구독 사용량)이고 감시의 하루 상한(24, 00:00 KST)이 오후에 바닥나 밤새 차례가 30분씩 섰다(2026-12-07).
 CLAUDE_ROUTINE = "claude_routine_runs"
@@ -52,12 +55,12 @@ _CACHE: dict[tuple[str, str], "Ledger"] = {}
 def pace_line(resource: str, elapsed: float, limit: float) -> float:
     """고르게 쓰기 기준선 — 이 이상 쓴 양이면 paced(True). elapsed 는 창 경과율(0~1).
 
-    workers_ai_gpt_oss 는 시간당 1.2 + 시작 1, claude_routine_runs 는 상한/24 × 경과 시간(h) + 1 로 올리고
+    workers_ai_gpt_oss 는 시간당 1.0 + 시작 1 을 상한 25 로 자르고, claude_routine_runs 는 상한/24 × 경과 시간(h) + 1 로 올리고
     (둘 다 상한으로 자름), 나머지 하루 창 자원은 종전 '상한 × 경과율 + PACE_BURST' 를 쓴다.
     """
     hours = elapsed * 24.0
     if resource == CHATGPT_BRIDGE:
-        return min(limit, WORKERS_AI_EVEN_PER_H * hours + WORKERS_AI_EVEN_START)
+        return min(limit, WORKERS_AI_EVEN_CAP, WORKERS_AI_EVEN_PER_H * hours + WORKERS_AI_EVEN_START)
     if resource == CLAUDE_ROUTINE:
         return min(limit, (limit / 24.0) * hours + CLAUDE_EVEN_START)
     return min(limit, limit * elapsed + PACE_BURST)
@@ -210,7 +213,7 @@ class Ledger:
         """하루 한도를 하루 전체에 고르게 쓴다 — 쓴 양이 pace_line 기준선 이상이면 True.
 
         2026-12-07 실측: 브리지 하루 상한 30 이 저녁 7~8시 KST 에 닿아 밤새 chatgpt 차례가 비었다.
-        2026-12-24 (T461): workers_ai_gpt_oss 는 '1.2 × 경과 시간 + 1' 기준선(pace_line 참고).
+        2026-12-24 (T461): workers_ai_gpt_oss 는 시간당 기준선(pace_line 참고, 2026-12-26 부터 '1.0 × 경과 시간 + 1' · 최대 25).
         2026-12-25: claude_routine_runs 는 '상한/24 × 경과 시간 + 1' 기준선(pace_line 참고).
         하루 창(day_*)만 고르게 한다. 장부 오류는 False(막지 않음).
         """
