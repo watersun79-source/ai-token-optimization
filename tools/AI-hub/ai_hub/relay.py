@@ -17,7 +17,9 @@
   · 판 이벤트 주제 큐(type=evt, topic=board, 2026-12-23 PR-B · fleet-hub docs/DO_WS_EXTENSION.md):
     AI 가 받을 todo 일이 판에 오면 evt-inbox.jsonl 에 적고 evt_ack 한다. owner=pickle 이면 피클 인수인계 큐에 넣는다
     ([즉시]=warn). owner=gemini 면 solo.wake 로 Gemini 단독 일(조사 · 요약 · 교차검증)을 10분 간격 없이 곧 돌게 한다(PR-C).
-    chatgpt·claude 는 기록만(claude 깨우기는 h1 로컬 Fire 감시를 고쳐야 해서 보류).
+    owner=chatgpt 도 solo.wake 로 깨운다 — ChatGPT 단독 일은 허브 크론(회차 뒤 chatgpt_tick · gpt-oss 브리지)이 맡으므로
+    다음 회차가 10분 간격(GAP_S)을 한 번 건너뛰어 곧 돈다(T17 · 2026-12-26 피클 대리).
+    owner=claude 는 h1 claude_fire_watcher 가 evt-inbox.jsonl(claude · [즉시] · todo)을 읽어 BOARD_TASK 로 깨운다(PR-C).
     끄기 FOURAI_EVT=0(caps 에서 뺌). 5분 판 감시는 그대로 — 폴링 백업.
 
 지키미(ensure) — 회차마다(1호기 10분 · 2호기 30분) 부른다
@@ -321,7 +323,7 @@ class Relay:
 
     def _evt(self, items) -> None:
         """판 이벤트(topic=board) → evt-inbox.jsonl · evt_ack. owner=pickle 은 피클 인수인계 큐로."""
-        ids, n_pickle, n_gemini = [], 0, 0
+        ids, n_pickle, n_gemini, n_chatgpt = [], 0, 0, 0
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict) or not it.get("id") or it.get("topic") != "board":
                 continue
@@ -334,11 +336,14 @@ class Relay:
                    "title": title or None, "rx_at": _now_iso(self.clock())}
             _append_capped(self.root / EVT_INBOX, rec)
             ids.append(rec["id"])
-            if owner == "gemini" and bid:
+            if owner in ("gemini", "chatgpt") and bid:
                 try:
                     from . import solo as SO
-                    if SO.wake(self.root, "gemini", now=self.clock()):
-                        n_gemini += 1
+                    if SO.wake(self.root, owner, now=self.clock()):
+                        if owner == "gemini":
+                            n_gemini += 1
+                        else:
+                            n_chatgpt += 1
                 except Exception:  # noqa: BLE001 - 깨우기 실패는 10분 간격이 메운다
                     pass
             if owner == "pickle" and bid:
@@ -347,7 +352,8 @@ class Relay:
                         level="warn" if rec["urgent"] else "info", node=self.node)
                 n_pickle += 1
         if ids:
-            log(self.root, {"event": "evt", "topic": "board", "n": len(ids), "pickle": n_pickle, "gemini_wake": n_gemini})
+            log(self.root, {"event": "evt", "topic": "board", "n": len(ids), "pickle": n_pickle,
+                            "gemini_wake": n_gemini, "chatgpt_wake": n_chatgpt})
             self.send({"type": "evt_ack", "ids": ids, "node": self.node})
 
     def _wake_selfupdate(self) -> None:

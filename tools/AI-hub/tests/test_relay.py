@@ -185,6 +185,18 @@ class TestRelayMessages(Base):
         self.assertEqual(HO.listing(self.root)["items"], [])            # gemini 일은 인수인계 큐에 넣지 않는다
         self.assertIn('"gemini_wake": 1', (self.root / R.LOG).read_text(encoding="utf-8"))
 
+    def test_evt_chatgpt_item_wakes_solo(self):
+        # T17 — owner=chatgpt 판 일도 solo.wake 로 다음 회차(gpt-oss 브리지 · chatgpt_tick)가 10분 간격을 건너뛴다
+        rl = R.Relay(self.root, "h1", lambda m: None, environ={}, clock=lambda: T, threaded=False,
+                     spawn=lambda c: None)
+        rl.handle(json.dumps({"type": "evt", "items": [{"id": "e10", "topic": "board",
+                                                        "data": {"board_id": "T12", "owner": "chatgpt", "state": "todo"}}]}))
+        from ai_hub import board as BD
+        self.assertEqual(BD._read_mark(self.root).get("solo_chatgpt_wake"), T)
+        self.assertIsNone(BD._read_mark(self.root).get("solo_gemini_wake"))
+        self.assertEqual(HO.listing(self.root)["items"], [])            # chatgpt 일은 인수인계 큐에 넣지 않는다
+        self.assertIn('"chatgpt_wake": 1', (self.root / R.LOG).read_text(encoding="utf-8"))
+
     def test_evt_caps_toggle(self):
         self.assertIn("evt:board", R.caps({}))
         self.assertNotIn("evt:board", R.caps({"FOURAI_EVT": "0"}))
