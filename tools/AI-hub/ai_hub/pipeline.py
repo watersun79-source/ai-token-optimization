@@ -171,7 +171,13 @@ def overdue(pipeline: dict, now: datetime, timeout_s: float) -> bool:
 
 
 def skip_turn(pipeline: dict, agent: str, at: str, reason: str) -> dict:
-    """시한을 넘긴 차례를 제출 없이 닫는다. 다음 AI 는 실제 제출만으로 만든 handoff 를 받는다."""
+    """시한을 넘긴 차례를 제출 없이 닫는다. 다음 AI 는 실제 제출만으로 만든 handoff 를 받는다.
+
+    at 은 '건너뛴 지금' 시각이어야 한다 — run 시작 시각을 넘기면 앞 차례(중계 호출)가 끝난
+    completed_at 보다 이른 시각이 찍힌다(2026-12-31 T630).
+    mode 는 예전부터 "timeout" 하나였다(하류 · 지난 기록이 그 값을 본다) — 그대로 두고,
+    즉시 건너뜀(skip_now)과 시한 초과를 가를 수 있게 skip_reason · skip_now 를 따로 남긴다.
+    """
     want = expected_agent(pipeline)
     if want != agent:
         raise ValueError(f"turn_order: expected={want} got={agent}")
@@ -183,6 +189,7 @@ def skip_turn(pipeline: dict, agent: str, at: str, reason: str) -> dict:
     turn["submission_id"] = None
     turn["completed_at"] = at
     turn["skip_reason"] = reason
+    turn["skip_now"] = str(reason).endswith(";skip_now")
     turn["handoff_out"] = None
     if expected_agent(pipeline) is None:
         pipeline["status"] = "completed"
@@ -219,7 +226,9 @@ def _public_turn(t: dict) -> dict:
         out["skip_reason"] = str(t["skip_reason"])[:60]
         # skip_now(몫 고갈 · 파이어 없음 등)도 mode 가 "timeout" 으로 실려 '~10분 시한'으로 오해됐다(T403).
         # 즉시 건너뜀과 실제 시한 초과를 읽는 쪽이 가를 수 있게 한 줄을 더 싣는다(동작 변화 없음).
-        out["skip_now"] = str(t["skip_reason"]).endswith(";skip_now")
+        # skip_turn 이 남긴 skip_now 를 먼저 보고, 그 필드가 없던 옛 pipeline.json 은 이유 문자열로 판정한다.
+        now_flag = t.get("skip_now")
+        out["skip_now"] = bool(now_flag) if isinstance(now_flag, bool) else str(t["skip_reason"]).endswith(";skip_now")
     return out
 
 

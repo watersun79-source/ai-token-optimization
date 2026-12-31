@@ -637,10 +637,68 @@ class TestClaudePacing(TestPipelineSkipsOnQuota):
         view = self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())
         self.assertEqual(view[L.CLAUDE_ROUTINE]["used"], 1)
 
-    def fire_stats(self, fired, day=None):
+    def fire_stats(self, fired, day=None, fired_turn=None):
         day = day or self.at(1).astimezone(schema.KST).date().isoformat()
-        (Path(self.store.root) / service.FIRE_STATS).write_text(
-            json.dumps({"day": day, "fired": fired, "blocked": 0, "by_hour": [0] * 24}), encoding="utf-8")
+        d = {"day": day, "fired": fired, "blocked": 0, "by_hour": [0] * 24}
+        if fired_turn is not None:
+            d["fired_turn"] = fired_turn
+        (Path(self.store.root) / service.FIRE_STATS).write_text(json.dumps(d), encoding="utf-8")
+
+    def test_fired_turn_is_preferred_over_fired(self):
+        """T630: 장애·판 깨우기 Fire 가 fired 를 부풀려도 파이프라인 몫은 turn 발사(fired_turn)만 센다."""
+        t = self.at(0).timestamp()
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fire_stats(25, fired_turn=1)  # turn 1 + 장애 깨우기 24
+        self.fresh_pipeline(skip=("chatgpt",))
+        log = self.run_at(1)["log"]
+        self.assertEqual((log[0]["agent"], log[0]["status"]), ("claude", "waiting"))  # fired 였다면 paced 로 막힘
+        view = self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())
+        self.assertEqual(view[L.CLAUDE_ROUTINE]["used"], 1)
+
+    def test_without_fired_turn_falls_back_to_fired(self):
+        """예전 fire-stats.json(종류 구분 없음)은 예전처럼 fired 전부로 센다."""
+        t = self.at(0).timestamp()
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fire_stats(25)
+        self.fresh_pipeline(skip=("chatgpt",))
+        self.assertEqual(self.run_at(1)["log"][0]["reason"], "quota_paced;skip_now")
+        self.assertEqual(self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())[L.CLAUDE_ROUTINE]["used"], 25)
+
+    def test_zero_fired_turn_is_used_not_treated_as_missing(self):
+        self.fire_stats(3, fired_turn=0)
+        self.assertEqual(service.follow_fire_stats(self.store.root, self.led, now=self.at(1).timestamp()), 0)
+        self.assertEqual(self.led.view([L.CLAUDE_ROUTINE], now=self.at(1).timestamp())[L.CLAUDE_ROUTINE]["used"], 0)
+
+    def test_skip_timestamp_uses_time_of_skip_not_run_start(self):
+        """T630: run 시작(02:04:10) 뒤 중계 호출 18초 → 즉시 스킵은 02:04:28 로 찍혀야 한다(역전 방지)."""
+        t = self.at(0).timestamp()
+        for _ in range(23):
+            self.led.note(L.CLAUDE_ROUTINE, 200, now=t)
+        self.fresh_pipeline(skip=("chatgpt",))
+        run_start = self.at(1)
+        skip_time = run_start + timedelta(seconds=18)
+        orig = service._now_pair
+        calls = {"n": 0}
+
+        def fake_now(now=None):
+            if now is not None:
+                return orig(now)
+            calls["n"] += 1
+            dt = run_start if calls["n"] == 1 else skip_time
+            return dt, dt.isoformat(timespec="seconds")
+
+        service._now_pair = fake_now
+        try:
+            result = service.run_pipeline(self.store, allow_mock=False, keys_path=self.keys)
+        finally:
+            service._now_pair = orig
+        self.assertEqual(result["log"][0]["reason"], "quota_paced;skip_now")
+        saved = pipeline.PipelineStore(self.store.root).load()
+        self.assertEqual(saved["turns"][1]["completed_at"], skip_time.isoformat(timespec="seconds"))
+        self.assertGreater(saved["turns"][1]["completed_at"], saved["turns"][0]["completed_at"])
+        self.assertNotEqual(saved["turns"][1]["completed_at"], run_start.isoformat(timespec="seconds"))
 
     def test_fire_count_replaces_submission_count(self):
         """2026-12-08: 제출 수로 1→16 부풀어 claude 차례가 막혔다 — 감시가 센 Fire 수(실제 구독 사용량)를 따른다."""

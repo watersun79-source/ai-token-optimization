@@ -205,6 +205,56 @@ class RecordFire(unittest.TestCase):
         cfw.record_fire()
         self.assertFalse((self.tmp / "fire-stats.json.tmp").exists())
 
+    def test_turn_and_failure_kinds_are_counted_separately(self):
+        """T630: 장애·판 깨우기 Fire 는 fired 에만 들어가고 fired_turn(파이프라인 몫)은 늘리지 않는다."""
+        hour = datetime.now(cfw.KST).hour
+        cfw.record_fire(kind="turn")
+        cfw.record_fire(kind="turn")
+        cfw.record_fire(kind="failure")
+        cfw.record_fire(kind="board")
+        d = self._load()
+        self.assertEqual(d["fired"], 4)          # fired 는 예전처럼 전체 성공 발사
+        self.assertEqual(d["fired_turn"], 2)     # turn 만 파이프라인 몫
+        self.assertEqual(d["fired_by_kind"], {"turn": 2, "failure": 1, "board": 1})
+        self.assertEqual(d["by_hour"][hour], 4)
+
+    def test_failed_or_blocked_kind_does_not_raise_fired_turn(self):
+        cfw.record_fire(kind="turn")
+        cfw.record_fire(failed=True, kind="turn")
+        cfw.record_fire(blocked=True, kind="turn")
+        d = self._load()
+        self.assertEqual((d["fired"], d["fired_turn"], d["failed"], d["blocked"]), (1, 1, 1, 1))
+
+    def test_missing_kind_counts_fired_but_not_fired_turn(self):
+        cfw.record_fire(kind="turn")
+        cfw.record_fire()
+        d = self._load()
+        self.assertEqual((d["fired"], d["fired_turn"]), (2, 1))
+        self.assertEqual(d["fired_by_kind"], {"turn": 1, "unknown": 1})
+
+    def test_legacy_today_file_seeds_fired_turn_from_fired(self):
+        """종류 구분이 없던 예전 파일이 오늘 것이면 이미 쏜 발사를 전부 turn 쪽에 넣어 둔다(과소 계상 방지)."""
+        legacy = {"day": datetime.now(cfw.KST).date().isoformat(), "fired": 5, "blocked": 1,
+                  "failed": 0, "by_hour": [0] * 24, "blocked_by_hour": [0] * 24}
+        self.stats.write_text(json.dumps(legacy), encoding="utf-8")
+        cfw.record_fire(kind="board")
+        d = self._load()
+        self.assertEqual((d["fired"], d["fired_turn"]), (6, 5))
+        cfw.record_fire(kind="turn")
+        self.assertEqual(self._load()["fired_turn"], 6)
+
+    def test_new_day_resets_and_preserves_fired_turn_in_prev(self):
+        cfw.record_fire(kind="turn")
+        cfw.record_fire(kind="failure")
+        d = self._load()
+        d["day"] = "2026-12-31"
+        self.stats.write_text(json.dumps(d), encoding="utf-8")
+        cfw.record_fire(kind="board")
+        d = self._load()
+        self.assertEqual((d["fired"], d["fired_turn"], d["fired_by_kind"]), (1, 0, {"board": 1}))
+        self.assertEqual((d["prev"]["fired"], d["prev"]["fired_turn"]), (2, 1))
+        self.assertEqual(d["prev"]["fired_by_kind"], {"turn": 1, "failure": 1})
+
 
 class Guards(unittest.TestCase):
     def test_kill_switch_stops_check_without_network(self):
@@ -270,6 +320,7 @@ class BoardWake(unittest.TestCase):
         self.current = "gemini"
         self.fires = []
         self.fire_ok = True
+        self.recorded = []
         cfw.EVT_INBOX = self.inbox
         cfw.OFF_PATH = d / "off-not-there"
         cfw.BOARD_ON = True
@@ -283,7 +334,10 @@ class BoardWake(unittest.TestCase):
             return True, healthy
         cfw.http_json = http_json
         cfw.local_pipeline = lambda: {}
-        cfw.record_fire = lambda **kw: True
+        def record_fire(**kw):
+            self.recorded.append(kw)
+            return True
+        cfw.record_fire = record_fire
         cfw.log = lambda event: None
         cfw.load_env = lambda: {"FOURAI_CLAUDE_TOKEN": "slot-xyz"}
 
@@ -315,6 +369,7 @@ class BoardWake(unittest.TestCase):
         self.assertEqual(out["board"], "T12")
         kind, text = self.fires[0]
         self.assertEqual(kind, "board")
+        self.assertEqual(self.recorded[0].get("kind"), "board")  # T630: 판 깨우기는 fired_turn 을 늘리지 않는다
         self.assertIn("BOARD_TASK=T12", text)
         self.assertIn("FOURAI_CLAUDE_TOKEN=slot-xyz", text)
         self.assertEqual(st["board_seen"], ["T12"])
@@ -342,6 +397,7 @@ class BoardWake(unittest.TestCase):
         self.current = "claude"
         out = cfw.check_once({})
         self.assertEqual(self.fires[0][0], "turn")
+        self.assertEqual(self.recorded[0].get("kind"), "turn")     # T630: 턴 발사만 fired_turn
         self.assertNotIn("board", out)
         self.current = "gemini"
         self.fires.clear()
