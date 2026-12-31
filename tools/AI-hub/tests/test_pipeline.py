@@ -85,6 +85,27 @@ class TestPipelineUnit(unittest.TestCase):
         self.assertEqual(turns[0]["skip_reason"], "bridge_error:http_502:ai_error;skip_now")
         self.assertNotIn("skip_reason", turns[1])  # 기다리는 차례에는 없다
 
+    def test_public_turn_keeps_skip_now_visible_and_mode_timeout(self):
+        """T630: 즉시 건너뜀(skip_now)과 시한 초과를 공개 차례에서 가를 수 있다 — mode 는 예전 그대로 timeout."""
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        pipeline.skip_turn(p, "chatgpt", "2026-12-06T14:01:00+09:00", reason="quota_paced;skip_now")
+        first = pipeline.summary(p)["turns"][0]
+        self.assertEqual((first["mode"], first["skip_now"]), ("timeout", True))
+        self.assertEqual(first["skip_reason"], "quota_paced;skip_now")
+        self.assertTrue(p["turns"][0]["skip_now"])
+        pipeline.skip_turn(p, "claude", "2026-12-06T14:31:00+09:00", reason="overdue>30m;waiting")
+        second = pipeline.summary(p)["turns"][1]
+        self.assertEqual((second["mode"], second["skip_now"]), ("timeout", False))
+        self.assertEqual(second["skip_reason"], "overdue>30m;waiting")
+
+    def test_old_pipeline_json_without_skip_now_is_derived_from_reason(self):
+        p = pipeline.new_pipeline("q", "a" * 64, "2026-12-06T14:00:00+09:00")
+        p["turns"][0].update(status="skipped", mode="timeout", skip_reason="no_fire;skip_now")
+        p["turns"][1].update(status="skipped", mode="timeout", skip_reason="overdue>30m;waiting")
+        turns = pipeline.summary(p)["turns"]
+        self.assertEqual((turns[0]["skip_now"], turns[1]["skip_now"]), (True, False))
+        self.assertEqual((turns[0]["mode"], turns[1]["mode"]), ("timeout", "timeout"))
+
     def test_store_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             ps = pipeline.PipelineStore(tmp)

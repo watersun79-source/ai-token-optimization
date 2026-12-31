@@ -34,6 +34,9 @@
   · 발사 집계: HTTP 200 성공 = fired, 발사 실패 = failed, 일일 상한(daily_cap) 차단 = blocked.
     ~/4ai-hub/fire-stats.json 에 KST 날짜별·시간대별로 남긴다(자정에 prev 로 어제치 보존).
     같은 라운드의 daily_cap 차단은 매 분 되풀이되므로 1시간에 1회만 센다.
+    성공 발사는 종류(kind: turn · board · failure · manual_test)별로도 센다 — fired_turn 은
+    파이프라인 claude 차례를 깨운 turn 발사만이다(T630: 장애·판 깨우기 Fire 가 Claude 턴 몫을
+    먹지 않게). fired 는 종류와 무관한 전체 성공 수(예전 그대로, 일일 상한 24 는 fired 기준).
   · claude 차례 발사 때는 4-AI claude 슬롯 토큰을 Fire 본문(text)에만 실어 보낸다 — 예약 작업
     지침(고정문)에는 토큰을 박지 않는다. 로그에는 토큰이 남지 않는다.
   · 기존 worker.py·pickle-clone·4ai-hub 크론과 파일/프로세스가 겹치지 않는다(자기 로그·자기 상태만).
@@ -153,12 +156,16 @@ def save_state(st: dict) -> None:
         pass
 
 
-def record_fire(blocked: bool = False, failed: bool = False, path=None) -> bool:
+def record_fire(blocked: bool = False, failed: bool = False, path=None, kind: str | None = None) -> bool:
     """발사 1건을 ~/4ai-hub/fire-stats.json 에 누적한다.
 
     blocked=True  → 일일 상한(daily_cap)에 막힌 횟수(by_hour 는 건드리지 않는다)
     failed=True   → 발사는 시도했지만 HTTP 200 을 받지 못한 횟수(fired 에 넣지 않는다)
     그 외         → HTTP 200 성공 발사(fired + by_hour[현재 시각])
+    kind          → 성공 발사의 종류: "turn"(파이프라인 claude 차례) · "board" · "failure" · "manual_test".
+                    fired 는 종류와 무관하게 오르고(예전 그대로 · 일일 상한 24 기준),
+                    fired_turn 은 kind == "turn" 일 때만, fired_by_kind[kind] 는 성공 발사마다 오른다.
+                    kind 가 없으면 fired_by_kind["unknown"] 에만 센다(fired_turn 은 늘리지 않는다).
     날짜가 바뀌면 전날 수치를 prev 에 남긴다 — 01:30 KST 요약이 자정 이후에 돌아도 어제 수가 남는다.
     """
     p = Path(path) if path else FIRE_STATS_PATH
@@ -171,15 +178,21 @@ def record_fire(blocked: bool = False, failed: bool = False, path=None) -> bool:
     except (OSError, ValueError):
         d = {}
     if d.get("day") != day:
-        keys = ("day", "fired", "blocked", "failed", "by_hour", "blocked_by_hour")
+        keys = ("day", "fired", "fired_turn", "fired_by_kind", "blocked", "failed", "by_hour", "blocked_by_hour")
         prev = {k: d[k] for k in keys if k in d}
-        d = {"day": day, "fired": 0, "blocked": 0, "failed": 0,
-             "by_hour": [0] * 24, "blocked_by_hour": [0] * 24}
+        d = {"day": day, "fired": 0, "fired_turn": 0, "fired_by_kind": {},
+             "blocked": 0, "failed": 0, "by_hour": [0] * 24, "blocked_by_hour": [0] * 24}
         if prev:
             d["prev"] = prev
     for key, fill in (("fired", 0), ("blocked", 0), ("failed", 0)):
-        if not isinstance(d.get(key), int):
+        if not isinstance(d.get(key), int) or isinstance(d.get(key), bool):
             d[key] = fill
+    # 예전 형식(종류 구분 없음)으로 오늘 이미 발사한 수가 있으면 fired_turn 을 일단 그 수로 채운다.
+    # 과소 계상(몫 초과 사용)보다 과대 계상(조금 일찍 쉼)이 안전하다 — 다음 날 0 부터는 정확히 센다.
+    if not isinstance(d.get("fired_turn"), int) or isinstance(d.get("fired_turn"), bool) or d["fired_turn"] < 0:
+        d["fired_turn"] = d["fired"]
+    if not isinstance(d.get("fired_by_kind"), dict):
+        d["fired_by_kind"] = {}
     for key in ("by_hour", "blocked_by_hour"):
         if not (isinstance(d.get(key), list) and len(d[key]) == 24):
             d[key] = [0] * 24
@@ -191,6 +204,10 @@ def record_fire(blocked: bool = False, failed: bool = False, path=None) -> bool:
     else:
         d["fired"] += 1
         d["by_hour"][now_kst.hour] += 1
+        label = kind if isinstance(kind, str) and kind.strip() else "unknown"
+        if label == "turn":
+            d["fired_turn"] += 1
+        d["fired_by_kind"][label] = int(d["fired_by_kind"].get(label, 0)) + 1
     tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -499,7 +516,7 @@ def check_once(st: dict) -> dict:
     ts = time.time()
     # 집계: HTTP 200 이면 fired, 아니면 failed(둘 다 fire-stats.json 에 남는다). dry-run 은 세지 않는다.
     if not (isinstance(detail, dict) and detail.get("dry_run")):
-        record_fire(failed=not ok)
+        record_fire(failed=not ok, kind=kind)
     if kind == "turn":
         prev = fired.get(round_key) or {}
         fired[round_key] = {"ts": ts, "ok": ok, "attempts": int(prev.get("attempts", 0)) + 1,
@@ -587,7 +604,7 @@ def main(argv: list[str]) -> int:
                 "claude 차례가 아니면 읽기·상태 점검만 하세요.")
         ok, detail = fire("manual_test", text, env)
         if not (isinstance(detail, dict) and detail.get("dry_run")):
-            record_fire(failed=not ok)
+            record_fire(failed=not ok, kind="manual_test")
         st = load_state()
         st["last_fire_ts"] = time.time()
         st["last_fire_kind"] = "manual_test"

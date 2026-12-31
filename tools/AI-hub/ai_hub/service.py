@@ -169,10 +169,13 @@ def _code(value) -> str:
 
 
 def follow_fire_stats(root, ledger, now: float | None = None) -> int | None:
-    """claude_routine_runs = 오라클 claude_fire_watcher 가 센 오늘(KST) Fire 수(fire-stats.json).
+    """claude_routine_runs = 오라클 claude_fire_watcher 가 센 오늘(KST) 파이프라인 turn Fire 수(fire-stats.json).
 
     Fire 한 번이 Claude 예약 작업 세션 하나 — 구독 사용량 그 자체다. 2026-12-08: 제출 수로 세었더니
     06:20→06:54 KST 에 1→16 으로 부풀어(시험 제출 · 중복 제출) claude 차례가 quota_paced 로 막혔다.
+    2026-12-31 T630: 감시 워커의 장애 깨우기(failure)·판 깨우기(board) Fire 도 fired 에는 들어가지만
+    파이프라인 claude 차례 몫을 쓰는 건 turn 발사뿐이다 — fired_turn 이 있으면 그것을 쓰고,
+    없는 예전 fire-stats.json 은 fired 로 대신한다(하루 상한 CLAUDE_FIRE_DAILY_CAP 24 는 그대로).
     파일이 없거나 오늘 것이 아니면 None(예전처럼 제출 수로 센다).
     """
     if ledger is None:
@@ -182,11 +185,20 @@ def follow_fire_stats(root, ledger, now: float | None = None) -> int | None:
     except (OSError, ValueError):
         return None
     t = time.time() if now is None else float(now)
-    if (not isinstance(d, dict) or d.get("day") != datetime.fromtimestamp(t, KST).date().isoformat()
-            or not isinstance(d.get("fired"), int) or d["fired"] < 0):
+    if not isinstance(d, dict) or d.get("day") != datetime.fromtimestamp(t, KST).date().isoformat():
         return None
-    ledger.set_used(L.CLAUDE_ROUTINE, d["fired"], now=t)
-    return d["fired"]
+
+    def _count(value) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    fired = _count(d.get("fired"))
+    if fired is None:
+        return None
+    count = _count(d.get("fired_turn"))
+    if count is None:
+        count = fired  # 예전 fire-stats.json — 종류 구분이 없으니 전체 성공 발사로 센다
+    ledger.set_used(L.CLAUDE_ROUTINE, count, now=t)
+    return count
 
 
 def gemini_worker_public(root, now: float | None = None, code_dir=None) -> dict | None:
@@ -304,6 +316,17 @@ def _now_pair(now: datetime | None) -> tuple[datetime, str]:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=KST)
     return dt, dt.astimezone(KST).isoformat(timespec="seconds")
+
+
+def _skip_ts(now: datetime | None) -> str:
+    """차례를 건너뛸 때 completed_at 에 찍을 '지금' 시각(KST ISO).
+
+    2026-12-31 T630: 예전에는 run_pipeline 시작 때 한 번 잡아 둔 now_s 를 썼다. 앞 차례(중계 호출)가
+    몇십 초 걸린 뒤 즉시 건너뛴 차례가 앞 차례보다 이른 시각으로 찍혔다(02:04:10 < 02:04:28).
+    시계를 주입한 시험(now 인자)은 그 시각을 그대로 쓰고, 실운영(now=None)은 부를 때의 시계를 쓴다.
+    """
+    return _now_pair(now)[1]
+
 
 DEFAULT_QUESTIONS = [
     "이번 회차 공용 기억에서 확정할 것과 미검증으로 남길 것은 무엇인가",
@@ -746,7 +769,7 @@ def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
     ps = P.PipelineStore(store.root)
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
-    now_dt, now_s = _now_pair(now)
+    now_dt, _ = _now_pair(now)
     if p is None or p.get("status") == "completed":
         fresh = _fresh_pipeline(store, question, canonical, keys_path)
         prev_used = seed_used(store, p, fresh["created_at"])
@@ -758,7 +781,7 @@ def submit_pipeline_turn(store: HubStore, agent: str, raw: dict, keys_path=None,
             and P.ORDER.index(agent) > P.ORDER.index(want)):
         timeout_s = turn_timeout_s(keys_path)
         while want != agent and P.overdue(p, now_dt, timeout_s):
-            P.skip_turn(p, want, now_s, reason=f"overdue>{int(timeout_s // 60)}m;next_ready={agent}")
+            P.skip_turn(p, want, _skip_ts(now), reason=f"overdue>{int(timeout_s // 60)}m;next_ready={agent}")
             want = P.expected_agent(p)
     want = P.expected_agent(p)
     if want != agent:
@@ -819,7 +842,7 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
     ps = P.PipelineStore(store.root)
     p = ps.load()
     canonical = memory.canonical_sha(store.repo())
-    now_dt, now_s = _now_pair(now)
+    now_dt, _ = _now_pair(now)
     timeout_s = turn_timeout_s(keys_path)
     if p is None or p.get("status") == "completed":
         fresh = _fresh_pipeline(store, question, canonical, keys_path)
@@ -927,7 +950,7 @@ def run_pipeline(store: HubStore, question: str | None = None, allow_mock: bool 
                 if skip_now or P.overdue(p, now_dt, timeout_s):
                     reason = (f"{stalled['error']};skip_now" if skip_now
                               else f"overdue>{int(timeout_s // 60)}m;{stalled['status']}")
-                    P.skip_turn(p, agent, now_s, reason=reason)
+                    P.skip_turn(p, agent, _skip_ts(now), reason=reason)
                     log.append({"agent": agent, "status": "skipped", "mode": "timeout",
                                 "reason": reason})
                     ps.save(p)
