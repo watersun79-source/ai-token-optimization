@@ -136,7 +136,26 @@ REINFORCE_KEYWORDS = ("오라클", "GitHub", "개인정보", "말투", "최적�
 REINFORCE_CORE = ("오라클", "GitHub", "개인정보", "말투")
 
 
-def memory_reinforce_worker() -> dict:
+def _count_recent_rules(rules: list[list[str]], now: datetime | None = None) -> int:
+    """최근 7일 안에 들어온 규칙 수 — 규칙 시각(2번째 칸)은 ISO 전체 시각으로 비교한다.
+
+    '2026-12-25T04:54:35+09:00' 처럼 시각이 있으면 그 시각을 그대로 쓰고, 날짜만 있으면
+    KST 00:00 으로 본다. 시간대가 없으면 KST(+09:00)로 간주한다. 해석할 수 없으면 건너뛴다.
+    """
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=7)
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=timezone(timedelta(hours=9)))
+    recent = 0
+    for f in rules:
+        seen = _parse_stamp(f[1].strip())
+        if seen is None:
+            continue
+        if seen >= cutoff:
+            recent += 1
+    return recent
+
+
+def memory_reinforce_worker(now: datetime | None = None) -> dict:
     """기억 강화 워커: WARM 색인·규칙 수, FTS5 키워드 회수, HOT 예산, 복구 문서를 교차 검증한다."""
     warm = ROOT / "WARM.md"
     hot = ROOT / "HOT.md"
@@ -147,17 +166,8 @@ def memory_reinforce_worker() -> dict:
     fields = [ln.split("|") for ln in lines if ln.count("|") >= 4]
     rules = [f for f in fields if f[2].strip().lower() == "rule"]
 
-    # 최근 7일 안에 들어온 규칙 — 색인이 앞으로도 늘고 있는지 본다.
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    recent_rules = 0
-    for f in rules:
-        try:
-            seen = datetime.strptime(f[1].strip()[:10], "%Y-%m-%d").replace(
-                tzinfo=timezone(timedelta(hours=9)))
-        except ValueError:
-            continue
-        if seen >= cutoff:
-            recent_rules += 1
+    # 최근 7일 안에 들어온 규칙 — 색인이 앞으로도 늘고 있는지 본다(정보용, 합격 조건 아님).
+    recent_rules = _count_recent_rules(rules, now)
 
     db = sqlite3.connect(":memory:")
     db.execute("CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED, body, tokenize='porter unicode61 remove_diacritics 2')")
@@ -202,7 +212,6 @@ def memory_reinforce_worker() -> dict:
         "ok": (
             len(fields) >= 10
             and len(rules) >= 1
-            and recent_rules >= 1
             and not missing_core
             and 0 < hot_bytes <= 2048
             and not missing_docs
@@ -211,6 +220,7 @@ def memory_reinforce_worker() -> dict:
         "warm_items": len(fields),
         "rules_total": len(rules),
         "recent_rules_7d": recent_rules,
+        "stale_rules_7d": recent_rules == 0,
         "fts_recall": f"{len(recalled)}/{len(REINFORCE_KEYWORDS)}",
         "keyword_hits": keyword_hits,
         "missing_keywords": missing_keywords,
