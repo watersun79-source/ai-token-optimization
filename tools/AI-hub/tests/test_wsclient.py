@@ -88,6 +88,10 @@ class Server:
                 op, data = _read_frame(conn)  # 클라이언트의 pong
                 self.got.append((op, data))
                 return
+            if self.mode == "control_ping_only":
+                conn.sendall(_frame(0x9, b"alive"))
+                self.got.append(_read_frame(conn))
+                return
             if self.mode == "ping_then_close":
                 conn.sendall(_frame(0x9, b"x"))
                 self.got.append(_read_frame(conn))
@@ -141,8 +145,17 @@ class TestWebSocket(unittest.TestCase):
         srv = Server("fragments")
         ws = WS.WebSocket.connect(srv.url, timeout=5)
         self.assertEqual(ws.recv(timeout=5), "hello 한")
+        self.assertEqual(ws.activity_seq, 3)  # text fragment + ping + continuation 모두 수신 활동
         srv.thread.join(5)
         self.assertEqual(srv.got, [(0xA, b"pp")])  # 조각 사이 ping 에 pong
+
+    def test_control_ping_only_counts_as_receive_activity(self):
+        srv = Server("control_ping_only")
+        ws = WS.WebSocket.connect(srv.url, timeout=5)
+        self.assertIsNone(ws.recv(timeout=5))  # 애플리케이션 메시지는 없지만 Ping은 소비됨
+        self.assertEqual(ws.activity_seq, 1)
+        srv.thread.join(5)
+        self.assertEqual(srv.got, [(0xA, b"alive")])
 
     def test_server_close_raises_closed_with_code(self):
         srv = Server("ping_then_close")
