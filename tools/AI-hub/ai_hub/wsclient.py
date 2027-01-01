@@ -52,6 +52,8 @@ class WebSocket:
         self._buf = buf
         self._send_lock = threading.Lock()
         self.closed = False
+        # recv()가 제어 프레임만 소비해 None을 반환해도 전송 계층 활동을 상위 루프가 감지한다.
+        self.activity_seq = 0
 
     # ------------------------------------------------------------ 연결
     @classmethod
@@ -215,6 +217,7 @@ class WebSocket:
                 raise WSError("message too large")
             key = self._read(4) if masked else b""
             data = self._read(n)
+            self.activity_seq += 1  # 데이터/제어 프레임 모두 수신 활동으로 기록
             if key:
                 data = _mask(data, key)
             if op == 0x8:
