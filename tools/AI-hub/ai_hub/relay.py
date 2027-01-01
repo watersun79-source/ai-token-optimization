@@ -517,7 +517,12 @@ def serve(root, here, node: str, keys=None, connect=WebSocket.connect, clock=tim
             ws.send_text(json.dumps(hello))
             sent_caps = hello["caps"]
             while True:
-                relay.handle(ws.recv(timeout=5))
+                activity_before = ws.activity_seq
+                raw = ws.recv(timeout=5)
+                relay.handle(raw)
+                # Ping/Pong/Close 등 제어 프레임만 소비된 경우에도 연결 생존 시각을 갱신한다.
+                if ws.activity_seq != activity_before:
+                    relay.last_rx = clock()
                 t = clock()
                 if t - last_ping >= PING_S:
                     ws.send_text("ping")
